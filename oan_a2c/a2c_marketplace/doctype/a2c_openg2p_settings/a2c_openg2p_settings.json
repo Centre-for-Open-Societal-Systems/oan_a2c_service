@@ -23,7 +23,6 @@
     "partner_username",
     "partner_password",
     "consent_section",
-    "purpose_code",
     "subject_id_type",
     "timeframe"
   ],
@@ -133,12 +132,6 @@
       "fieldname": "consent_section",
       "fieldtype": "Section Break",
       "label": "Consent Defaults"
-    },
-    {
-      "default": "loan_origination",
-      "fieldname": "purpose_code",
-      "fieldtype": "Data",
-      "label": "Purpose Code"
     },
     {
       "default": "FIN",

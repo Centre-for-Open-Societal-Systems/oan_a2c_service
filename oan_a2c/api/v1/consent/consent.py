@@ -28,7 +28,7 @@ class RequestOTPSchema(BaseModel):
 	lead_id: str | None = None
 	idempotency_key: str | None = None
 	# The purpose to raise the consent for: its code, or its id from get_consent_reasons.
-	# Left out, the purpose in A2C OpenG2P Settings is used.
+	# One of the two is required.
 	purpose: str | None = None
 	consent_reason_id: int | None = None
 
@@ -67,11 +67,10 @@ class GetConsentAllowedFieldsSchema(BaseModel):
 def _resolve_purpose(code, reason_id):
 	"""The purpose chosen for a consent request, checked against the Consent Manager bindings.
 
-	`code` is the purpose code; `reason_id` is its id in get_consent_reasons. None when neither
-	is given (the setting's purpose is then used).
+	`code` is the purpose code; `reason_id` is its id in get_consent_reasons. One is required.
 	"""
 	if code is None and reason_id is None:
-		return None
+		frappe.throw(_("A purpose is required to raise a consent."), frappe.ValidationError)
 	allowed = list(dict.fromkeys(p for b in OpenG2PClient().get_bindings() for p in b["allowed_purposes"]))
 	if code is None:
 		if not 1 <= reason_id <= len(allowed):
@@ -530,6 +529,8 @@ def submit_consent(**kwargs):
 
 		# Aggregation Layer call — the farmer's registry data under the granted consent.
 		# The purpose the consent was raised for; the Aggregation Layer compares it with the consent's.
+		if not cr_doc.purpose:
+			frappe.throw(_("This consent request has no purpose recorded."), frappe.ValidationError)
 		record = OpenG2PClient().fetch_beneficiary360(
 			cr_doc.farmer_fayda_id, cr_doc.openg2p_consent_id, purpose=cr_doc.purpose
 		)
