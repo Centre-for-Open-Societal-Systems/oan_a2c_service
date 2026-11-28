@@ -427,14 +427,14 @@ class OpenG2PClient:
 	def _cm(self, path):
 		return f"{self.settings.consent_manager_url}/consent/v1/partner-portal{path}"
 
-	def create_otp_request(self, national_id) -> dict:
+	def create_otp_request(self, national_id, purpose=None) -> dict:
 		"""Raise a consent request with method "otp"; the CM sends the farmer a code.
 
 		What is asked for comes from the partner's Consent Manager bindings: every binding
 		that allows our purpose contributes its data controller and all its allowed scopes,
 		so the binding is the one place that decides the farmer-facing scope.
 		"""
-		purpose = self.settings.purpose_code or "loan_origination"
+		purpose = purpose or self.settings.purpose_code or "loan_origination"
 		grants = [
 			{"data_controller": b["data_controller"], "data_scopes": b["allowed_data_scopes"]}
 			for b in self.get_bindings()
@@ -497,7 +497,7 @@ class OpenG2PClient:
 	# Aggregation Layer — farmer data
 	# -------------------------------------------------------------------------
 
-	def fetch_beneficiary360(self, national_id, consent_id) -> dict:
+	def fetch_beneficiary360(self, national_id, consent_id, purpose=None) -> dict:
 		"""Return the beneficiary360 record (`reg_records[0]`) for a granted consent."""
 		body = {
 			"header": {"sender_id": self.settings.partner_id, "receiver_id": "aggregation-layer"},
@@ -514,7 +514,7 @@ class OpenG2PClient:
 								"timeframe": self.settings.timeframe or "Timeframe-Medium",
 								"sections": ["REGISTRIES"],
 							},
-							"purpose": {"code": self.settings.purpose_code or "loan_origination"},
+							"purpose": {"code": purpose or self.settings.purpose_code or "loan_origination"},
 							"authorize": {"consent_id": consent_id},
 						},
 					}
