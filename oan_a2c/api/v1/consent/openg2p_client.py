@@ -91,9 +91,6 @@ FARMER_REGISTER_ID = "a1a4d25a-1cd4-4356-abac-985a0b3c6bcd"
 
 # Default consent subject type (settings `subject_id_type` overrides): the Aggregation Layer only accepts the Fayda FIN.
 SUBJECT_ID_TYPE = "FIN"
-# The only data controller the Aggregation Layer validates consent for; the partner's other
-# bindings (the registries) add no data, and one consent request covers one controller.
-AGGREGATION_CONTROLLER = "aggregation_layer"
 
 
 def _fayda_digits(value) -> str:
@@ -478,18 +475,14 @@ class OpenG2PClient:
 		return self._parse(CMConsentRequest, result, "resend OTP").model_dump()
 
 	def get_bindings(self) -> list[dict]:
-		"""What this partner may ask for from the Aggregation Layer: scopes, purposes."""
+		"""What this partner may ask for: data controllers, scopes, purposes."""
 		cache_key = "openg2p_partner_bindings"
 		cached = frappe.cache().get_value(cache_key)
 		if cached:
 			return cached
 
 		result = self._request("GET", self._cm("/bindings"), error_messages=CM_ERROR_MESSAGES)
-		bindings = [
-			self._parse(CMBinding, b, "bindings").model_dump()
-			for b in (result or [])
-			if b.get("data_controller") == AGGREGATION_CONTROLLER
-		]
+		bindings = [self._parse(CMBinding, b, "bindings").model_dump() for b in (result or [])]
 		frappe.cache().set_value(cache_key, bindings, expires_in_sec=3600)
 		return bindings
 
