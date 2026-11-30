@@ -8,7 +8,6 @@ from oan_a2c.api.utils import (
 	success_response,
 	to_tz_aware_iso,
 )
-from oan_a2c.api.v1.consent.registry_view import build_registry_view
 
 # Fields copied straight from A2C Farmer Profile. Kept as a list so the response
 # cannot quietly grow a field the doctype does not have: everything here is
@@ -45,10 +44,6 @@ def get_dashboard_summary(**kwargs):
 		if row:
 			farmer_profile = {k: row.get(k) for k in _PROFILE_FIELDS}
 			farmer_profile["farmer_id"] = farmer_profile.get("farmer_id") or profile_name
-			# Everything the registries returned, for the profile's dynamic view.
-			farmer_profile["registry_view"] = build_registry_view(
-				frappe.db.get_value("A2C Farmer Profile", profile_name, "farmer_data_json")
-			)
 
 	# No owner filter: loan_application_scope_query matches on farmer_profile, so
 	# this returns the farmer's own applications including any a Development Agent
