@@ -28,6 +28,7 @@ from oan_a2c.api.utils import (
 	to_tz_aware_iso,
 	validate_request,
 )
+from oan_a2c.api.v1.consent.registry_view import build_registry_view
 
 
 class GetBasicProfileSchema(BaseModel):
@@ -322,6 +323,7 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 				"woreda": profile.woreda,
 				"kebele": profile.kebele,
 				"farmer_data": raw_data or {},
+				"registry_view": build_registry_view(raw_data),
 			}
 		)
 		consent_id = profile.consent_id or consent_id
@@ -492,6 +494,7 @@ def get_full_profile(**kwargs):
 		except Exception:
 			pass
 	data["farmer_data"] = raw_data or {}
+	data["registry_view"] = build_registry_view(raw_data)
 
 	return success_response(data=data, message="Full profile retrieved successfully")
 

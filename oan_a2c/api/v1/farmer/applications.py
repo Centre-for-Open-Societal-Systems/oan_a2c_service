@@ -20,6 +20,7 @@ from oan_a2c.api.utils import (
 	to_tz_aware_iso,
 	validate_request,
 )
+from oan_a2c.api.v1.consent.registry_view import build_registry_view
 from oan_a2c.api.v1.loan_applications import (
 	GetAllLoansSchema,
 	LoanApplicationIDSchema,
@@ -186,6 +187,7 @@ def get_application(**kwargs):
 		except Exception:
 			pass
 	data["farmer_data"] = raw_data or {}
+	data["registry_view"] = build_registry_view(raw_data)
 
 	return success_response(data=data, message="Application retrieved successfully")
 
