@@ -1632,7 +1632,12 @@ spec:
         headers:
           set:
             Cache-Control: public, max-age=31536000, immutable
-{{- if .Values.web.externalHosts }}
+{{- $files := .Values.files | default dict }}
+{{- if $files.serviceName }}
+    backends:
+    - serviceName: {{ $files.serviceName | quote }}
+      servicePort: {{ $files.port | default 8080 }}
+{{- else if .Values.web.externalHosts }}
     upstreams:
     - name: {{ required "web.serviceName is required" .Values.web.serviceName | quote }}
 {{- else }}
