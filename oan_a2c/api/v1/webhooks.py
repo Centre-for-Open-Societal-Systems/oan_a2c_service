@@ -10,9 +10,45 @@ from oan_a2c.api.utils import (
 )
 
 
+def _combine_phone_and_country_code(phone_number: str, country_code: str | None) -> str:
+	"""Combine a local/national phone_number with country_code into E.164 if needed.
+
+	Supports ISO 3166-1 alpha-2 codes (e.g. "ET") and numeric calling codes
+	(e.g. "+251", "251", "00251"). If phone_number is already E.164 (starts with
+	"+") or country_code is omitted, phone_number is returned as-is for
+	validate_phone_string().
+	"""
+	raw_phone = str(phone_number).strip()
+	if not country_code or not str(country_code).strip() or raw_phone.startswith("+"):
+		return raw_phone
+
+	import phonenumbers
+
+	cc = str(country_code).strip()
+	if cc.isalpha() and len(cc) == 2:
+		region = cc.upper()
+		if phonenumbers.country_code_for_region(region) == 0:
+			frappe.throw(_("Invalid country_code: {0}").format(country_code), frappe.ValidationError)
+	else:
+		digits = cc[2:] if cc.startswith("00") else cc.lstrip("+")
+		if not digits.isdigit():
+			frappe.throw(_("Invalid country_code: {0}").format(country_code), frappe.ValidationError)
+		region = phonenumbers.region_code_for_country_code(int(digits))
+		if region == "ZZ":
+			frappe.throw(_("Invalid country_code: {0}").format(country_code), frappe.ValidationError)
+
+	try:
+		parsed = phonenumbers.parse(raw_phone, region)
+	except phonenumbers.NumberParseException as e:
+		frappe.throw(_(str(e)), frappe.ValidationError)
+
+	return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+
+
 @handle_api_errors
 def lead_inbound(
 	phone_number: str | None = None,
+	country_code: str | None = None,
 	lead_source: str = "Missed Call",
 	external_ref_id: str | None = None,
 	timestamp: str | None = None,
@@ -46,8 +82,9 @@ def lead_inbound(
 		frappe.throw(_("phone_number is required"), frappe.MandatoryError)
 
 	# Same strict format rule as the user-facing create paths (international
-	# mobile number, E.164). Telco input is external, so validate before we
-	# persist it onto a lead.
+	# mobile number, E.164). When country_code is supplied separately, combine it
+	# with a local/national phone_number before running mobile validation.
+	phone_number = _combine_phone_and_country_code(phone_number, country_code)
 	try:
 		phone_number = validate_phone_string(phone_number)
 	except ValueError as e:
