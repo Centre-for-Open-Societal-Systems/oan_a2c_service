@@ -78,17 +78,19 @@ def lead_inbound(
 	"""
 	# Telco webhook is a guest/machine-to-machine endpoint.
 	# Lead creation and updates run with ignore_permissions=True.
-	if not phone_number:
+	if not phone_number or not str(phone_number).strip():
 		frappe.throw(_("phone_number is required"), frappe.MandatoryError)
 
-	# Same strict format rule as the user-facing create paths (international
-	# mobile number, E.164). When country_code is supplied separately, combine it
-	# with a local/national phone_number before running mobile validation.
-	phone_number = _combine_phone_and_country_code(phone_number, country_code)
-	try:
-		phone_number = validate_phone_string(phone_number)
-	except ValueError as e:
-		frappe.throw(_(str(e)), frappe.ValidationError)
+	phone_number = str(phone_number).strip()
+
+	# Only validate/normalize to E.164 when country_code is passed separately.
+	# Without country_code, phone_number is accepted without requiring a country code.
+	if country_code is not None and str(country_code).strip() != "":
+		phone_number = _combine_phone_and_country_code(phone_number, country_code)
+		try:
+			phone_number = validate_phone_string(phone_number)
+		except ValueError as e:
+			frappe.throw(_(str(e)), frappe.ValidationError)
 
 	# Validate and sanitize lead_source against permitted Select choices
 	allowed_sources = ("Missed Call", "IVR", "SMS", "Agent Entry")

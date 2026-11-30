@@ -248,6 +248,14 @@ class TestA2CLead(unittest.TestCase):
 		self.assertEqual(res["status"], "error")
 		self.assertEqual(res["code"], "VALIDATION_ERROR")
 
+	def test_6d_webhook_accepts_phone_without_country_code(self):
+		"""Webhook must accept phone_number without country_code and skip E.164 validation."""
+		res = lead_inbound(phone_number="0911000003", external_ref_id="TELCO-NO-CC")
+		self.assertEqual(res["status"], "success")
+		lead_id = res["data"]["lead_id"]
+		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "phone_number"), "0911000003")
+		frappe.delete_doc("A2C Lead", lead_id, ignore_permissions=True, force=True)
+
 	def test_7_external_id_uniqueness_enforced(self):
 		"""Programmatic external_id uniqueness check is enforced when populated."""
 		lead1 = frappe.new_doc("A2C Lead")
