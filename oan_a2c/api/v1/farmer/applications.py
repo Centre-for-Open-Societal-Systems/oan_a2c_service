@@ -314,6 +314,8 @@ def submit_application(**kwargs):
 	from oan_a2c.oan_messaging.notify import notify_application
 
 	notify_application(doc, "application_submitted")
+	# The bank's bell: the stage and status are written with db_set, which on_update cannot see.
+	doc.notify_submitted()
 
 	return success_response(
 		data={"submitted_at": to_tz_aware_iso(submitted_at)},

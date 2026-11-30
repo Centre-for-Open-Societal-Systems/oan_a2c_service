@@ -14,6 +14,7 @@ Usage:
 """
 
 import copy
+import re
 from pathlib import Path
 
 from oan_auth_service import gateway_apisix as gw
@@ -377,6 +378,32 @@ def static_files_route(tier: dict) -> dict:
 	}
 
 
+# `/files/*` is served by the Frappe nginx Service, not gunicorn: gunicorn answers it with a 404,
+# which the route's immutable Cache-Control then pins in browsers. The API routes stay on `web`.
+# gw.write_helm_templates has no per-route backend, so the files rule is patched here; `files`
+# is optional and falls back to `web`.
+FILES_BACKEND = """\
+{{- $files := .Values.files | default dict }}
+{{- if $files.serviceName }}
+    backends:
+    - serviceName: {{ $files.serviceName | quote }}
+      servicePort: {{ $files.port | default 8080 }}
+{{- else if .Values.web.externalHosts }}"""
+
+
+def route_files_to_nginx(path: Path) -> None:
+	text = path.read_text(encoding="utf-8")
+	rule = re.search(r"^  - name: static-public-files\n.*?(?=^  - name: |\Z)", text, re.M | re.S)
+	if not rule:
+		raise SystemExit(f"static-public-files rule not found in {path}")
+	patched, n = re.subn(
+		r"^\{\{- if \.Values\.web\.externalHosts \}\}", FILES_BACKEND, rule[0], count=1, flags=re.M
+	)
+	if n != 1:
+		raise SystemExit(f"static-public-files backend block not found in {path}")
+	path.write_text(text.replace(rule[0], patched), encoding="utf-8")
+
+
 def consumers() -> list[dict]:
 	keys = {**PARTNER_CONSUMERS, **DASHBOARD_CONSUMERS}
 	return [
@@ -446,6 +473,7 @@ def main():
 		required=HELM_REQUIRED,
 		ints={"WEB_PORT"},
 	)
+	route_files_to_nginx(K8S_DIR / "apisix-route.yaml")
 	gw.report(OUTPUT_PATH, routes, doc, spec)
 
 

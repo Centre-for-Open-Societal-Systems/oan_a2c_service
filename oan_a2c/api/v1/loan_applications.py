@@ -230,9 +230,15 @@ def _get_lead(lead_id):
 	return frappe.get_doc("A2C Lead", lead_id)
 
 
-def _get_consent_details(consent_id: str) -> dict:
-	"""Helper to retrieve and format consent request details and fields."""
-	frappe.has_permission("A2C Consent Request", "read", doc=consent_id, throw=True)
+def _get_consent_details(consent_id: str, check_permission: bool = True) -> dict:
+	"""Helper to retrieve and format consent request details and fields.
+
+	`check_permission=False` is for a caller that has already authorised the read through
+	the record that points at the consent (a bank reading an application it can see): bank
+	roles hold no DocPerm on A2C Consent Request itself.
+	"""
+	if check_permission:
+		frappe.has_permission("A2C Consent Request", "read", doc=consent_id, throw=True)
 	res_fields = (
 		frappe.db.get_value(
 			"A2C Consent Request",
@@ -495,6 +501,13 @@ def get_full_profile(**kwargs):
 			pass
 	data["farmer_data"] = raw_data or {}
 	data["registry_view"] = build_registry_view(raw_data)
+
+	# What the farmer agreed to share. The caller can already read this application, which is
+	# what gates it; the bank sees the scope, not the consent request's delivery internals.
+	if doc.consent_id and frappe.db.exists("A2C Consent Request", doc.consent_id):
+		consent = _get_consent_details(doc.consent_id, check_permission=False)
+		for key in ("purpose", "validity_from", "validity_to", "requested_data_fields"):
+			data[key] = consent.get(key)
 
 	return success_response(data=data, message="Full profile retrieved successfully")
 
@@ -1219,6 +1232,9 @@ def update_loan_status(**kwargs):
 		from oan_a2c.oan_messaging.notify import notify_status_change
 
 		notify_status_change(doc, target_archetype, resolved["stage_label"], status_changed=status_changed)
+		# The bank team's and the Development Agent's bell. The stage was written with db_set,
+		# so on_update never sees it as a change.
+		doc.notify_status_changed()
 
 	return success_response(message=_("Loan status updated to {0}.").format(resolved["stage_label"]))
 

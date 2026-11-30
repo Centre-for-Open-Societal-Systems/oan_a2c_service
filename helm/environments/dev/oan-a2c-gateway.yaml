@@ -59,6 +59,13 @@ web:
         httpCodes: [500, 502, 503, 504]
 
 
+# Public files (/files/*) go to the Frappe nginx Service, not gunicorn. Only nginx serves them;
+# gunicorn answers with a 404 that the route's immutable Cache-Control then pins in browsers.
+# Optional: unset, the files route follows `web`. The API routes always use `web`.
+files:
+  serviceName: a2c-frappe
+  port: 8080
+
 # Source addresses allowed on the partner webhook routes. Open for now so the partner and
 # vendor integrations can be tested from anywhere; the API key (key-auth) still applies.
 # Narrow to the partners' egress CIDRs (OpenG2P, telco IVR) before go-live.
