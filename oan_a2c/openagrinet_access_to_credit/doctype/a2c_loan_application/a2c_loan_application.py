@@ -91,10 +91,22 @@ class A2CLoanApplication(Document):
 			frappe.ValidationError,
 		)
 
-	def after_insert(self):
-		"""Notify the bank's team that a new application has landed."""
-		if self.status == "Active":
+	def _agent_recipients(self):
+		"""The Development Agent behind this application: the lead's assignee, or whoever filed it."""
+		users = set()
+		if self.lead_id:
+			assignee = frappe.db.get_value("A2C Lead", self.lead_id, "assigned_to")
+			if assignee:
+				users.add(assignee)
+		if self.application_source == "Agent" and self.owner:
+			users.add(self.owner)
+		return list(users)
+
+	def notify_submitted(self):
+		"""Tell the bank's team a new application has landed. Once per document instance."""
+		if self.flags.submitted_notified:
 			return
+		self.flags.submitted_notified = True
 		label = self.lead_id or self.name
 		notify_users(
 			self._bank_recipients(),
@@ -104,41 +116,45 @@ class A2CLoanApplication(Document):
 			docname=self.name,
 		)
 
+	def notify_status_changed(self):
+		"""Tell the bank's team and the Development Agent the application moved on.
+
+		Called by the API functions that move the application: a stage or status written with
+		`db_set` never reaches `on_update` as a changed value, so the hook alone misses them.
+		"""
+		if self.status == "Active" or self.flags.status_notified:
+			return
+		self.flags.status_notified = True
+		stage_name = self.stage_label or self.status
+		notify_users(
+			self._bank_recipients() + self._agent_recipients(),
+			subject=f"Loan application {self.name} is now {stage_name}",
+			message=(
+				f"Loan Application {self.name} for {self.lead_id or self.name} "
+				f"has been {stage_name} by {frappe.session.user}"
+			),
+			doctype="A2C Loan Application",
+			docname=self.name,
+		)
+
+	def after_insert(self):
+		"""Notify the bank's team when an application is created already submitted."""
+		if self.status == "Active":
+			return
+		self.notify_submitted()
+
 	def on_update(self):
-		"""Notify the bank's team when the application status changes."""
+		"""Notify on a status or stage change made through a plain save."""
 		if self.is_new() or (
 			not self.has_value_changed("status") and not self.has_value_changed("stage_label")
 		):
 			return
 
-		actor = frappe.session.user
-		old_status = self.get_value_before_save("status")
-
-		if old_status == "Active" and self.status != "Active":
-			label = self.lead_id or self.name
-			notify_users(
-				self._bank_recipients(),
-				subject="New loan application submitted",
-				message=f"New loan application submitted for {label} ({self.loan_product or 'no product'})",
-				doctype="A2C Loan Application",
-				docname=self.name,
-			)
+		if self.get_value_before_save("status") == "Active" and self.status != "Active":
+			self.notify_submitted()
 			return
 
-		if self.status == "Active":
-			return
-
-		stage_name = self.stage_label or self.status
-		notify_users(
-			self._bank_recipients(),
-			subject=f"Loan application {self.name} is now {stage_name}",
-			message=(
-				f"Loan Application {self.name} for {self.lead_id or self.name} "
-				f"has been {stage_name} by {actor}"
-			),
-			doctype="A2C Loan Application",
-			docname=self.name,
-		)
+		self.notify_status_changed()
 
 	def validate(self):
 		if self.is_new() and self.lead_id:

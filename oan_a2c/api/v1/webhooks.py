@@ -10,9 +10,45 @@ from oan_a2c.api.utils import (
 )
 
 
+def _combine_phone_and_country_code(phone_number: str, country_code: str | None) -> str:
+	"""Combine a local/national phone_number with country_code into E.164 if needed.
+
+	Supports ISO 3166-1 alpha-2 codes (e.g. "ET") and numeric calling codes
+	(e.g. "+251", "251", "00251"). If phone_number is already E.164 (starts with
+	"+") or country_code is omitted, phone_number is returned as-is for
+	validate_phone_string().
+	"""
+	raw_phone = str(phone_number).strip()
+	if not country_code or not str(country_code).strip() or raw_phone.startswith("+"):
+		return raw_phone
+
+	import phonenumbers
+
+	cc = str(country_code).strip()
+	if cc.isalpha() and len(cc) == 2:
+		region = cc.upper()
+		if phonenumbers.country_code_for_region(region) == 0:
+			frappe.throw(_("Invalid country_code: {0}").format(country_code), frappe.ValidationError)
+	else:
+		digits = cc[2:] if cc.startswith("00") else cc.lstrip("+")
+		if not digits.isdigit():
+			frappe.throw(_("Invalid country_code: {0}").format(country_code), frappe.ValidationError)
+		region = phonenumbers.region_code_for_country_code(int(digits))
+		if region == "ZZ":
+			frappe.throw(_("Invalid country_code: {0}").format(country_code), frappe.ValidationError)
+
+	try:
+		parsed = phonenumbers.parse(raw_phone, region)
+	except phonenumbers.NumberParseException as e:
+		frappe.throw(_(str(e)), frappe.ValidationError)
+
+	return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+
+
 @handle_api_errors
 def lead_inbound(
 	phone_number: str | None = None,
+	country_code: str | None = None,
 	lead_source: str = "Missed Call",
 	external_ref_id: str | None = None,
 	timestamp: str | None = None,
@@ -42,16 +78,19 @@ def lead_inbound(
 	"""
 	# Telco webhook is a guest/machine-to-machine endpoint.
 	# Lead creation and updates run with ignore_permissions=True.
-	if not phone_number:
+	if not phone_number or not str(phone_number).strip():
 		frappe.throw(_("phone_number is required"), frappe.MandatoryError)
 
-	# Same strict format rule as the user-facing create paths (international
-	# mobile number, E.164). Telco input is external, so validate before we
-	# persist it onto a lead.
-	try:
-		phone_number = validate_phone_string(phone_number)
-	except ValueError as e:
-		frappe.throw(_(str(e)), frappe.ValidationError)
+	phone_number = str(phone_number).strip()
+
+	# Only validate/normalize to E.164 when country_code is passed separately.
+	# Without country_code, phone_number is accepted without requiring a country code.
+	if country_code is not None and str(country_code).strip() != "":
+		phone_number = _combine_phone_and_country_code(phone_number, country_code)
+		try:
+			phone_number = validate_phone_string(phone_number)
+		except ValueError as e:
+			frappe.throw(_(str(e)), frappe.ValidationError)
 
 	# Validate and sanitize lead_source against permitted Select choices
 	allowed_sources = ("Missed Call", "IVR", "SMS", "Agent Entry")
