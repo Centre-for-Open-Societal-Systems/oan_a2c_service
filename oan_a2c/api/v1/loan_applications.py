@@ -1232,6 +1232,9 @@ def update_loan_status(**kwargs):
 		from oan_a2c.oan_messaging.notify import notify_status_change
 
 		notify_status_change(doc, target_archetype, resolved["stage_label"], status_changed=status_changed)
+		# The bank team's and the Development Agent's bell. The stage was written with db_set,
+		# so on_update never sees it as a change.
+		doc.notify_status_changed()
 
 	return success_response(message=_("Loan status updated to {0}.").format(resolved["stage_label"]))
 
