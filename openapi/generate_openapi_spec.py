@@ -1313,6 +1313,7 @@ REQ["BulkDeleteNotificationsRequest"] = OBJ(copy.deepcopy(_NOTIFICATION_IDS))
 REQ["LeadInboundRequest"] = OBJ(
 	{
 		"phone_number": S(),
+		"country_code": S(nullable=True),
 		"external_id": S(nullable=True),
 		"source": S(nullable=True, enum=["Missed Call", "IVR"]),
 	},
