@@ -77,7 +77,7 @@ openg2pSettings:
   aggregation_url: "https://aggregation.{{ .Values.global.baseDomain }}"
   agent_api_url: "https://staff-farmer.{{ .Values.global.baseDomain }}"
   # Must equal the partner_id claim of the partner token.
-  partner_id: A2C Service
+  partner_id: a2c_service
 
 # Secret with the credentials of the A2C partner client in the `partner` Keycloak realm, registered
 # by hand once per environment. Keys, each optional: client_id, client_secret, username, password
