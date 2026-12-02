@@ -228,6 +228,34 @@ class TestA2CLead(unittest.TestCase):
 		self.assertEqual(res["status"], "error")
 		self.assertEqual(res["code"], "VALIDATION_ERROR")
 
+	def test_6b_webhook_accepts_separate_country_code(self):
+		"""Webhook should combine local phone_number with numeric or ISO country_code into E.164."""
+		r1 = lead_inbound(phone_number="0911000001", country_code="+251", external_ref_id="TELCO-CC-1")
+		self.assertEqual(r1["status"], "success")
+		self.assertEqual(
+			frappe.db.get_value("A2C Lead", r1["data"]["lead_id"], "phone_number"), self.TEST_PHONE
+		)
+
+		r2 = lead_inbound(phone_number="911000002", country_code="ET", external_ref_id="TELCO-CC-2")
+		self.assertEqual(r2["status"], "success")
+		self.assertEqual(
+			frappe.db.get_value("A2C Lead", r2["data"]["lead_id"], "phone_number"), self.TEST_PHONE_2
+		)
+
+	def test_6c_webhook_invalid_country_code_raises(self):
+		"""Webhook must reject an invalid separate country_code."""
+		res = lead_inbound(phone_number="0911000001", country_code="XX")
+		self.assertEqual(res["status"], "error")
+		self.assertEqual(res["code"], "VALIDATION_ERROR")
+
+	def test_6d_webhook_accepts_phone_without_country_code(self):
+		"""Webhook must accept phone_number without country_code and skip E.164 validation."""
+		res = lead_inbound(phone_number="0911000003", external_ref_id="TELCO-NO-CC")
+		self.assertEqual(res["status"], "success")
+		lead_id = res["data"]["lead_id"]
+		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "phone_number"), "0911000003")
+		frappe.delete_doc("A2C Lead", lead_id, ignore_permissions=True, force=True)
+
 	def test_7_external_id_uniqueness_enforced(self):
 		"""Programmatic external_id uniqueness check is enforced when populated."""
 		lead1 = frappe.new_doc("A2C Lead")
