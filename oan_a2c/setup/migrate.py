@@ -1,5 +1,5 @@
 import frappe
-from frappe.installer import update_site_config
+from frappe.installer import install_app, update_site_config
 
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, FARMER_ROLE
 from oan_a2c.setup.administrative_areas import seed_administrative_areas
@@ -45,7 +45,14 @@ def after_install():
 	seed_notifications()
 
 
+def ensure_messaging_app():
+	"""Install oan_messaging_service on existing sites upgraded from oan_messaging_connector."""
+	if "oan_messaging_service" not in frappe.get_installed_apps():
+		install_app("oan_messaging_service", set_as_patched=True)
+
+
 def after_migrate():
+	ensure_messaging_app()
 	setup_roles()
 	ensure_partner_service_user()
 	setup_custom_fields()
