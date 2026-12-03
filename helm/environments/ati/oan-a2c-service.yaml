@@ -1,0 +1,67 @@
+# Values for the oan-a2c-service chart (helm/oan-a2c-service).
+# Target: the ATI UAT cluster (Rancher rancher.ati.gov.et, cluster oan-cluster), base domain oan.ati.gov.et.
+# Release `a2c`, namespace `a2c`.
+#
+# Database: PostgreSQL 16 on VM oan-service-db-01 (10.1.165.205, "service-db"), reached through ati-platform >= 0.7.0
+# (oan-helm environments/ati, DB-SETUP.md "service-db"):
+#   service-db.db-proxy.svc.cluster.local:5432 (read-write) -> HAProxy -> PgBouncer :6432 on .205 (session pooling)
+# 5433 on the same Service is read-only and is, for now, the same server (no replica).
+# The create-site job signs in as `postgres` and creates the site's own database and user; PgBouncer looks users up in
+# PostgreSQL (auth_query), so nothing has to be added on the VM for them.
+#
+# Before the first install (once, in namespace a2c):
+# - Secret oan-frappe-common-db (key `password`): the service-db `postgres` password, from
+#   .205:/root/.openg2p/postgres-password. Copy the file, never paste the password, then delete the copy:
+#     kubectl -n a2c create secret generic oan-frappe-common-db --from-file=password=<copy of that file>
+# - Secret ecr-creds: add `a2c` to ecr.namespaces in oan-helm environments/ati/values/ati-platform.yaml and upgrade
+#   ati-platform; its ECR refresh then writes ecr-creds into a2c.
+#
+# Set at install, not here:
+# - frappe.image.tag: the image tag to deploy (e.g. the staging tag `<version>-staging.<build>`)
+# - frappe.persistence.worker.storageClass: a ReadWriteMany class (see persistence below)
+
+global:
+  # The hosts of iamServices and openg2pSettings (chart values.yaml) follow it.
+  baseDomain: oan.ati.gov.et
+
+frappe:
+  image:
+    repository: 379220350808.dkr.ecr.ap-south-1.amazonaws.com/eoan/oan-a2c-service/a2c-service
+
+  # ATI nodes have no ECR role: pull with the Secret ati-platform keeps refreshed (ecr.secretName). frappe-service
+  # makes its own ServiceAccount, so the Pods get it only through this list.
+  imagePullSecrets:
+  - name: ecr-creds
+
+  # oan-service-db-01 through the ATI database proxy (ati-platform db-proxy/service-db).
+  dbHost: service-db.db-proxy.svc.cluster.local
+  dbPort: 5432
+  dbRootUser: postgres
+  dbExistingSecret: oan-frappe-common-db
+  dbExistingSecretPasswordKey: password
+
+  nginx:
+    environment:
+      frappeSiteNameHeader: a2c-service.oan.ati.gov.et
+      # Trust X-Forwarded-For from the RKE2 pod network (the ingress in front of nginx).
+      upstreamRealIPAddress: 10.42.0.0/16
+
+  persistence:
+    worker:
+      # Every Frappe Pod mounts the sites volume, so it must be ReadWriteMany. ATI's only class (harvester) is not
+      # confirmed RWX yet: set the class at install with --set frappe.persistence.worker.storageClass=<class>.
+      storageClass: ""
+
+  siteConfig:
+    values:
+      host_name: https://a2c-service.oan.ati.gov.et
+    # No demo data on UAT.
+    seed:
+      enabled: false
+
+  gatewayAccess:
+    enabled: false
+
+  jobs:
+    createSite:
+      siteName: a2c-service.oan.ati.gov.et
