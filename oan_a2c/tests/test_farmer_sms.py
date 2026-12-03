@@ -1,6 +1,6 @@
-"""Credit (A2C) farmer SMS queued through oan_messaging_connector.
+"""Credit (A2C) farmer SMS queued through oan_messaging_service.
 
-Nothing is dispatched here: the connector's own tests cover dispatch and polling. Each
+Nothing is dispatched here: the messaging app's own tests cover dispatch and polling. Each
 test runs in a transaction that IntegrationTestCase rolls back.
 """
 
@@ -9,12 +9,12 @@ from unittest import mock
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from oan_messaging_connector.sms import fits_one_sms
+from oan_messaging_service.sms import fits_one_sms
 
 from oan_a2c.oan_messaging import events, notify
 from oan_a2c.setup.notifications import NOTIFICATION_EVENTS
 
-PHONE = "0900000711"
+PHONE = "+251900000711"
 APP = "APP-2026-91001"
 
 
@@ -56,26 +56,35 @@ def visit_doc(starts_in=timedelta(days=2), **kw):
 class TestFarmerSms(IntegrationTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
-		keys = ("oan_messaging_enabled", "oan_messaging_base_url", "oan_messaging_token")
-		self._conf = {k: frappe.conf.get(k) for k in keys}
-		frappe.conf.oan_messaging_enabled = 1
-		frappe.conf.oan_messaging_base_url = "https://oan-messaging.example.invalid"
-		frappe.conf.oan_messaging_token = "oanmsg_" + "t" * 43
-		self.addCleanup(self._restore_conf)
+		messaging_settings = {
+			"enabled": 1,
+			"base_url": "https://8028.example.invalid/sms-api/v1",
+			"client_secret": "test-client-secret",
+			"client_cert": "test-client-cert",
+			"client_key": "test-client-key",
+			"ca_cert": None,
+			"telegram_api_url": None,
+			"telegram_bot_token": None,
+			"send_to_all_numbers": 1,
+			"allowed_recipients": None,
+			"callback_secret": None,
+			"callback_secret_previous": None,
+			"max_attempts": 3,
+		}
+		for target in ("oan_messaging_service.outbox.settings", "oan_messaging_service.api.settings"):
+			patcher = mock.patch(target, return_value=messaging_settings)
+			patcher.start()
+			self.addCleanup(patcher.stop)
 		real_get_value = frappe.db.get_value
 		phone = mock.patch.object(
 			frappe.db,
 			"get_value",
-			side_effect=lambda doctype, *a, **kw: PHONE
-			if doctype == "A2C Lead"
-			else real_get_value(doctype, *a, **kw),
+			side_effect=lambda doctype, *a, **kw: (
+				PHONE if doctype == "A2C Lead" else real_get_value(doctype, *a, **kw)
+			),
 		)
 		phone.start()
 		self.addCleanup(phone.stop)
-
-	def _restore_conf(self):
-		for k, v in self._conf.items():
-			frappe.conf[k] = v
 
 	def msg(self, name):
 		self.assertIsNotNone(name)

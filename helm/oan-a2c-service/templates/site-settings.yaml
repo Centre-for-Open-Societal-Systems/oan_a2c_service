@@ -1,4 +1,4 @@
-{{- if or .Values.iamServices .Values.openg2pSettings .Values.messagingSettings }}
+{{- if or .Values.iamServices .Values.openg2pSettings .Values.mdsGeography .Values.messagingSettings }}
 {{- /*
 Writes iamServices (`OAN IAM Service` rows) and openg2pSettings (`A2C OpenG2P Settings`) into the DB
 of the site on every install and upgrade, the way the OpenG2P IAM seeds its login_providers table from
@@ -29,6 +29,7 @@ type: Opaque
 stringData:
   iam_services.json: {{ tpl (toJson (default list .Values.iamServices)) . | quote }}
   openg2p_settings.json: {{ tpl (toJson (default dict .Values.openg2pSettings)) . | quote }}
+  mds_geography.json: {{ tpl (toJson (default dict .Values.mdsGeography)) . | quote }}
   messaging_settings.json: {{ tpl (toJson (default dict .Values.messagingSettings)) . | quote }}
 ---
 apiVersion: batch/v1
@@ -85,6 +86,11 @@ spec:
             secretKeyRef:
               name: {{ $fullname }}-site-settings
               key: openg2p_settings.json
+        - name: OAN_MDS_GEOGRAPHY
+          valueFrom:
+            secretKeyRef:
+              name: {{ $fullname }}-site-settings
+              key: mds_geography.json
         - name: OAN_MESSAGING_SETTINGS
           valueFrom:
             secretKeyRef:
@@ -101,12 +107,14 @@ spec:
         {{- end }}
         {{- end }}
         {{- if $messagingSecret.name }}
-        - name: OAN_MESSAGING_TOKEN
+        {{- range $env, $key := dict "OAN_MESSAGING_CLIENT_SECRET" "client_secret" "OAN_MESSAGING_CLIENT_KEY" "client_key" "OAN_MESSAGING_CALLBACK_SECRET" "callback_secret" "OAN_MESSAGING_TELEGRAM_BOT_TOKEN" "telegram_bot_token" }}
+        - name: {{ $env }}
           valueFrom:
             secretKeyRef:
               name: {{ $messagingSecret.name }}
-              key: token
+              key: {{ $key }}
               optional: true
+        {{- end }}
         {{- end }}
         volumeMounts:
         - name: sites-dir

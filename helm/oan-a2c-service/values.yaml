@@ -86,14 +86,20 @@ openg2pSettings:
 openg2pPartnerSecret:
   name: oan-a2c-openg2p-partner
 
+# Master Data Service (Geography) fields of `A2C OpenG2P Settings`, written by the same Job on
+# every install and upgrade. Empty: left as set on the desk.
+mdsGeography:
+  mds_base_url: "https://master-data.{{ .Values.global.baseDomain }}"
+  mds_geo_sync_enabled: 1
+
 # Fields of `OAN Messaging Settings`, written into the DB by the same Job.
 # Field names are the DocType's; values are templates. Empty values are skipped.
 messagingSettings:
   enabled: 1
-  base_url: "https://oan-messaging.{{ .Values.global.baseDomain }}"
+  base_url: "https://8028.et:3400/sms-api/v1"
 
-# Secret with the OAN Messaging caller token (key `token`), created once per environment.
-# Missing key or Secret keeps the DB value. Empty name: no token from Kubernetes.
+# Secret with the 8028 credentials (`client_secret`, `client_key`, `callback_secret`, `telegram_bot_token`).
+# Missing keys or Secret keep the DB values. Empty name: no secrets from Kubernetes.
 messagingSecret:
   name: oan-a2c-messaging
 
@@ -237,5 +243,5 @@ frappe:
       adminExistingSecret: oan-a2c-admin
       installApps:
       - oan_auth_service
-      - oan_messaging_connector
+      - oan_messaging_service
       - oan_a2c

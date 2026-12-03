@@ -25,7 +25,12 @@
     "consent_section",
     "purpose_code",
     "subject_id_type",
-    "timeframe"
+    "timeframe",
+    "sec_mds_geography",
+    "mds_base_url",
+    "mds_geo_sync_enabled",
+    "mds_geo_version",
+    "mds_last_synced_at"
   ],
   "fields": [
     {
@@ -153,6 +158,38 @@
       "fieldtype": "Select",
       "label": "Beneficiary-360 Timeframe",
       "options": "Timeframe-Short\nTimeframe-Medium\nTimeframe-Long"
+    },
+    {
+      "fieldname": "sec_mds_geography",
+      "fieldtype": "Section Break",
+      "label": "Master Data Service (Geography)"
+    },
+    {
+      "description": "Base URL of the Master Data Service API, e.g. https://master-data.development.oanstaging.com. Leave blank to disable MDS geography sync.",
+      "fieldname": "mds_base_url",
+      "fieldtype": "Data",
+      "label": "MDS API Base URL",
+      "options": "URL"
+    },
+    {
+      "default": "0",
+      "description": "When ticked, the daily scheduler checks /public/geography for a new published version and syncs A2C Administrative Area.",
+      "fieldname": "mds_geo_sync_enabled",
+      "fieldtype": "Check",
+      "label": "Sync Geography Automatically"
+    },
+    {
+      "description": "Last published MDS geography version synced into A2C Administrative Area.",
+      "fieldname": "mds_geo_version",
+      "fieldtype": "Int",
+      "label": "Synced MDS Version",
+      "read_only": 1
+    },
+    {
+      "fieldname": "mds_last_synced_at",
+      "fieldtype": "Datetime",
+      "label": "Last MDS Sync",
+      "read_only": 1
     }
   ],
   "issingle": 1,
