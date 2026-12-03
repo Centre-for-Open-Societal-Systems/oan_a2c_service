@@ -212,6 +212,9 @@ scheduler_events = {
 	"hourly": [
 		"oan_a2c.a2c_marketplace.stats_cache.reconcile_all_banks",
 	],
+	"daily": [
+		"oan_a2c.a2c_marketplace.mds_geo_sync.enqueue_scheduled_sync",
+	],
 	# The public dashboard charts read only this snapshot, so this is how fresh they are.
 	"cron": {
 		"*/15 * * * *": [
