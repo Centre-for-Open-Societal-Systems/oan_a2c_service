@@ -1,4 +1,4 @@
-{{- if or .Values.iamServices .Values.openg2pSettings .Values.messagingSettings }}
+{{- if or .Values.iamServices .Values.openg2pSettings .Values.mdsGeography .Values.messagingSettings }}
 {{- /*
 Writes iamServices (`OAN IAM Service` rows) and openg2pSettings (`A2C OpenG2P Settings`) into the DB
 of the site on every install and upgrade, the way the OpenG2P IAM seeds its login_providers table from
@@ -29,6 +29,7 @@ type: Opaque
 stringData:
   iam_services.json: {{ tpl (toJson (default list .Values.iamServices)) . | quote }}
   openg2p_settings.json: {{ tpl (toJson (default dict .Values.openg2pSettings)) . | quote }}
+  mds_geography.json: {{ tpl (toJson (default dict .Values.mdsGeography)) . | quote }}
   messaging_settings.json: {{ tpl (toJson (default dict .Values.messagingSettings)) . | quote }}
 ---
 apiVersion: batch/v1
@@ -85,6 +86,11 @@ spec:
             secretKeyRef:
               name: {{ $fullname }}-site-settings
               key: openg2p_settings.json
+        - name: OAN_MDS_GEOGRAPHY
+          valueFrom:
+            secretKeyRef:
+              name: {{ $fullname }}-site-settings
+              key: mds_geography.json
         - name: OAN_MESSAGING_SETTINGS
           valueFrom:
             secretKeyRef:

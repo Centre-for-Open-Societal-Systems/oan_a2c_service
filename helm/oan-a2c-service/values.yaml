@@ -86,6 +86,12 @@ openg2pSettings:
 openg2pPartnerSecret:
   name: oan-a2c-openg2p-partner
 
+# Master Data Service (Geography) fields of `A2C OpenG2P Settings`, written by the same Job on
+# every install and upgrade. Empty: left as set on the desk.
+mdsGeography:
+  mds_base_url: "https://master-data.{{ .Values.global.baseDomain }}"
+  mds_geo_sync_enabled: 1
+
 # Fields of `OAN Messaging Settings`, written into the DB by the same Job.
 # Field names are the DocType's; values are templates. Empty values are skipped.
 messagingSettings:

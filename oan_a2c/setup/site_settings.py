@@ -10,12 +10,14 @@ import os
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 from oan_messaging_service.site_settings import sync_settings as sync_messaging_settings
 
 IAM_SERVICE_DOCTYPE = "OAN IAM Service"
 OPENG2P_SETTINGS_DOCTYPE = "A2C OpenG2P Settings"
 IAM_SERVICES_ENV = "OAN_IAM_SERVICES"
 OPENG2P_SETTINGS_ENV = "OAN_OPENG2P_SETTINGS"
+MDS_GEOGRAPHY_ENV = "OAN_MDS_GEOGRAPHY"
 # Partner credentials, read from the Secret the chart's openg2pPartnerSecret names.
 OPENG2P_PARTNER_ENV = {
 	"partner_client_id": "OAN_OPENG2P_PARTNER_CLIENT_ID",
@@ -28,6 +30,7 @@ OPENG2P_PARTNER_ENV = {
 def sync():
 	sync_iam_services()
 	sync_openg2p_settings()
+	sync_mds_geography()
 	sync_messaging_settings()
 
 
@@ -81,6 +84,24 @@ def sync_openg2p_settings():
 			values[fieldname] = os.environ[env]
 	if not values:
 		return
+	_write_openg2p_settings(values)
+
+
+def sync_mds_geography():
+	"""Set the MDS geography fields on `A2C OpenG2P Settings` from $OAN_MDS_GEOGRAPHY."""
+	values = {
+		fieldname: value
+		for fieldname, value in json.loads(os.environ.get(MDS_GEOGRAPHY_ENV) or "{}").items()
+		if value not in (None, "")
+	}
+	if "mds_geo_sync_enabled" in values:
+		values["mds_geo_sync_enabled"] = cint(values["mds_geo_sync_enabled"])
+	if not values:
+		return
+	_write_openg2p_settings(values)
+
+
+def _write_openg2p_settings(values: dict):
 	meta = frappe.get_meta(OPENG2P_SETTINGS_DOCTYPE)
 	unknown = sorted(fieldname for fieldname in values if not meta.has_field(fieldname))
 	if unknown:
