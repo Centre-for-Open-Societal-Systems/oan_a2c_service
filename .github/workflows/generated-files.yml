@@ -1,0 +1,66 @@
+name: Generated files
+
+# Every push and PR: apisix/ must match what the generator produces from the committed
+# OpenAPI spec and from oan_auth_service's spec (its /v1/admin routes come from there, so a
+# change in oan_auth_service alone can make apisix/ stale).
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: generated-files-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    name: APISIX in sync
+
+    steps:
+      - name: Clone
+        uses: actions/checkout@v6
+
+      - name: Clone oan_auth_service
+        uses: actions/checkout@v6
+        with:
+          repository: Centre-for-Open-Societal-Systems/oan_auth_service
+          ref: develop
+          path: oan_auth_service
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+
+      # The generator imports only oan_auth_service.gateway_apisix, which needs no frappe.
+      # PyYAML is pinned so line wrapping in the generated YAML matches what was committed.
+      - name: Install PyYAML
+        run: pip install PyYAML==6.0.3
+
+      # Placeholders and defaults the committed adc.yaml was generated with: hosts stay
+      # ${VAR} for ADC and Helm to fill in at deploy time.
+      - name: Regenerate
+        env:
+          PYTHONPATH: ${{ github.workspace }}/oan_auth_service
+          OAN_A2C_UPSTREAM_HOST: placeholder
+          OAN_A2C_UPSTREAM_PORT: '8080'
+          APISIX_REDIS_HOST: redis
+          APISIX_REDIS_PORT: '6379'
+          CORS_ORIGINS_REGEX: https?://localhost(:[0-9]+)?
+        run: python3 apisix/generate_apisix_config_from_spec.py
+
+      # The committed Helm templates wrap hosts in `tpl` so values can use {{ .Values.* }}; the
+      # generator does not emit that, so it is reapplied here before comparing.
+      - name: Reapply the tpl patch to the Helm templates
+        working-directory: apisix/k8s/templates
+        run: |
+          sed -i 's/^      - {{ \. | quote }}$/      - {{ tpl . $ | quote }}/' apisix-route.yaml
+          sed -i -e 's/^{{- toYaml \. | nindent 4 }}$/{{- tpl (toYaml .) $ | nindent 4 }}/' \
+            -e 's/{{ required "siteName is required" \.Values\.siteName | quote }}/{{ tpl (required "siteName is required" .Values.siteName) . | quote }}/' apisix-upstream.yaml
+
+      - name: Fail on drift
+        run: |
+          if ! git diff --exit-code -- apisix/; then
+            echo "::error::apisix/ is out of date. Run apisix/generate_apisix_config_from_spec.py and commit the result."
+            exit 1
+          fi

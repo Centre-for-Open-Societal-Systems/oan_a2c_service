@@ -34,7 +34,8 @@ if python3 -c 'import oan_auth_service' 2>/dev/null; then
   git diff --exit-code -- apisix/ \
     || { echo "apisix/ is out of date with the OpenAPI spec: run the generator and commit" >&2; exit 1; }
 else
-  echo "=== oan_auth_service not importable: skipping the generator drift check ==="
+  echo "=== WARNING: oan_auth_service is not importable on this agent, so the generator drift check was SKIPPED." >&2
+  echo "=== The enforcing check is the 'Generated files' GitHub workflow; make sure it passed for this commit. ===" >&2
 fi
 
 echo "=== Gateway ${RELEASE}: namespace ${NS}, APISIX in ${APISIX_NS} ==="

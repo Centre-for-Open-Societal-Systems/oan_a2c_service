@@ -35,6 +35,155 @@ services:
       - ^/(v[0-9]+)/(.*)
       - /api/$1/$2
   routes:
+  - name: oan-a2c-auth-admin-bearer-delete
+    description: Admin user and role management. Low volume. Keyed per IP while GATEWAY_JWT is off; per
+      token once the gateway verifies tokens.
+    labels:
+      app: oan-a2c
+      tier: auth-admin
+      auth: bearer
+    uris:
+    - /v1/admin/permissions
+    - /v1/admin/roles/:role
+    - /v1/admin/users/:user_id
+    - /v1/admin/users/:user_id/roles/:role
+    - /v1/admin/users/:user_id/sessions
+    - /v1/admin/users/:user_id/user-permissions/:name
+    methods:
+    - DELETE
+    plugins:
+      limit-count:
+        rules:
+        - count: 60
+          time_window: 60
+          key: $remote_addr:min
+        - count: 1000
+          time_window: 3600
+          key: $remote_addr:hour
+        rejected_code: 429
+        show_limit_quota_header: true
+        policy: redis
+        redis_host: redis
+        redis_port: 6379
+        allow_degradation: true
+  - name: oan-a2c-auth-admin-bearer-get
+    description: Admin user and role management. Low volume. Keyed per IP while GATEWAY_JWT is off; per
+      token once the gateway verifies tokens.
+    labels:
+      app: oan-a2c
+      tier: auth-admin
+      auth: bearer
+    uris:
+    - /v1/admin/permissions
+    - /v1/admin/permissions/catalogue
+    - /v1/admin/roles
+    - /v1/admin/roles/:role
+    - /v1/admin/users
+    - /v1/admin/users/:user_id
+    - /v1/admin/users/:user_id/roles
+    - /v1/admin/users/:user_id/user-permissions
+    methods:
+    - GET
+    plugins:
+      limit-count:
+        rules:
+        - count: 60
+          time_window: 60
+          key: $remote_addr:min
+        - count: 1000
+          time_window: 3600
+          key: $remote_addr:hour
+        rejected_code: 429
+        show_limit_quota_header: true
+        policy: redis
+        redis_host: redis
+        redis_port: 6379
+        allow_degradation: true
+  - name: oan-a2c-auth-admin-bearer-patch
+    description: Admin user and role management. Low volume. Keyed per IP while GATEWAY_JWT is off; per
+      token once the gateway verifies tokens.
+    labels:
+      app: oan-a2c
+      tier: auth-admin
+      auth: bearer
+    uris:
+    - /v1/admin/roles/:role
+    - /v1/admin/users/:user_id
+    methods:
+    - PATCH
+    plugins:
+      limit-count:
+        rules:
+        - count: 60
+          time_window: 60
+          key: $remote_addr:min
+        - count: 1000
+          time_window: 3600
+          key: $remote_addr:hour
+        rejected_code: 429
+        show_limit_quota_header: true
+        policy: redis
+        redis_host: redis
+        redis_port: 6379
+        allow_degradation: true
+  - name: oan-a2c-auth-admin-bearer-post
+    description: Admin user and role management. Low volume. Keyed per IP while GATEWAY_JWT is off; per
+      token once the gateway verifies tokens.
+    labels:
+      app: oan-a2c
+      tier: auth-admin
+      auth: bearer
+    uris:
+    - /v1/admin/permissions/reset
+    - /v1/admin/roles
+    - /v1/admin/users
+    - /v1/admin/users/:user_id/roles
+    - /v1/admin/users/:user_id/temporary-password
+    - /v1/admin/users/:user_id/user-permissions
+    methods:
+    - POST
+    plugins:
+      limit-count:
+        rules:
+        - count: 60
+          time_window: 60
+          key: $remote_addr:min
+        - count: 1000
+          time_window: 3600
+          key: $remote_addr:hour
+        rejected_code: 429
+        show_limit_quota_header: true
+        policy: redis
+        redis_host: redis
+        redis_port: 6379
+        allow_degradation: true
+  - name: oan-a2c-auth-admin-bearer-put
+    description: Admin user and role management. Low volume. Keyed per IP while GATEWAY_JWT is off; per
+      token once the gateway verifies tokens.
+    labels:
+      app: oan-a2c
+      tier: auth-admin
+      auth: bearer
+    uris:
+    - /v1/admin/credentials
+    - /v1/admin/permissions
+    methods:
+    - PUT
+    plugins:
+      limit-count:
+        rules:
+        - count: 60
+          time_window: 60
+          key: $remote_addr:min
+        - count: 1000
+          time_window: 3600
+          key: $remote_addr:hour
+        rejected_code: 429
+        show_limit_quota_header: true
+        policy: redis
+        redis_host: redis
+        redis_port: 6379
+        allow_degradation: true
   - name: oan-a2c-auth-credentials-public-post
     description: Credential-sensitive endpoints (login, register, reset). Per-IP limit against stuffing,
       loose enough for users sharing one address behind NAT; per-account limits are enforced by the app.
