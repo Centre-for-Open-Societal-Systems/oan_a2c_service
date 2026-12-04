@@ -107,6 +107,24 @@ def copy_files(seed):
 					shutil.copyfile(os.path.join(root, name), path)
 
 
+def _load_pack(pack_dir, password):
+	with open(os.path.join(pack_dir, "manifest.json")) as f:  # nosemgrep
+		manifest = json.load(f)
+	copy_files(pack_dir)
+	failed = 0
+	for doctype in manifest["order"]:
+		if not frappe.db.exists("DocType", doctype):
+			print(f"{doctype}: not on this site, skipped")
+			continue
+		with open(os.path.join(pack_dir, "data", manifest["files"][doctype])) as f:  # nosemgrep
+			rows = json.load(f)
+		if doctype in manifest["singles"]:
+			load_single(doctype, rows[0])
+		else:
+			failed += load_doctype(doctype, rows, password)
+	return failed
+
+
 def main(site, seed):
 	frappe.init(site=site, sites_path=".")
 	frappe.connect()
@@ -114,20 +132,18 @@ def main(site, seed):
 	frappe.flags.in_import = True
 	frappe.flags.mute_emails = True
 	password = os.environ.get("SEED_USER_PASSWORD")
-	with open(os.path.join(seed, "manifest.json")) as f:  # nosemgrep
-		manifest = json.load(f)
-	copy_files(seed)
-	failed = 0
-	for doctype in manifest["order"]:
-		if not frappe.db.exists("DocType", doctype):
-			print(f"{doctype}: not on this site, skipped")
-			continue
-		with open(os.path.join(seed, "data", manifest["files"][doctype])) as f:  # nosemgrep
-			rows = json.load(f)
-		if doctype in manifest["singles"]:
-			load_single(doctype, rows[0])
-		else:
-			failed += load_doctype(doctype, rows, password)
+	if os.path.exists(os.path.join(seed, "manifest.json")):
+		pack_dirs = [seed]
+	else:
+		pack_dirs = [
+			os.path.join(seed, name)
+			for name in ("master", "demo")
+			if os.path.exists(os.path.join(seed, name, "manifest.json"))
+		]
+	if not pack_dirs:
+		frappe.destroy()
+		sys.exit(f"No manifest.json found in {seed}")
+	failed = sum(_load_pack(pack_dir, password) for pack_dir in pack_dirs)
 	frappe.clear_cache()
 	frappe.destroy()
 	if failed:
