@@ -12,7 +12,7 @@ from oan_a2c.api.utils import (
 	success_response,
 	validate_request,
 )
-from oan_a2c.api.v1.consent.bene360 import extract_profile_fields
+from oan_a2c.api.v1.consent.bene360 import extract_farmer_id, extract_profile_fields
 
 
 class SelectedDataSchema(BaseModel):
@@ -178,7 +178,9 @@ def process_consent_data(data, consent_doc_name, consent_request_id):
 
 		updates = {
 			**profile_fields,
-			"farmer_id": farmer_data.id,
+			# The shared farmer-registry id (FR-...); the webhook's own id is the registry
+			# record id, kept only when the beneficiary360 record carries no farmer id.
+			"farmer_id": extract_farmer_id(raw_selected_data) or farmer_data.id,
 			"consent_id": consent_doc_name,
 			# None on a status-only redelivery, which the loop below skips, so the
 			# blob captured by an earlier delivery survives.

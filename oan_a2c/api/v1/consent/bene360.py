@@ -20,7 +20,9 @@ from frappe.utils import cint
 ACRE_TO_HECTARE = 0.40468564224
 
 FARMER_REGISTRY = "FARMER_REGISTRY"
+CROPSOWN_REGISTRY = "CROPSOWN_REGISTRY"
 PERSONAL = "farmer_personal_details"
+CROP_SOWN = "crop_sown_details"
 
 
 def _capitalize(value):
@@ -80,6 +82,29 @@ def _farmer_register(record):
 		),
 		None,
 	)
+
+
+def extract_farmer_id(record) -> str | None:
+	"""The shared farmer-registry id (`FR-...`) from a beneficiary360 record.
+
+	The Farmer Registry's own `farmer_personal_details.farmer_id` wins. Until the AL
+	exposes it, the Crop Sown Registry carries the same id under
+	`crop_sown_details.farmer_info.farmer_id`, which covers farmers with crop data.
+	None when neither is present; callers fall back to the consent webhook's farmer id."""
+	farmer_register = _farmer_register(record)
+	if farmer_register:
+		value = _dig(farmer_register.get("attributes") or {}, f"{PERSONAL}.farmer_id")
+		if value not in (None, "", False):
+			return str(value)
+
+	for registry in (record or {}).get("registries") or []:
+		if registry.get("registryCode") != CROPSOWN_REGISTRY:
+			continue
+		for register in registry.get("registers") or []:
+			value = _dig(register.get("attributes") or {}, f"{CROP_SOWN}.farmer_info.farmer_id")
+			if value not in (None, "", False):
+				return str(value)
+	return None
 
 
 def _farmland_hectares(farms):

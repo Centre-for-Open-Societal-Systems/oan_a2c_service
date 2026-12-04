@@ -139,6 +139,19 @@ def _require_draft_for_farmer(application_id):
 		)
 
 
+def _list_supporting_documents(application_id: str) -> list[dict]:
+	"""Files uploaded under a loan application, newest fields normalised for the API."""
+	files = frappe.get_list(
+		"File",
+		filters={"attached_to_doctype": "A2C Loan Application", "attached_to_name": application_id},
+		fields=["name", "file_name", "file_url", "creation"],
+		ignore_permissions=False,
+	)
+	for f in files:
+		f["creation"] = to_tz_aware_iso(f["creation"])
+	return files
+
+
 def _get_app(application_id):
 	if not frappe.db.exists("A2C Loan Application", application_id):
 		frappe.throw(_("Loan Application {0} not found").format(application_id), frappe.DoesNotExistError)
@@ -495,6 +508,7 @@ def get_full_profile(**kwargs):
 			pass
 	data["farmer_data"] = raw_data or {}
 	data["registry_view"] = build_registry_view(raw_data)
+	data["supporting_documents"] = _list_supporting_documents(application_id)
 
 	return success_response(data=data, message="Full profile retrieved successfully")
 
@@ -895,15 +909,7 @@ def get_supporting_documents(**kwargs):
 	frappe.has_permission("A2C Loan Application", "read", doc=application_id, throw=True)
 	_get_app(application_id)
 
-	files = frappe.get_list(
-		"File",
-		filters={"attached_to_doctype": "A2C Loan Application", "attached_to_name": application_id},
-		fields=["name", "file_name", "file_url", "creation"],
-		ignore_permissions=False,
-	)
-
-	for f in files:
-		f["creation"] = to_tz_aware_iso(f["creation"])
+	files = _list_supporting_documents(application_id)
 
 	return success_response(data=files, message="Supporting documents retrieved successfully")
 
