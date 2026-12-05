@@ -974,6 +974,7 @@ class TestFarmerProfileAndConsent(FarmerB2CFixtures):
 				"farmer": "openg2p-id-dev-sub",
 				"farmer_fayda_id": f"fayda-dev-sub-{self.h}",
 				"status": "Approved",
+				"data_fetched_at": frappe.utils.now_datetime(),
 				"owner": self.dev_agent,
 			}
 		).insert(ignore_permissions=True, ignore_mandatory=True)
