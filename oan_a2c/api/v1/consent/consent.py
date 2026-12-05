@@ -654,6 +654,7 @@ def _from_path(kwargs):
 	return kwargs
 
 
+@handle_api_errors
 def create_consent_request(**kwargs):
 	"""Open a consent request; the Consent Manager sends the farmer an OTP.
 
@@ -666,14 +667,17 @@ def create_consent_request(**kwargs):
 	return request_otp(**kwargs)
 
 
+@handle_api_errors
 def verify_consent_otp(**kwargs):
 	return verify_otp(**_from_path(kwargs))
 
 
+@handle_api_errors
 def resend_consent_otp(**kwargs):
 	return resend_otp(**_from_path(kwargs))
 
 
+@handle_api_errors
 def fetch_consent_farmer_data(**kwargs):
 	return submit_consent(**_from_path(kwargs))
 

@@ -182,6 +182,7 @@ class _BankFixtureMixin:
 				"consent_type": "Credit Assessment",
 				"purpose": "Stats cache fixture",
 				"status": "Approved",
+				"data_fetched_at": frappe.utils.now_datetime(),
 			}
 		).insert(ignore_permissions=True)
 		return bank
