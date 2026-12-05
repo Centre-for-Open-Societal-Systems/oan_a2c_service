@@ -10,6 +10,9 @@ from oan_a2c.a2c_marketplace.roles import (
 	DEVELOPMENT_AGENT_ROLE,
 	FARMER_ROLE,
 )
+from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
+	CONSENT_WITH_DATA,
+)
 
 
 class BankNotOnboarded(frappe.PermissionError):
@@ -101,7 +104,7 @@ def get_user_farmer_profile(user=None):
 	if not profile and user and is_farmer(user) and user != "Administrator":
 		latest_consent = frappe.db.get_value(
 			"A2C Consent Request",
-			{"owner": user, "status": "Approved"},
+			{"owner": user, **CONSENT_WITH_DATA},
 			"name",
 			order_by="creation desc",
 		)

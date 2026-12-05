@@ -9,6 +9,10 @@ from oan_auth_service.api.v1.notifications import notify_users
 
 from oan_a2c.a2c_marketplace.permissions import get_bank_members
 from oan_a2c.a2c_marketplace.roles import BANK_ROLES
+from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
+	CONSENT_WITH_DATA,
+	has_farmer_data,
+)
 
 
 class A2CLoanApplication(Document):
@@ -30,12 +34,12 @@ class A2CLoanApplication(Document):
 	def _enforce_submission_prerequisites(self):
 		"""
 		A loan application may only transition to 'In Transition' (submitted to a bank)
-		if an approved consent request exists and is linked.
+		if an approved consent request, with the farmer's data fetched under it, exists
+		and is linked.
 		"""
 		consent_name = self.consent_id
 		if consent_name:
-			status = frappe.db.get_value("A2C Consent Request", consent_name, "status")
-			if status == "Approved":
+			if has_farmer_data(consent_name):
 				return
 			frappe.throw(
 				_("Loan Application cannot be submitted because the linked consent request is not approved."),
@@ -45,8 +49,7 @@ class A2CLoanApplication(Document):
 		if self.farmer_profile:
 			profile_consent = frappe.db.get_value("A2C Farmer Profile", self.farmer_profile, "consent_id")
 			if profile_consent:
-				status = frappe.db.get_value("A2C Consent Request", profile_consent, "status")
-				if status == "Approved":
+				if has_farmer_data(profile_consent):
 					self.consent_id = profile_consent
 					return
 				frappe.throw(
@@ -61,7 +64,7 @@ class A2CLoanApplication(Document):
 			if profile_user:
 				owned = frappe.db.get_value(
 					"A2C Consent Request",
-					{"owner": profile_user, "status": "Approved"},
+					{"owner": profile_user, **CONSENT_WITH_DATA},
 					"name",
 					order_by="creation desc",
 				)
@@ -71,15 +74,12 @@ class A2CLoanApplication(Document):
 
 		if self.lead_id:
 			lead_consent = frappe.db.get_value("A2C Lead", self.lead_id, "consent_id")
-			if (
-				lead_consent
-				and frappe.db.get_value("A2C Consent Request", lead_consent, "status") == "Approved"
-			):
+			if has_farmer_data(lead_consent):
 				self.consent_id = lead_consent
 				return
 			approved_by_lead_ref = frappe.db.get_value(
 				"A2C Consent Request",
-				{"reference_doctype": "A2C Lead", "reference_name": self.lead_id, "status": "Approved"},
+				{"reference_doctype": "A2C Lead", "reference_name": self.lead_id, **CONSENT_WITH_DATA},
 				"name",
 			)
 			if approved_by_lead_ref:

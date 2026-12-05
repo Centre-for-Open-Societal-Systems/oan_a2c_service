@@ -23,3 +23,4 @@ oan_a2c.patches.remove_legacy_auth_artifacts
 oan_a2c.patches.backfill_loan_application_creation_month
 oan_a2c.patches.backfill_registry_farmer_id
 oan_a2c.patches.dedupe_lead_credit_information
+oan_a2c.patches.consent_approved_at_otp_verify

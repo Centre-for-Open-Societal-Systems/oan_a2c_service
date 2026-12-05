@@ -647,7 +647,23 @@ _FALLBACK_ROUTES = [
 	("POST", "/v1/consent/otp", "oan_a2c.api.v1.consent.consent.request_otp"),
 	("POST", "/v1/consent/otp/verify", "oan_a2c.api.v1.consent.consent.verify_otp"),
 	("POST", "/v1/consent/otp/resend", "oan_a2c.api.v1.consent.consent.resend_otp"),
-	("POST", "/v1/consent/requests", "oan_a2c.api.v1.consent.consent.submit_consent"),
+	("POST", "/v1/consent/requests", "oan_a2c.api.v1.consent.consent.create_consent_request"),
+	("GET", "/v1/consent/requests/{consentRequestId}", "oan_a2c.api.v1.consent.consent.get_consent_request"),
+	(
+		"POST",
+		"/v1/consent/requests/{consentRequestId}/verify-otp",
+		"oan_a2c.api.v1.consent.consent.verify_consent_otp",
+	),
+	(
+		"POST",
+		"/v1/consent/requests/{consentRequestId}/resend-otp",
+		"oan_a2c.api.v1.consent.consent.resend_consent_otp",
+	),
+	(
+		"POST",
+		"/v1/consent/requests/{consentRequestId}/farmer-data",
+		"oan_a2c.api.v1.consent.consent.fetch_consent_farmer_data",
+	),
 	("POST", "/v1/webhooks/consent-data", "oan_a2c.api.v1.webhook_consent_data.receive_consent_data"),
 	# Domain 10: Inbound Webhooks
 	("POST", "/v1/webhooks/leads", "oan_a2c.api.v1.webhooks.lead_inbound"),
