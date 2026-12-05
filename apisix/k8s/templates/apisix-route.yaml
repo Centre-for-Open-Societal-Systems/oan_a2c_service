@@ -652,6 +652,7 @@ spec:
       - /v1/consent/farmers
       - /v1/consent/partners/me/allowed-field-ids
       - /v1/consent/reasons
+      - /v1/consent/requests/:consentRequestId
       - /v1/loan-applications
       - /v1/loan-applications/:id/full-profile
       - /v1/loan-applications/metadata
@@ -787,6 +788,9 @@ spec:
       - /v1/consent/otp/resend
       - /v1/consent/otp/verify
       - /v1/consent/requests
+      - /v1/consent/requests/:consentRequestId/farmer-data
+      - /v1/consent/requests/:consentRequestId/resend-otp
+      - /v1/consent/requests/:consentRequestId/verify-otp
       methods:
       - POST
     plugins:

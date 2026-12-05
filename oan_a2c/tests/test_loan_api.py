@@ -120,6 +120,7 @@ class TestLoansV1API(ApiTestCase):
 					"reference_doctype": "A2C Lead",
 					"reference_name": "TEST_LEAD_999",
 					"status": "Approved",
+					"data_fetched_at": frappe.utils.now_datetime(),
 					"otp_verified_at": "2026-06-11 12:00:00",
 					"consent_receipt": "{'signed': true}",
 					"websub_delivered_at": "2026-06-11 13:00:00",
@@ -941,6 +942,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 				"farmer": f"openg2p-rp-{cls.h}",
 				"farmer_fayda_id": f"fayda-rp-{cls.h}",
 				"status": "Approved",
+				"data_fetched_at": frappe.utils.now_datetime(),
 				"owner": cls.farmer_user,
 			}
 		).insert(ignore_permissions=True, ignore_mandatory=True)

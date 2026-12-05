@@ -4171,10 +4171,188 @@ paths:
               $ref: '#/components/schemas/ResendOtpRequest'
   /v1/consent/requests:
     post:
-      summary: Submit a signed consent request
+      summary: Open a consent request (the farmer is sent an OTP)
+      description: Mirrors the Consent Manager's POST /consent-requests. A body with `consent_request` and no `fayda_id` is the older submit call and still fetches the farmer's data; new clients use POST /v1/consent/requests/{consentRequestId}/farmer-data.
       tags:
       - Consent Management
       operationId: post_v1_consent_requests
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/StandardSuccessResponse'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/OtpRequestData'
+        '400':
+          $ref: '#/components/responses/400ValidationError'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '429':
+          $ref: '#/components/responses/429RateLimited'
+        '500':
+          $ref: '#/components/responses/500InternalError'
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateConsentRequest'
+  /v1/consent/requests/{consentRequestId}:
+    get:
+      summary: Get a consent request and its next step
+      tags:
+      - Consent Management
+      operationId: get_v1_consent_requests_consentRequestId
+      parameters:
+      - name: consentRequestId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Consent request id (A2C Consent Request name)
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/StandardSuccessResponse'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/ConsentRequestData'
+        '400':
+          $ref: '#/components/responses/400ValidationError'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '429':
+          $ref: '#/components/responses/429RateLimited'
+        '500':
+          $ref: '#/components/responses/500InternalError'
+      security:
+      - BearerAuth: []
+  /v1/consent/requests/{consentRequestId}/verify-otp:
+    post:
+      summary: Verify the farmer's OTP, which approves the consent
+      description: Mirrors the Consent Manager's POST /consent-requests/{id}/verify-otp.
+      tags:
+      - Consent Management
+      operationId: post_v1_consent_requests_consentRequestId_verify_otp
+      parameters:
+      - name: consentRequestId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Consent request id (A2C Consent Request name)
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/StandardSuccessResponse'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/OtpVerifyData'
+        '400':
+          $ref: '#/components/responses/400ValidationError'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '429':
+          $ref: '#/components/responses/429RateLimited'
+        '500':
+          $ref: '#/components/responses/500InternalError'
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsentOtpVerifyRequest'
+  /v1/consent/requests/{consentRequestId}/resend-otp:
+    post:
+      summary: Resend the farmer's OTP
+      description: Mirrors the Consent Manager's POST /consent-requests/{id}/resend-otp.
+      tags:
+      - Consent Management
+      operationId: post_v1_consent_requests_consentRequestId_resend_otp
+      parameters:
+      - name: consentRequestId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Consent request id (A2C Consent Request name)
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/StandardSuccessResponse'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/OtpRequestData'
+        '400':
+          $ref: '#/components/responses/400ValidationError'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '429':
+          $ref: '#/components/responses/429RateLimited'
+        '500':
+          $ref: '#/components/responses/500InternalError'
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsentOtpResendRequest'
+  /v1/consent/requests/{consentRequestId}/farmer-data:
+    post:
+      summary: Fetch the farmer's registry data under the approved consent
+      description: Calls the Aggregation Layer beneficiary360 fetch with the granted consent and stores the data on the lead and farmer profile. Calling it again returns the stored result.
+      tags:
+      - Consent Management
+      operationId: post_v1_consent_requests_consentRequestId_farmer_data
+      parameters:
+      - name: consentRequestId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Consent request id (A2C Consent Request name)
       responses:
         '200':
           description: Successful operation.
@@ -4206,7 +4384,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/SubmitConsentRequest'
+              $ref: '#/components/schemas/FetchConsentFarmerDataRequest'
   /v1/webhooks/consent-data:
     post:
       summary: Receive a consent decision
@@ -5741,6 +5919,46 @@ components:
           nullable: true
       required:
       - consent_request
+    CreateConsentRequest:
+      oneOf:
+      - $ref: '#/components/schemas/RequestOtpRequest'
+      - $ref: '#/components/schemas/SubmitConsentRequest'
+      description: '`fayda_id` opens a consent request. `consent_request` without `fayda_id`
+        is the older submit call, kept for existing clients.'
+    ConsentOtpVerifyRequest:
+      type: object
+      properties:
+        lead_id:
+          type: string
+          nullable: true
+        otp_code:
+          minLength: 1
+          title: Otp Code
+          type: string
+      required:
+      - otp_code
+    ConsentOtpResendRequest:
+      type: object
+      properties:
+        lead_id:
+          type: string
+          nullable: true
+    FetchConsentFarmerDataRequest:
+      type: object
+      properties:
+        lead_id:
+          type: string
+          nullable: true
+        consent_type:
+          type: string
+          nullable: true
+        consent_form_filename:
+          type: string
+          nullable: true
+        consent_form_base64:
+          type: string
+          nullable: true
+          description: Optional signed consent form, a base64 PDF of at most 10 MB.
     ReceiveConsentDataRequest:
       type: object
       properties:
@@ -7252,55 +7470,139 @@ components:
     OtpRequestData:
       type: object
       properties:
+        consent_request:
+          type: string
         transaction_id:
           type: string
-        masked_mobile:
+          description: The Consent Manager's consent request id.
+        masked_phone:
           type: string
           nullable: true
-        masked_email:
+        otp_expires_at:
           type: string
-          nullable: true
-        identifier_type:
-          type: string
-          nullable: true
-        identifier_source:
-          type: string
+          format: date-time
           nullable: true
       required:
+      - consent_request
       - transaction_id
     OtpVerifyData:
       type: object
       properties:
-        transaction_id:
-          type: string
-        masked_mobile:
+        lead_id:
           type: string
           nullable: true
-        verified_at:
+        consent_request:
           type: string
-          format: date-time
+        transaction_id:
+          type: string
+        openg2p_consent_id:
+          type: string
+        status:
+          type: string
+          example: Approved
+        validity_from:
+          type: string
+          format: date
+          nullable: true
+        validity_to:
+          type: string
+          format: date
+          nullable: true
       required:
-      - transaction_id
-      - verified_at
+      - consent_request
+      - openg2p_consent_id
+      - status
     ConsentSubmitData:
       type: object
       properties:
-        consent_id:
-          type: integer
-        status:
-          type: string
-        auto_approved:
-          type: boolean
-        auto_approval_failed:
-          type: boolean
-        auto_approve_method:
+        lead_id:
           type: string
           nullable: true
-        error_details:
+        consent_request:
+          type: string
+        status:
+          type: string
+          example: Approved
+        openg2p_consent_id:
+          type: string
+        consent_receipt:
+          type: string
+          nullable: true
+        data_fetched_at:
+          type: string
+          format: date-time
+        farmer_preview:
+          type: object
+          properties:
+            given_name:
+              type: string
+            family_name:
+              type: string
+            email:
+              type: string
+            phone_no:
+              type: array
+              items:
+                type: string
+      required:
+      - consent_request
+      - status
+      - data_fetched_at
+    ConsentRequestData:
+      type: object
+      properties:
+        consent_request:
+          type: string
+        status:
+          type: string
+          enum:
+          - Draft
+          - Pending OTP
+          - Approved
+          - Rejected
+          - Failed
+        next_step:
+          type: string
+          nullable: true
+          enum:
+          - verify_otp
+          - fetch_farmer_data
+          - null
+          description: What the client calls next; null once the flow is complete or has ended.
+        lead_id:
+          type: string
+          nullable: true
+        purpose:
+          type: string
+          nullable: true
+        data_scopes:
+          type: array
+          items:
+            type: string
+        openg2p_consent_id:
+          type: string
+          nullable: true
+        validity_from:
+          type: string
+          format: date
+          nullable: true
+        validity_to:
+          type: string
+          format: date
+          nullable: true
+        otp_verified_at:
+          type: string
+          format: date-time
+          nullable: true
+        data_fetched_at:
+          type: string
+          format: date-time
+          nullable: true
+        consent_receipt:
           type: string
           nullable: true
       required:
-      - consent_id
+      - consent_request
       - status
     ConsentWebhookAckData:
       type: object

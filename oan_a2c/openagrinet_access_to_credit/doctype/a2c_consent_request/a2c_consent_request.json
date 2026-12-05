@@ -21,6 +21,7 @@
   "status",
   "otp_transaction_id",
   "otp_verified_at",
+  "data_fetched_at",
   "websub_delivered",
   "websub_delivered_at",
   "consent_receipt",
@@ -92,7 +93,7 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "Draft\nPending OTP\nOTP Verified\nApproved\nRejected\nFailed"
+   "options": "Draft\nPending OTP\nApproved\nRejected\nFailed"
   },
   {
    "fieldname": "otp_transaction_id",
@@ -103,6 +104,13 @@
    "fieldname": "otp_verified_at",
    "fieldtype": "Datetime",
    "label": "OTP Verified At"
+  },
+  {
+   "description": "When the farmer's registry data was fetched under this consent.",
+   "fieldname": "data_fetched_at",
+   "fieldtype": "Datetime",
+   "label": "Data Fetched At",
+   "read_only": 1
   },
   {
    "default": "0",
@@ -142,7 +150,7 @@
   }
  ],
  "links": [],
- "modified": "2026-06-07 13:18:11.798044",
+ "modified": "2026-12-05 22:15:00.000000",
  "modified_by": "Administrator",
  "module": "OpenAgriNet Access to Credit",
  "name": "A2C Consent Request",

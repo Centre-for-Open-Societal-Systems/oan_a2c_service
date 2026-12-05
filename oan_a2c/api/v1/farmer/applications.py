@@ -28,6 +28,9 @@ from oan_a2c.api.v1.loan_applications import (
 	_get_app,
 	_resolve_loan_type,
 )
+from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
+	has_farmer_data,
+)
 
 
 class CreateFarmerApplicationSchema(BaseModel):
@@ -247,8 +250,11 @@ def create_application(**kwargs):
 			frappe.throw(_("Consent Request not found."), frappe.DoesNotExistError)
 		if consent.owner != user:
 			frappe.throw(_("Consent Request does not belong to you."), frappe.PermissionError)
-		if consent.status != "Approved":
-			frappe.throw(_("Consent Request is not approved."), frappe.ValidationError)
+		if not has_farmer_data(consent_id):
+			frappe.throw(
+				_("Consent Request is not approved, or the farmer's data has not been fetched under it."),
+				frappe.ValidationError,
+			)
 	else:
 		consent_id = profile.consent_id
 

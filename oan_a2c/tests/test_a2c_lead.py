@@ -60,6 +60,7 @@ def _make_lead_verifiable(lead_id):
 			"reference_doctype": "A2C Lead",
 			"reference_name": lead_id,
 			"status": "Approved",
+			"data_fetched_at": frappe.utils.now_datetime(),
 		}
 	).insert(ignore_permissions=True)
 

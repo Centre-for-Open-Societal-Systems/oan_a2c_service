@@ -121,10 +121,10 @@ class TestConsentAPI(unittest.TestCase):
 			lead_id="TEST-LEAD-CONSENT", consent_request=consent_name, otp_code="123456"
 		)
 		self.assertEqual(verify_response.get("status"), "success")
-		self.assertEqual(verify_response.get("data", {}).get("status"), "OTP Verified")
+		self.assertEqual(verify_response.get("data", {}).get("status"), "Approved")
 
 		vals = self._get_consent_values(consent_name, "status", "otp_verified_at", "openg2p_consent_id")
-		self.assertEqual(vals.get("status"), "OTP Verified")
+		self.assertEqual(vals.get("status"), "Approved")
 		self.assertIsNotNone(vals.get("otp_verified_at"))
 		self.assertEqual(vals.get("openg2p_consent_id"), "MOCK-G2P-CONS-001")
 

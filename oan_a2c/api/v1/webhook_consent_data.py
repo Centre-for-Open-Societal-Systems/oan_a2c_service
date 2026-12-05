@@ -3,6 +3,7 @@ from typing import Annotated, Any, Optional
 from typing import Any as DummyAny
 
 import frappe
+from frappe.utils import now_datetime
 from pydantic import BaseModel, Field, ValidationError
 
 from oan_a2c.api.utils import (
@@ -152,6 +153,10 @@ def process_consent_data(data, consent_doc_name, consent_request_id):
 		# overwrite the previously captured blob with "{}".
 		if validated.selected_data is not None:
 			updates_dict["raw_consent_data"] = raw_consent_data_str
+			# A pushed record is the farmer's data arriving under the consent, same as
+			# submit_consent fetching it. Keep the first time it arrived.
+			if not frappe.db.get_value("A2C Consent Request", consent_doc_name, "data_fetched_at"):
+				updates_dict["data_fetched_at"] = now_datetime()
 
 		if updates_dict:
 			frappe.db.set_value("A2C Consent Request", consent_doc_name, updates_dict)
