@@ -201,6 +201,7 @@ TIER_OVERRIDES = {
 	("GET", "/v1/leads/{id}/call-logs"): "crm-internal",
 	("GET", "/v1/leads/{id}/credit-info"): "crm-internal",
 	("POST", "/v1/leads/{id}/credit-info"): "crm-internal",
+	("PATCH", "/v1/leads/{id}/credit-info/{credit_info_id}"): "crm-internal",
 	("GET", "/v1/visit-schedules"): "crm-internal",
 	("POST", "/v1/visit-schedules"): "crm-internal",
 	("PATCH", "/v1/visit-schedules/{id}/status"): "crm-internal",

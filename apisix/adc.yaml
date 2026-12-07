@@ -523,6 +523,7 @@ services:
       auth: bearer
     uris:
     - /v1/leads/:id/assignment
+    - /v1/leads/:id/credit-info/:credit_info_id
     - /v1/leads/:id/status
     - /v1/loan-applications/:id/basic-profile
     - /v1/loan-applications/:id/officer

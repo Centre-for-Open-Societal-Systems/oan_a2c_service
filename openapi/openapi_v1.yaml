@@ -2647,6 +2647,52 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AddLeadCreditInfoRequest'
+  /v1/leads/{id}/credit-info/{credit_info_id}:
+    patch:
+      summary: Edit a lead's credit information
+      tags:
+      - CRM - Leads & Field Ops
+      operationId: patch_v1_leads_id_credit-info_credit_info_id
+      x-legacy-rpc-method: oan_a2c.api.v1.leads.update_lead_credit_info
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Lead document id
+      - name: credit_info_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Credit Information document id
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/StandardSuccessResponse'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/LeadCreditInfoCreatedData'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '429': *id005
+        '500': *id006
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateLeadCreditInfoRequest'
   /v1/visit-schedules:
     get:
       summary: List scheduled visits
@@ -4993,6 +5039,30 @@ components:
       - loan_amount
       - purpose_message
       - loan_product
+    UpdateLeadCreditInfoRequest:
+      type: object
+      properties:
+        loan_type:
+          type: string
+          maxLength: 140
+          nullable: true
+        loan_amount:
+          type: number
+          maximum: 999999999999.0
+          minimum: 0
+          exclusiveMinimum: true
+          nullable: true
+        purpose_message:
+          type: string
+          maxLength: 2000
+          minLength: 1
+          nullable: true
+        loan_product:
+          type: string
+          maxLength: 140
+          minLength: 1
+          nullable: true
+      description: Send only the fields to change; at least one is required.
     ScheduleVisitRequest:
       type: object
       properties:

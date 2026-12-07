@@ -1249,6 +1249,16 @@ REQ["UpdateLeadStatusRequest"] = adapt_request_schema("UpdateLeadStatusSchema", 
 REQ["AssignLeadRequest"] = adapt_request_schema("AssignLeadSchema", strip_fields=["lead_id"])
 REQ["AddLeadCommentRequest"] = adapt_request_schema("AddLeadCommentSchema", strip_fields=["lead_id"])
 REQ["AddLeadCreditInfoRequest"] = adapt_request_schema("AddLeadCreditInfoSchema", strip_fields=["lead_id"])
+# Written out rather than adapted: UpdateLeadCreditInfoSchema post-dates docs/openapi.json.
+REQ["UpdateLeadCreditInfoRequest"] = OBJ(
+	{
+		"loan_type": S(maxLength=140, nullable=True),
+		"loan_amount": N(maximum=999999999999.0, minimum=0, exclusiveMinimum=True, nullable=True),
+		"purpose_message": S(maxLength=2000, minLength=1, nullable=True),
+		"loan_product": S(maxLength=140, minLength=1, nullable=True),
+	},
+	description="Send only the fields to change; at least one is required.",
+)
 REQ["ScheduleVisitRequest"] = adapt_request_schema("ScheduleVisitSchema")
 REQ["UpdateVisitStatusRequest"] = adapt_request_schema(
 	"UpdateVisitScheduleStatusSchema", strip_fields=["schedule_id"]
@@ -2246,6 +2256,17 @@ ROUTES = [
 		response="LeadCreditInfoCreatedData",
 		path_params=[("id", "Lead document id")],
 		legacy="oan_a2c.api.v1.leads.add_lead_credit_info",
+	),
+	R(
+		"patch",
+		"/v1/leads/{id}/credit-info/{credit_info_id}",
+		"Edit a lead's credit information",
+		"CRM - Leads & Field Ops",
+		"bearer",
+		"UpdateLeadCreditInfoRequest",
+		response="LeadCreditInfoCreatedData",
+		path_params=[("id", "Lead document id"), ("credit_info_id", "Credit Information document id")],
+		legacy="oan_a2c.api.v1.leads.update_lead_credit_info",
 	),
 	R(
 		"get",

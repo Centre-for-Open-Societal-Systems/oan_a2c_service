@@ -730,7 +730,10 @@ class TestLoansV1API(ApiTestCase):
 		# 3. Ensure a test bank + loan product exist so create_loan_application can resolve the bank
 		_test_bank, test_product = self._loan_api_bank_and_product()
 
-		# 3. Create Credit Info with loan_product so bank can be resolved
+		# 3. Create Credit Info with loan_product so bank can be resolved. Credit info can only
+		# be added before verification (A2C-561), so add it while the lead is Active and then
+		# put the lead back to Verified, as in the real flow.
+		frappe.db.set_value("A2C Lead", "TEST_LEAD_999", {"status": "Active", "workflow_state": "Active"})
 		credit_info = frappe.get_doc(
 			{
 				"doctype": "A2C Credit Information",
@@ -742,6 +745,7 @@ class TestLoansV1API(ApiTestCase):
 			}
 		)
 		credit_info.insert(ignore_permissions=True)
+		frappe.db.set_value("A2C Lead", "TEST_LEAD_999", {"status": "Verified", "workflow_state": "Verified"})
 
 		# 4. Call create_loan_application API
 		res = create_loan_application(lead_id="TEST_LEAD_999")

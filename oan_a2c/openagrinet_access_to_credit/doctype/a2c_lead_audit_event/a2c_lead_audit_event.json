@@ -26,7 +26,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Event Type",
-   "options": "Created\nContacted\nAssigned\nStatus Changed\nVisit Scheduled\nCredit Info Added\nCommented",
+   "options": "Created\nContacted\nAssigned\nStatus Changed\nVisit Scheduled\nCredit Info Added\nCredit Info Updated\nCommented",
    "reqd": 1
   },
   {
@@ -45,7 +45,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-06-07 13:50:47.383048",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "OpenAgriNet Access to Credit",
  "name": "A2C Lead Audit Event",

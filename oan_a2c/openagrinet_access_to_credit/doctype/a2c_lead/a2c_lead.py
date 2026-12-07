@@ -9,6 +9,9 @@ class A2CLead(Document):
 	# which bypasses before_save, so any before_save hit on these states is an
 	# unintended field edit and is rejected.
 	LOCKED_STATUSES = ("Processed", "Granted", "Rejected")
+	# From verification onward the lead's inputs are settled: no new credit information
+	# and no new consent request may be added to it (A2C-561).
+	VERIFIED_OR_LATER_STATUSES = ("Verified", *LOCKED_STATUSES)
 
 	def before_save(self):
 		if not self.is_new():
