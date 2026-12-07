@@ -13,7 +13,7 @@ from oan_a2c.a2c_marketplace.stages import (
 )
 from oan_a2c.api.utils import (
 	apply_status_transition,
-	assert_product_bank_active,
+	assert_product_selectable,
 	handle_api_errors,
 	idempotent,
 	require_role,
@@ -232,9 +232,7 @@ def create_application(**kwargs):
 		frappe.throw(_("You must have a Farmer Profile to create an application."), frappe.ValidationError)
 
 	product = frappe.get_doc("A2C Loan Product", kwargs["loan_product"])
-	if product.status != "Active":
-		frappe.throw(_("This loan product is not active."), frappe.ValidationError)
-	assert_product_bank_active(product.name, bank=product.bank)
+	assert_product_selectable(product.name, product.status, product.bank)
 
 	profile = frappe.get_doc("A2C Farmer Profile", profile_name)
 

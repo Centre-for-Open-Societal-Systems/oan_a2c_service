@@ -554,14 +554,42 @@ def assert_amount_within_product_range(amount, min_amount=None, max_amount=None)
 		)
 
 
+def assert_product_selectable(loan_product, status, bank):
+	"""Reject a loan product that cannot be chosen now: the write-side twin of the
+	catalog rule in permissions.MARKETPLACE_PRODUCT_CONDITION.
+
+	The one place that answers "is this product selectable" for the paths where a
+	product is chosen: add_lead_credit_info, the A2C Credit Information doctype and
+	the farmer's create_application.
+
+	Args:
+		loan_product: A2C Loan Product id.
+		status: the product's status.
+		bank: the product's bank.
+
+	Raises:
+		frappe.ValidationError: when the product or its bank is not Active.
+	"""
+	assert_product_active(loan_product, status)
+	assert_product_bank_active(loan_product, bank=bank)
+
+
+def assert_product_active(loan_product, status):
+	"""Reject a loan product whose own status is not Active.
+
+	The status is left out of the message on purpose: a farmer can name a product
+	they cannot see, and Pending Approval / Rejected are the bank's business.
+	"""
+	if status != "Active":
+		frappe.throw(_("Loan Product {0} is not active.").format(loan_product), frappe.ValidationError)
+
+
 def assert_product_bank_active(loan_product, bank=None):
 	"""Reject a loan product whose bank is not Active (In Review or Suspended).
 
 	The catalog already hides these products, but the id can still be sent
-	directly, or have been picked before the bank was suspended. Shared by every
-	path that attaches a product to a lead or an application (credit information,
-	the Development Agent's create_loan_application, the farmer's self-service
-	create_application) so they cannot drift.
+	directly, or have been picked before the bank was suspended -- which is why
+	create_loan_application checks this on its own: the product was chosen earlier.
 
 	Args:
 		loan_product: A2C Loan Product id.

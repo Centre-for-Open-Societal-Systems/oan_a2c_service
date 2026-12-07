@@ -143,6 +143,9 @@ class TestLeadCreditInfo(unittest.TestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
+		# The endpoints are called directly, so an earlier test's thrown message would
+		# otherwise still be in message_log and be joined into this test's error.
+		frappe.clear_messages()
 		# Delete credit information records before each test
 		for name in frappe.get_all("A2C Credit Information", pluck="name"):
 			frappe.delete_doc("A2C Credit Information", name, ignore_permissions=True, force=True)
@@ -241,6 +244,8 @@ class TestLeadCreditInfo(unittest.TestCase):
 			loan_product=self.archived_product,
 		)
 		self.assertEqual(res["status"], "error")
+		# One message for every path, without the product's status (A2C-575 review).
+		self.assertEqual(res["message"], f"Loan Product {self.archived_product} is not active.")
 
 	def test_6_loan_amount_exceeding_max_rejected(self):
 		"""Verifies that loan amounts above product max_amount are rejected."""

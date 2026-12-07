@@ -1222,8 +1222,10 @@ class TestSuspendedBankProducts(FarmerB2CFixtures):
 		super().setUp()
 		import frappe
 
-		# Some tests move the bank to another status; start each one Suspended.
+		# Some tests move the bank or product to another status; start each one
+		# from a Suspended bank with an Active product.
 		frappe.db.set_value("A2C Participating Bank", self.suspended_bank, "status", "Suspended")
+		frappe.db.set_value("A2C Loan Product", self.suspended_prod.name, "status", "Active")
 
 	def _catalog_names(self, user):
 		import frappe
@@ -1286,6 +1288,36 @@ class TestSuspendedBankProducts(FarmerB2CFixtures):
 		self.assertEqual(res["status"], "error")
 		self.assertIn("bank is not active", res["message"])
 		self.assertFalse(frappe.db.exists("A2C Loan Application", {"loan_product": self.suspended_prod.name}))
+
+	def test_sql_and_python_rules_agree(self):
+		"""MARKETPLACE_PRODUCT_CONDITION (list queries) and is_marketplace_product
+		(single-doc reads) are one rule written twice; they must give the same answer
+		for every product status x bank status."""
+		import frappe
+
+		product_statuses = ("Pending Approval", "Active", "Rejected", "Archived")
+		bank_statuses = ("In Review", "Active", "Suspended")
+		name = self.suspended_prod.name
+
+		for bank_status in bank_statuses:
+			for product_status in product_statuses:
+				with self.subTest(bank=bank_status, product=product_status):
+					frappe.set_user("Administrator")
+					frappe.db.set_value("A2C Participating Bank", self.suspended_bank, "status", bank_status)
+					frappe.db.set_value("A2C Loan Product", name, "status", product_status)
+					expected = bank_status == "Active" and product_status == "Active"
+
+					frappe.set_user(self.dev_agent)
+					listed = bool(frappe.get_list("A2C Loan Product", filters={"name": name}, pluck="name"))
+					readable = frappe.has_permission(
+						"A2C Loan Product", "read", doc=frappe.get_doc("A2C Loan Product", name)
+					)
+
+					self.assertEqual(listed, expected, "SQL rule (list)")
+					self.assertEqual(readable, expected, "Python rule (single doc)")
+
+		frappe.set_user("Administrator")
+		frappe.db.set_value("A2C Loan Product", name, "status", "Active")
 
 	def test_platform_admin_still_sees_suspended_banks_products(self):
 		"""Platform admins still see every product, whatever the bank's status."""

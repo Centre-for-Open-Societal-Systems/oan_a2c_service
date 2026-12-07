@@ -20,7 +20,7 @@ from oan_a2c.api.utils import (
 	SafeEmail,
 	apply_status_transition,
 	assert_amount_within_product_range,
-	assert_product_bank_active,
+	assert_product_selectable,
 	handle_api_errors,
 	parse_multi_value,
 	success_response,
@@ -606,15 +606,7 @@ def add_lead_credit_info(**kwargs):
 	if not product_info:
 		frappe.throw(_("Loan Product {0} not found").format(loan_product), frappe.DoesNotExistError)
 
-	if product_info.status != "Active":
-		frappe.throw(
-			_("Loan Product {0} is not active (currently {1}).").format(
-				loan_product, product_info.status or "Unknown"
-			),
-			frappe.ValidationError,
-		)
-
-	assert_product_bank_active(loan_product, bank=product_info.bank)
+	assert_product_selectable(loan_product, product_info.status, product_info.bank)
 
 	assert_amount_within_product_range(
 		loan_amount,

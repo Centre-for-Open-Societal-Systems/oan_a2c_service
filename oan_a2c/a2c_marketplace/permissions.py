@@ -343,6 +343,11 @@ def loan_application_scope_query(user=None):
 # Active -- must not be listed to, or picked by, farmers and Development Agents.
 # Qualified with the outer table name so the subquery's own columns cannot shadow
 # `bank`.
+#
+# One rule, two forms: this SQL for list queries, is_marketplace_product() for
+# single-doc reads. Change both together;
+# tests/test_farmer_b2c.py::TestSuspendedBankProducts.test_sql_and_python_rules_agree
+# compares them over every product status x bank status.
 MARKETPLACE_PRODUCT_CONDITION = (
 	"`tabA2C Loan Product`.`status` = 'Active' and `tabA2C Loan Product`.`bank` in "
 	"(select `name` from `tabA2C Participating Bank` where `status` = 'Active')"
@@ -350,12 +355,18 @@ MARKETPLACE_PRODUCT_CONDITION = (
 
 
 def is_bank_active(bank) -> bool:
-	"""True if `bank` names an A2C Participating Bank whose status is Active."""
-	return bool(bank) and frappe.db.get_value("A2C Participating Bank", bank, "status") == "Active"
+	"""True if `bank` names an A2C Participating Bank whose status is Active.
+
+	Cached: this runs on every single-doc product read. Safe because a status
+	change goes through doc.save or frappe.db.set_value, both of which clear the
+	document cache (and again after commit or rollback); nothing in this app
+	writes the bank's status with raw SQL.
+	"""
+	return bool(bank) and frappe.get_cached_value("A2C Participating Bank", bank, "status") == "Active"
 
 
 def is_marketplace_product(doc) -> bool:
-	"""Single-doc twin of MARKETPLACE_PRODUCT_CONDITION."""
+	"""Single-doc twin of MARKETPLACE_PRODUCT_CONDITION -- keep the two in step."""
 	return doc.get("status") == "Active" and is_bank_active(doc.get("bank"))
 
 
