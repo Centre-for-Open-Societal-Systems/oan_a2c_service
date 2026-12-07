@@ -787,6 +787,8 @@ class TestLoansV1API(ApiTestCase):
 		frappe.db.delete("A2C Credit Information", {"lead": "TEST_LEAD_999"})
 
 		test_bank, test_product = self._loan_api_bank_and_product()
+		# Credit info can only be added before verification (A2C-561), as in test_8.
+		frappe.db.set_value("A2C Lead", "TEST_LEAD_999", {"status": "Active", "workflow_state": "Active"})
 		frappe.get_doc(
 			{
 				"doctype": "A2C Credit Information",
@@ -797,6 +799,7 @@ class TestLoansV1API(ApiTestCase):
 				"loan_product": test_product,
 			}
 		).insert(ignore_permissions=True)
+		frappe.db.set_value("A2C Lead", "TEST_LEAD_999", {"status": "Verified", "workflow_state": "Verified"})
 		frappe.db.set_value("A2C Participating Bank", test_bank, "status", "Suspended")
 
 		res = create_loan_application(lead_id="TEST_LEAD_999")
