@@ -20,6 +20,7 @@ from oan_a2c.api.utils import (
 	SafeEmail,
 	apply_status_transition,
 	assert_amount_within_product_range,
+	assert_product_bank_active,
 	handle_api_errors,
 	parse_multi_value,
 	success_response,
@@ -599,7 +600,7 @@ def add_lead_credit_info(**kwargs):
 	product_info = frappe.db.get_value(
 		"A2C Loan Product",
 		loan_product,
-		["status", "min_amount", "max_amount"],
+		["status", "min_amount", "max_amount", "bank"],
 		as_dict=True,
 	)
 	if not product_info:
@@ -612,6 +613,8 @@ def add_lead_credit_info(**kwargs):
 			),
 			frappe.ValidationError,
 		)
+
+	assert_product_bank_active(loan_product, bank=product_info.bank)
 
 	assert_amount_within_product_range(
 		loan_amount,

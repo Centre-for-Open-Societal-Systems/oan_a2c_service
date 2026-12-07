@@ -31,7 +31,7 @@ class A2CCreditInformation(Document):
 		product_info = frappe.db.get_value(
 			"A2C Loan Product",
 			self.loan_product,
-			["status", "min_amount", "max_amount"],
+			["status", "min_amount", "max_amount", "bank"],
 			as_dict=True,
 		)
 		if not product_info:
@@ -45,6 +45,13 @@ class A2CCreditInformation(Document):
 				),
 				frappe.ValidationError,
 			)
+		# Only when the product is being chosen: a row saved before its bank was
+		# suspended must not wedge an unrelated save. create_loan_application
+		# checks the bank again, so such a row can never become an application.
+		if self.is_new() or self.has_value_changed("loan_product"):
+			from oan_a2c.api.utils import assert_product_bank_active
+
+			assert_product_bank_active(self.loan_product, bank=product_info.bank)
 		if self.loan_amount:
 			from oan_a2c.api.utils import assert_amount_within_product_range
 

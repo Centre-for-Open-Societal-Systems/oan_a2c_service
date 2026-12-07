@@ -11,6 +11,7 @@ from pydantic import ValidationError as PydanticValidationError
 from oan_a2c.a2c_marketplace.permissions import (  # pyright: ignore[reportMissingTypeStubs]
 	BankNotActive,
 	BankNotOnboarded,
+	is_bank_active,
 )
 
 _INCR_WITH_WINDOW = """
@@ -549,6 +550,31 @@ def assert_amount_within_product_range(amount, min_amount=None, max_amount=None)
 	if min_amount and amount < flt(min_amount):
 		frappe.throw(
 			_("Requested amount is below the minimum of {0} for this product.").format(flt(min_amount)),
+			frappe.ValidationError,
+		)
+
+
+def assert_product_bank_active(loan_product, bank=None):
+	"""Reject a loan product whose bank is not Active (In Review or Suspended).
+
+	The catalog already hides these products, but the id can still be sent
+	directly, or have been picked before the bank was suspended. Shared by every
+	path that attaches a product to a lead or an application (credit information,
+	the Development Agent's create_loan_application, the farmer's self-service
+	create_application) so they cannot drift.
+
+	Args:
+		loan_product: A2C Loan Product id.
+		bank: the product's bank, when the caller already has it.
+
+	Raises:
+		frappe.ValidationError: when the bank is missing or not Active.
+	"""
+	if bank is None:
+		bank = frappe.db.get_value("A2C Loan Product", loan_product, "bank")
+	if not is_bank_active(bank):
+		frappe.throw(
+			_("This bank is not active, so its loan products cannot be selected."),
 			frappe.ValidationError,
 		)
 

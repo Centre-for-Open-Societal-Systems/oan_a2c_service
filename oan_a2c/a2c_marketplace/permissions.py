@@ -338,12 +338,34 @@ def loan_application_scope_query(user=None):
 	return f"({base}) and {status_gate}" if base else status_gate
 
 
+# A product is on the marketplace only while its bank is too. A bank that is In
+# Review or Suspended cannot trade, so its products -- even ones still marked
+# Active -- must not be listed to, or picked by, farmers and Development Agents.
+# Qualified with the outer table name so the subquery's own columns cannot shadow
+# `bank`.
+MARKETPLACE_PRODUCT_CONDITION = (
+	"`tabA2C Loan Product`.`status` = 'Active' and `tabA2C Loan Product`.`bank` in "
+	"(select `name` from `tabA2C Participating Bank` where `status` = 'Active')"
+)
+
+
+def is_bank_active(bank) -> bool:
+	"""True if `bank` names an A2C Participating Bank whose status is Active."""
+	return bool(bank) and frappe.db.get_value("A2C Participating Bank", bank, "status") == "Active"
+
+
+def is_marketplace_product(doc) -> bool:
+	"""Single-doc twin of MARKETPLACE_PRODUCT_CONDITION."""
+	return doc.get("status") == "Active" and is_bank_active(doc.get("bank"))
+
+
 def loan_product_scope_query(user=None):
 	"""permission_query_conditions for A2C Loan Product.
 
 	Farmers and Development Agents browse the marketplace across every bank
-	but only ever see Active products -- Draft, Pending Approval, Rejected and Archived
-	belong to the owning bank's catalog workspace.
+	but only ever see Active products of Active banks -- Draft, Pending Approval,
+	Rejected and Archived belong to the owning bank's catalog workspace, and a bank
+	that is In Review or Suspended is not on the marketplace at all.
 	Platform admins see all products across all banks and statuses.
 	Everyone else keeps plain bank scoping.
 	"""
@@ -354,7 +376,7 @@ def loan_product_scope_query(user=None):
 		return ""
 
 	if is_farmer(user) or is_development_agent(user):
-		return "`status` = 'Active'"
+		return MARKETPLACE_PRODUCT_CONDITION
 
 	return bank_scope_query(user)
 
@@ -399,15 +421,16 @@ def bank_scope_doc(doc, user=None):
 		# does not work self-service applications.
 		if doc.doctype == "A2C Loan Application":
 			return (doc.get("application_source") or "Agent") != SELF_SERVICE
-		# Development Agents browse products across banks, but only Active products.
+		# Development Agents browse products across banks, but only Active products
+		# of Active banks.
 		if doc.doctype == "A2C Loan Product":
-			return doc.get("status") == "Active"
+			return is_marketplace_product(doc)
 		return True
 
 	# Mirror of the query hooks above, for single-doc reads (get_doc, has_permission).
 	if is_farmer(user):
 		if doc.doctype == "A2C Loan Product":
-			return doc.get("status") == "Active"
+			return is_marketplace_product(doc)
 		if doc.doctype == "A2C Loan Application":
 			profile = get_user_farmer_profile(user)
 			allowed = bool(profile) and doc.get("farmer_profile") == profile

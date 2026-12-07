@@ -21,6 +21,7 @@ from oan_a2c.api.utils import (
 	SafeDate,
 	SafeEmail,
 	apply_status_transition,
+	assert_product_bank_active,
 	handle_api_errors,
 	parse_multi_value,
 	require_role,
@@ -1058,6 +1059,9 @@ def create_loan_application(**kwargs):
 		frappe.throw(
 			_("Loan Product {0} is not linked to a bank.").format(loan_product), frappe.ValidationError
 		)
+	# The credit information may predate the bank's suspension; an application
+	# must not be raised against a bank that cannot trade.
+	assert_product_bank_active(loan_product, bank=bank)
 
 	loan_app = frappe.new_doc("A2C Loan Application")
 	loan_app.lead_id = lead_id

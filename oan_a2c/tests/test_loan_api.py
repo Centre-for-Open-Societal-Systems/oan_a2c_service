@@ -728,43 +728,7 @@ class TestLoansV1API(ApiTestCase):
 		farmer.save(ignore_permissions=True)
 
 		# 3. Ensure a test bank + loan product exist so create_loan_application can resolve the bank
-		test_bank = frappe.db.get_value("A2C Participating Bank", {"bank_code": "TEST_LOAN_API_BANK"}, "name")
-		if not test_bank:
-			bank_doc = frappe.get_doc(
-				{
-					"doctype": "A2C Participating Bank",
-					"registered_city": "Test City",
-					"kyc_document": "/private/files/test_kyc.pdf",
-					"gro_name": "Test GRO",
-					"ops_name": "Test Ops",
-					"bank_name": "Test Loan API Bank",
-					"bank_code": "TEST_LOAN_API_BANK",
-					"status": "In Review",
-					"entity_type": "Commercial Bank",
-					"registered_email": "loanapi@test.com",
-					"registered_phone": "+251911000000",
-					"registered_region": "Addis Ababa",
-					"registered_country": "Ethiopia",
-				}
-			).insert(ignore_permissions=True)
-			test_bank = bank_doc.name
-
-		test_product = frappe.db.get_value(
-			"A2C Loan Product", {"bank": test_bank, "status": "Active"}, "name"
-		)
-		if not test_product:
-			prod_doc = frappe.get_doc(
-				{
-					"doctype": "A2C Loan Product",
-					"product_name": "Test Loan API Product",
-					"bank": test_bank,
-					"min_interest_rate": 5,
-					"max_amount": 100000,
-					"tenure_months": 12,
-					"status": "Active",
-				}
-			).insert(ignore_permissions=True)
-			test_product = prod_doc.name
+		_test_bank, test_product = self._loan_api_bank_and_product()
 
 		# 3. Create Credit Info with loan_product so bank can be resolved
 		credit_info = frappe.get_doc(
@@ -809,6 +773,85 @@ class TestLoansV1API(ApiTestCase):
 		# Clean up
 		frappe.delete_doc("A2C Loan Application", app_id, ignore_permissions=True, force=True)
 		frappe.delete_doc("A2C Credit Information", credit_info.name, ignore_permissions=True, force=True)
+
+	def test_8b_create_loan_application_refuses_a_suspended_banks_product(self):
+		"""Credit info saved while the bank was Active cannot become an application once
+		the bank is Suspended (A2C-575)."""
+		app_name = frappe.db.exists("A2C Loan Application", {"lead_id": "TEST_LEAD_999"})
+		if app_name:
+			force_delete_loan(app_name)
+		frappe.db.delete("A2C Credit Information", {"lead": "TEST_LEAD_999"})
+
+		test_bank, test_product = self._loan_api_bank_and_product()
+		frappe.get_doc(
+			{
+				"doctype": "A2C Credit Information",
+				"lead": "TEST_LEAD_999",
+				"loan_type": "Input loan (seeds, agrochemicals)",
+				"loan_amount": 12000,
+				"purpose_message": "Saved before the bank was suspended",
+				"loan_product": test_product,
+			}
+		).insert(ignore_permissions=True)
+		frappe.db.set_value("A2C Participating Bank", test_bank, "status", "Suspended")
+
+		res = create_loan_application(lead_id="TEST_LEAD_999")
+
+		self.assertEqual(res["status"], "error")
+		self.assertIn("bank is not active", res["message"])
+		self.assertFalse(frappe.db.exists("A2C Loan Application", {"lead_id": "TEST_LEAD_999"}))
+
+	def _loan_api_bank_and_product(self):
+		"""An Active bank with an Active product, reused across runs.
+
+		The status is forced every time: a row left over from an older run may still be
+		In Review, and test_8b suspends it.
+		"""
+		test_bank = frappe.db.get_value("A2C Participating Bank", {"bank_code": "TEST_LOAN_API_BANK"}, "name")
+		if not test_bank:
+			test_bank = (
+				frappe.get_doc(
+					{
+						"doctype": "A2C Participating Bank",
+						"registered_city": "Test City",
+						"kyc_document": "/private/files/test_kyc.pdf",
+						"gro_name": "Test GRO",
+						"ops_name": "Test Ops",
+						"bank_name": "Test Loan API Bank",
+						"bank_code": "TEST_LOAN_API_BANK",
+						"status": "Active",
+						"entity_type": "Commercial Bank",
+						"registered_email": "loanapi@test.com",
+						"registered_phone": "+251911000000",
+						"registered_region": "Addis Ababa",
+						"registered_country": "Ethiopia",
+					}
+				)
+				.insert(ignore_permissions=True)
+				.name
+			)
+		frappe.db.set_value("A2C Participating Bank", test_bank, "status", "Active")
+
+		test_product = frappe.db.get_value(
+			"A2C Loan Product", {"bank": test_bank, "status": "Active"}, "name"
+		)
+		if not test_product:
+			test_product = (
+				frappe.get_doc(
+					{
+						"doctype": "A2C Loan Product",
+						"product_name": "Test Loan API Product",
+						"bank": test_bank,
+						"min_interest_rate": 5,
+						"max_amount": 100000,
+						"tenure_months": 12,
+						"status": "Active",
+					}
+				)
+				.insert(ignore_permissions=True)
+				.name
+			)
+		return test_bank, test_product
 
 
 class TestLoanStatusReadPath(ApiTestCase):
