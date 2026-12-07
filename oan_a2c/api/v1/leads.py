@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
 from oan_a2c.api.utils import (
-	RequiredPhone,
+	FarmerPhone,
 	SafeDate,
 	SafeEmail,
 	apply_status_transition,
@@ -57,7 +57,7 @@ class GetLeadsSchema(BaseModel):
 
 
 class CreateLeadSchema(BaseModel):
-	phone_number: RequiredPhone
+	phone_number: FarmerPhone
 	first_name: str | None = Field(None, max_length=140)
 	last_name: str | None = Field(None, max_length=140)
 	email: SafeEmail = None

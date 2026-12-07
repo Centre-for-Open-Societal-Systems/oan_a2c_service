@@ -516,11 +516,36 @@ def validate_required_phone_string(v):
 	return validate_phone_string(v)
 
 
+ETHIOPIA_DIAL_CODE = "+251"
+ETHIOPIA_LOCAL_DIGITS = 9
+FARMER_PHONE_ERROR = "Enter a 9-digit Ethiopian mobile number after +251, e.g. +251-912345678."
+
+
+def validate_farmer_phone_string(v):
+	"""A farmer's phone: +251 followed by exactly 9 local digits, e.g. +251-912345678.
+
+	Stricter than RequiredPhone on two points. libphonenumber drops a trunk 0, so
+	`+2510912345678` (a 10-digit local number) would otherwise pass and be stored as
+	`+251912345678`; it is rejected here so the client fixes the input instead. And
+	the number must be Ethiopian: farmers register with a local mobile only.
+	Separators (spaces, dashes) are allowed; the stored value is E.164.
+	"""
+	if v is None or str(v).strip() == "":
+		raise ValueError("Phone number is required.")
+	raw = str(v).strip()
+	local = "".join(ch for ch in raw[len(ETHIOPIA_DIAL_CODE) :] if ch.isdigit())
+	if not raw.startswith(ETHIOPIA_DIAL_CODE) or len(local) != ETHIOPIA_LOCAL_DIGITS:
+		raise ValueError(FARMER_PHONE_ERROR)
+	# Length is right; libphonenumber still decides whether it is a real mobile number.
+	return validate_phone_string(raw)
+
+
 SafeDate = Annotated[str | None, BeforeValidator(validate_date_string)]
 SafeEmail = Annotated[str | None, BeforeValidator(validate_email_string)]
 UserEmail = Annotated[str, BeforeValidator(validate_user_email_string)]
 SafePhone = Annotated[str | None, BeforeValidator(validate_phone_string)]
 RequiredPhone = Annotated[str, BeforeValidator(validate_required_phone_string)]
+FarmerPhone = Annotated[str, BeforeValidator(validate_farmer_phone_string)]
 
 
 def assert_amount_within_product_range(amount, min_amount=None, max_amount=None):

@@ -192,6 +192,54 @@ class TestPydanticValidation(unittest.TestCase):
 		self.assertFalse(phone_err.startswith("Value error,"))
 		self.assertNotIn("+251744444444", phone_err)
 
+	def test_create_lead_schema_accepts_9_digit_ethiopian_phone(self):
+		"""A2C-528: +251 plus 9 local digits, separators allowed, stored as E.164."""
+		from oan_a2c.api.v1.leads import CreateLeadSchema
+
+		for value in ("+251912345678", "+251-912345678", "+251 91 234 5678", " +251912345678 "):
+			with self.subTest(value=value):
+				self.assertEqual(CreateLeadSchema(phone_number=value).phone_number, "+251912345678")
+
+	def test_create_lead_schema_rejects_non_9_digit_phone(self):
+		"""A2C-528: a 10-digit local number (trunk 0) and other lengths/countries are refused."""
+		from pydantic import ValidationError
+
+		from oan_a2c.api.utils import FARMER_PHONE_ERROR
+		from oan_a2c.api.v1.leads import CreateLeadSchema
+
+		for value in (
+			"+2510912345678",  # 10-digit local; libphonenumber alone would accept it
+			"+251-0912345678",
+			"+25191234567",  # 8 digits
+			"+2519123456789",  # 10 digits
+			"0912345678",  # no dial code
+			"912345678",
+			"251912345678",  # dial code without +
+			"+919876543210",  # valid mobile, not Ethiopian
+		):
+			with self.subTest(value=value), self.assertRaises(ValidationError) as ctx:
+				CreateLeadSchema(phone_number=value)
+			self.assertIn(FARMER_PHONE_ERROR, str(ctx.exception))
+
+	def test_create_lead_schema_rejects_non_mobile_9_digit_phone(self):
+		"""The right length is not enough: libphonenumber must still see a mobile number."""
+		from pydantic import ValidationError
+
+		from oan_a2c.api.v1.leads import CreateLeadSchema
+
+		with self.assertRaises(ValidationError):
+			CreateLeadSchema(phone_number="+251111234567")  # Addis Ababa landline
+
+	def test_create_lead_schema_requires_phone(self):
+		from pydantic import ValidationError
+
+		from oan_a2c.api.v1.leads import CreateLeadSchema
+
+		for value in (None, "", "   "):
+			with self.subTest(value=value), self.assertRaises(ValidationError) as ctx:
+				CreateLeadSchema(phone_number=value)
+			self.assertIn("Phone number is required.", str(ctx.exception))
+
 	def test_register_bank_schema_entity_type(self):
 		from pydantic import ValidationError
 
