@@ -722,12 +722,12 @@ def invite_team_member(email: str, full_name: str, password: str, role: str = BA
 		if is_in_this_bank:
 			return success_response(data={"message": _("Team member has already joined.")})
 
-		is_in_other_bank = frappe.db.exists(
-			"User Permission", {"user": email, "allow": "A2C Participating Bank"}
-		)
-		if is_in_other_bank:
-			# Fake success to prevent info leak
-			return success_response(data={"message": _("Team member invited successfully.")})
+		# Any other existing account is refused (A2C-577). That covers another bank's
+		# admin or agent, an admin who signed up but has not registered a bank yet,
+		# and DA/farmer accounts. The old fake success for other-bank users read as
+		# "created", and for users with no bank yet it granted the Bank Agent role and
+		# joined them to this bank. An invitation only ever creates a new account.
+		frappe.throw(_("Email already in use"), frappe.ValidationError)
 	else:
 		create_user_account(
 			email=email,
