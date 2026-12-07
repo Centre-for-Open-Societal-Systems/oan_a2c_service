@@ -1266,6 +1266,8 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 		)
 		self.assertEqual(res["status"], "success")
 		credit_info_id = res["data"]["credit_info_id"]
+		# The class shares one lead, which holds at most one credit entry (A2C-561).
+		self._verifiable_cleanup.append(("A2C Credit Information", credit_info_id))
 
 		doc = frappe.get_doc("A2C Credit Information", credit_info_id)
 		self.assertNotIn("onerror", doc.purpose_message)

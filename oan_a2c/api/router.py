@@ -586,6 +586,11 @@ _FALLBACK_ROUTES = [
 	("GET", "/v1/leads/{id}/call-logs", "oan_a2c.api.v1.leads.get_lead_call_logs"),
 	("GET", "/v1/leads/{id}/credit-info", "oan_a2c.api.v1.leads.get_lead_credit_infos"),
 	("POST", "/v1/leads/{id}/credit-info", "oan_a2c.api.v1.leads.add_lead_credit_info"),
+	(
+		"PATCH",
+		"/v1/leads/{id}/credit-info/{credit_info_id}",
+		"oan_a2c.api.v1.leads.update_lead_credit_info",
+	),
 	("GET", "/v1/visit-schedules", "oan_a2c.api.v1.leads.get_visit_schedules"),
 	("POST", "/v1/visit-schedules", "oan_a2c.api.v1.leads.schedule_visit"),
 	("PATCH", "/v1/visit-schedules/{id}/status", "oan_a2c.api.v1.leads.update_visit_schedule_status"),

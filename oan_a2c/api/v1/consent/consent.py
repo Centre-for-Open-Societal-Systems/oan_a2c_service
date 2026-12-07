@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from oan_a2c.a2c_marketplace.roles import FARMER_ROLE
 from oan_a2c.api.utils import handle_api_errors, success_response, to_tz_aware_iso, validate_request
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
+from oan_a2c.openagrinet_access_to_credit.doctype.a2c_lead.a2c_lead import A2CLead
 
 from .bene360 import extract_profile_fields
 from .openg2p_client import OpenG2PClient
@@ -187,9 +188,10 @@ def request_otp(**kwargs):
 		lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
 		if not lead_status:
 			frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
-		if lead_status in ["Converted", "Rejected"]:
+		# A2C-561: once the lead is verified its consent is settled; no new consent request.
+		if lead_status in A2CLead.VERIFIED_OR_LATER_STATUSES:
 			frappe.throw(
-				_("Cannot request new consent because the lead is already {0}.").format(lead_status),
+				_("Cannot request new consent because the lead is already {0}.").format(_(lead_status)),
 				frappe.ValidationError,
 			)
 		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)

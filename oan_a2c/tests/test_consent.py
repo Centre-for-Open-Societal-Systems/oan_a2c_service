@@ -38,6 +38,9 @@ class TestConsentAPI(unittest.TestCase):
 			frappe.db.commit()
 
 		frappe.conf.secret_key = "test_secret_key"
+		# request_otp / resend_otp allow 5 calls a minute per user; give each test a fresh
+		# budget so the order and number of calls in other tests cannot trip the limit.
+		frappe.cache.delete_keys("oan_auth:user:oan_a2c.api.v1.consent.consent.")
 
 	def tearDown(self):
 		frappe.db.delete(
@@ -93,6 +96,30 @@ class TestConsentAPI(unittest.TestCase):
 		self.assertEqual(frappe.db.get_value("A2C Lead", "TEST-LEAD-CONSENT", "consent_id"), consent_name)
 
 		return consent_name
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_request_otp_rejected_once_lead_verified(self, MockClient):
+		"""A2C-561: a verified (or later) lead takes no new consent request."""
+		for status in ("Verified", "Processed", "Granted", "Rejected"):
+			with self.subTest(status=status):
+				frappe.db.set_value("A2C Lead", "TEST-LEAD-CONSENT", "status", status, update_modified=False)
+				try:
+					response = self._setup_request_otp(MockClient.return_value)
+				finally:
+					frappe.db.set_value(
+						"A2C Lead", "TEST-LEAD-CONSENT", "status", "Active", update_modified=False
+					)
+
+				self.assertEqual(response.get("status"), "error")
+				self.assertEqual(response.get("code"), "VALIDATION_ERROR")
+				self.assertIn(f"already {status}", response.get("message", ""))
+		MockClient.return_value.create_otp_request.assert_not_called()
+		self.assertFalse(
+			frappe.db.exists(
+				"A2C Consent Request",
+				{"reference_doctype": "A2C Lead", "reference_name": "TEST-LEAD-CONSENT"},
+			)
+		)
 
 	@patch("oan_a2c.api.v1.consent.consent.frappe.get_roles")
 	def test_request_otp_without_lead_fails_for_dev_agent(self, mock_get_roles):

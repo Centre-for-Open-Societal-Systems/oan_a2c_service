@@ -4,8 +4,19 @@ from frappe.model.document import Document
 
 
 class A2CCreditInformation(Document):
+	"""A lead's credit request: exactly one per lead (A2C-561).
+
+	It can be added only while the lead is not yet verified, and edited until a loan
+	application exists for the lead. There is no delete path for users; the row goes
+	only with its lead (A2CLead._remove_lead_owned_records).
+	"""
+
 	def before_save(self):
 		self._validate_lead_existence()
+		if self.is_new():
+			self._enforce_single_entry_per_lead()
+		else:
+			self._enforce_editable()
 		self._validate_loan_amount()
 		self._validate_loan_product()
 		self._populate_creator()
@@ -15,6 +26,42 @@ class A2CCreditInformation(Document):
 			frappe.throw(_("Lead is required"), frappe.MandatoryError)
 		if not frappe.db.exists("A2C Lead", self.lead):
 			frappe.throw(_("A2C Lead {0} does not exist").format(self.lead), frappe.DoesNotExistError)
+
+	def _enforce_single_entry_per_lead(self):
+		from oan_a2c.openagrinet_access_to_credit.doctype.a2c_lead.a2c_lead import A2CLead
+
+		# Lock the lead row so two concurrent adds for the same lead are serialised and
+		# the second one sees the first instead of both passing the existence check.
+		lead_status = frappe.db.get_value("A2C Lead", self.lead, "status", for_update=True)
+		if lead_status in A2CLead.VERIFIED_OR_LATER_STATUSES:
+			frappe.throw(
+				_("Credit information cannot be added because the lead is already {0}.").format(
+					_(lead_status)
+				),
+				frappe.ValidationError,
+			)
+		if frappe.db.exists("A2C Credit Information", {"lead": self.lead}):
+			frappe.throw(
+				_("Credit information already exists for this lead. Edit the existing entry instead."),
+				frappe.DuplicateEntryError,
+			)
+
+	def _enforce_editable(self):
+		from oan_a2c.openagrinet_access_to_credit.doctype.a2c_lead.a2c_lead import A2CLead
+
+		if self.has_value_changed("lead"):
+			frappe.throw(_("Credit information cannot be moved to another lead."), frappe.ValidationError)
+		if frappe.db.exists("A2C Loan Application", {"lead_id": self.lead}):
+			frappe.throw(
+				_("Credit information cannot be edited because a loan application exists for this lead."),
+				frappe.ValidationError,
+			)
+		lead_status = frappe.db.get_value("A2C Lead", self.lead, "status")
+		if lead_status in A2CLead.LOCKED_STATUSES:
+			frappe.throw(
+				_("Credit information cannot be edited because the lead is {0}.").format(_(lead_status)),
+				frappe.ValidationError,
+			)
 
 	def _validate_loan_amount(self):
 		try:
@@ -64,8 +111,8 @@ def sync_lead_loan_amount(doc, method=None):
 
 	`A2C Lead.loan_amount` is a read-only snapshot used so the leads list can
 	sort/filter by amount at the DB layer (loan_amount natively lives here, on a
-	linked doctype). Leads are effectively 1:1 with Credit Information, so the
-	lead simply mirrors its credit row; on trash we clear it.
+	linked doctype). A lead has exactly one Credit Information (enforced in
+	before_save), so the lead simply mirrors its credit row; on trash we clear it.
 
 	Best-effort: a sync failure must not fail the credit-info write.
 	"""
