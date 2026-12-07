@@ -135,11 +135,14 @@ def main(site, seed):
 	if os.path.exists(os.path.join(seed, "manifest.json")):
 		pack_dirs = [seed]
 	else:
-		pack_dirs = [
-			os.path.join(seed, name)
-			for name in ("master", "demo")
-			if os.path.exists(os.path.join(seed, name, "manifest.json"))
-		]
+		# SEED_PACKS picks the packs to load, in order. The image may hold more than are loaded.
+		packs = [name.strip() for name in os.environ.get("SEED_PACKS", "master").split(",") if name.strip()]
+		pack_dirs = []
+		for name in packs:
+			if os.path.exists(os.path.join(seed, name, "manifest.json")):
+				pack_dirs.append(os.path.join(seed, name))
+			else:
+				print(f"Seed pack '{name}' is not in this image, skipped")
 	if not pack_dirs:
 		frappe.destroy()
 		sys.exit(f"No manifest.json found in {seed}")

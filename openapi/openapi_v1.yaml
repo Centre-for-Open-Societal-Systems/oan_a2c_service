@@ -6563,6 +6563,22 @@ components:
         certification_photo_url:
           type: string
           nullable: true
+        supporting_documents:
+          type: array
+          description: Files uploaded under the application, same items as get_supporting_documents.
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              file_name:
+                type: string
+              file_url:
+                type: string
+                nullable: true
+              creation:
+                type: string
+                format: date-time
       description: Flat object -- there are no nested personal/farm_details/crops groupings.
     LoanApplicationBasicProfileData:
       type: object

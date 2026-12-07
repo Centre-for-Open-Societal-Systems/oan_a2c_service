@@ -74,7 +74,7 @@ pipeline {
             echo "openg2p-data develop is ${OPENG2P_DATA_REF}"
             DOCKER_BUILDKIT=1 docker buildx build \
               --build-arg OPENG2P_DATA_REF=${OPENG2P_DATA_REF} \
-              --build-arg INCLUDE_DEMO=true \
+              --build-arg SEED_PACKS=master=a2c-master,demo=a2c-demo \
               --tag ${SEED_IMAGE_URI}:${IMMUTABLE_TAG} \
               --tag ${SEED_IMAGE_URI}:${MOVING_TAG} \
               --load ci/seed
@@ -157,7 +157,7 @@ pipeline {
             echo "openg2p-data develop is ${OPENG2P_DATA_REF}"
             DOCKER_BUILDKIT=1 docker buildx build \
               --build-arg OPENG2P_DATA_REF=${OPENG2P_DATA_REF} \
-              --build-arg INCLUDE_DEMO=true \
+              --build-arg SEED_PACKS=master=a2c-master,demo=a2c-demo \
               --tag ${SEED_IMAGE_URI}:${IMMUTABLE_TAG} \
               --load ci/seed
             aws ecr get-login-password --region ${AWS_REGION} \
