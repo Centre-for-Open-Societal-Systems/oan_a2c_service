@@ -46,8 +46,33 @@ class A2CParticipatingBank(Document):
 		# If suspended, disable users. If active, enable users.
 		if self.status == "Suspended":
 			self.set_users_enabled(0)
+			self.withdraw_active_products()
 		elif self.status == "Active":
 			self.set_users_enabled(1)
+
+	def withdraw_active_products(self):
+		"""Move the bank's Active loan products back to Pending Approval.
+
+		A suspension must not be undone silently for the catalog: if the products
+		stayed Active, reinstating the bank would put every one of them back in
+		front of farmers and Development Agents with no action from the bank. A
+		Bank Admin re-activates each product they still want to offer.
+
+		Each product is saved through its controller, so the catalog lookup is
+		refreshed, a Status Changed audit event records the reason and the bank's
+		team is notified. ignore_validate skips the content checks (and the
+		before_save role logic, which could flip the status back): only the
+		status changes, and a legacy product that fails today's content rules
+		must not block the suspension.
+		"""
+		for name in frappe.get_all(  # bank-scope-exempt: system side effect, filtered to this bank
+			"A2C Loan Product", filters={"bank": self.name, "status": "Active"}, pluck="name"
+		):
+			product = frappe.get_doc("A2C Loan Product", name)
+			product.status = "Pending Approval"
+			product._status_reason = _("Bank suspended. A Bank Admin must re-activate the product.")
+			product.flags.ignore_validate = True
+			product.save(ignore_permissions=True)
 
 	def set_users_enabled(self, enabled):
 		users = frappe.get_all(
