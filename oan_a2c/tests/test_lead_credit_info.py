@@ -557,8 +557,11 @@ class TestLeadCreditInfo(unittest.TestCase):
 
 		# Moving away and then picking the suspended bank's product again is a new
 		# choice: refused.
-		self.assertEqual(self._update(doc.name, loan_product=self.test_product)["status"], "success")
-		res = self._update(doc.name, loan_product=self.suspended_bank_product)
+		# loan_type is passed so the update does not try to derive one from a product
+		# category these fixtures do not have.
+		res = self._update(doc.name, loan_product=self.test_product, loan_type="Land loan")
+		self.assertEqual(res["status"], "success", res)
+		res = self._update(doc.name, loan_product=self.suspended_bank_product, loan_type="Land loan")
 		self.assertEqual(res["status"], "error")
 		self.assertIn("bank is not active", res["message"])
 
@@ -566,7 +569,7 @@ class TestLeadCreditInfo(unittest.TestCase):
 		"""update_lead_credit_info (A2C-561) refuses a suspended bank's product too."""
 		credit_id = self._add(loan_amount=50000)
 
-		res = self._update(credit_id, loan_product=self.suspended_bank_product)
+		res = self._update(credit_id, loan_product=self.suspended_bank_product, loan_type="Land loan")
 
 		self.assertEqual(res["status"], "error")
 		self.assertIn("bank is not active", res["message"])
