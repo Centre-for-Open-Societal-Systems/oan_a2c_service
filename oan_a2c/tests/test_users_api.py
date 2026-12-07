@@ -309,7 +309,15 @@ class TestInviteTeamMember(unittest.TestCase):
 		cls.bank_admin = _create_test_user(
 			f"iu_bankadmin_{cls.suffix}@oan.test", "IU Bank Admin", BANK_ADMIN_ROLE, cls.bank
 		)
-		cls._users = [cls.bank_admin]
+		cls.other_bank = _create_test_bank(f"IU_OTHER_{cls.suffix}", "Invite Users Other Bank")
+		cls.other_bank_admin = _create_test_user(
+			f"iu_otheradmin_{cls.suffix}@oan.test", "IU Other Admin", BANK_ADMIN_ROLE, cls.other_bank
+		)
+		# Signed up as a Bank Admin but has not called register_bank yet: no bank link.
+		cls.unlinked_admin = _create_test_user(
+			f"iu_unlinkedadmin_{cls.suffix}@oan.test", "IU Unlinked Admin", BANK_ADMIN_ROLE
+		)
+		cls._users = [cls.bank_admin, cls.other_bank_admin, cls.unlinked_admin]
 		frappe.db.commit()
 
 	@classmethod
@@ -321,12 +329,68 @@ class TestInviteTeamMember(unittest.TestCase):
 			for perm in frappe.get_all("User Permission", filters={"user": email}, pluck="name"):
 				frappe.delete_doc("User Permission", perm, force=True, ignore_permissions=True)
 			frappe.delete_doc("User", email, force=True, ignore_permissions=True)
-		frappe.delete_doc("A2C Participating Bank", cls.bank, force=True, ignore_permissions=True)
+		for bank in (cls.bank, cls.other_bank):
+			frappe.delete_doc("A2C Participating Bank", bank, force=True, ignore_permissions=True)
 
 	def setUp(self):
 		frappe.local.response = frappe._dict()
 		frappe.set_user("Administrator")
 		self.sendmail = self.enterContext(patch("frappe.sendmail"))
+
+	def _assert_refused_as_in_use(self, res, email: str):
+		self.assertEqual(frappe.local.response.get("http_status_code"), 400)
+		self.assertEqual(res.get("status"), "error")
+		self.assertEqual(res.get("message"), "Email already in use")
+		self.assertNotIn(BANK_AGENT_ROLE, frappe.get_roles(email))
+		self.assertFalse(
+			frappe.db.exists(
+				"User Permission", {"user": email, "allow": "A2C Participating Bank", "for_value": self.bank}
+			)
+		)
+		self.sendmail.assert_not_called()
+
+	# A2C-577: an invitation must never adopt an existing account.
+
+	def test_email_of_another_banks_admin_is_refused(self):
+		frappe.set_user(self.bank_admin)
+
+		res = invite_team_member(email=self.other_bank_admin, full_name="Taken", password="TempIssued1")
+
+		self._assert_refused_as_in_use(res, self.other_bank_admin)
+		self.assertEqual(
+			frappe.get_all("User Permission", filters={"user": self.other_bank_admin}, pluck="for_value"),
+			[self.other_bank],
+		)
+
+	def test_email_of_another_banks_admin_is_refused_in_any_case(self):
+		frappe.set_user(self.bank_admin)
+
+		res = invite_team_member(
+			email=self.other_bank_admin.upper(), full_name="Taken", password="TempIssued1"
+		)
+
+		self._assert_refused_as_in_use(res, self.other_bank_admin)
+
+	def test_email_of_admin_without_a_bank_yet_is_refused(self):
+		frappe.set_user(self.bank_admin)
+
+		res = invite_team_member(email=self.unlinked_admin, full_name="Taken", password="TempIssued1")
+
+		self._assert_refused_as_in_use(res, self.unlinked_admin)
+		self.assertFalse(frappe.db.exists("User Permission", {"user": self.unlinked_admin}))
+
+	def test_reinviting_a_member_of_this_bank_is_not_an_error(self):
+		invitee = self._invitee("rejoin")
+		frappe.set_user(self.bank_admin)
+		invite_team_member(email=invitee, full_name="Rejoin Agent", password="TempIssued1")
+		self.sendmail.reset_mock()
+
+		frappe.local.response = frappe._dict()
+		res = invite_team_member(email=invitee, full_name="Rejoin Agent", password="TempIssued1")
+
+		self.assertEqual(res.get("status"), "success")
+		self.assertEqual(res.get("data", {}).get("message"), "Team member has already joined.")
+		self.sendmail.assert_not_called()
 
 	def _invitee(self, tag: str) -> str:
 		email = f"iu_{tag}_{self.suffix}@oan.test"
