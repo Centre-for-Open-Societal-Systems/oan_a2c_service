@@ -202,8 +202,8 @@ class TestLeadCreditInfo(unittest.TestCase):
 			doc.loan_product = self.test_product
 			doc.insert()
 
-	def test_4_get_lead_credit_infos_returns_product_and_bank(self):
-		"""GET returns the lead's single entry with its product and bank, for the edit form."""
+	def test_4_get_lead_credit_infos_returns_product(self):
+		"""GET returns the lead's single entry with its product, for the edit form."""
 		self._add(loan_amount=50000)
 
 		res = get_lead_credit_infos(lead_id=self.lead_id)
@@ -213,13 +213,6 @@ class TestLeadCreditInfo(unittest.TestCase):
 		row = res["data"][0]
 		self.assertEqual(float(row["loan_amount"]), 50000.00)
 		self.assertEqual(row["loan_product"], self.test_product)
-		self.assertEqual(
-			row["product_name"], frappe.db.get_value("A2C Loan Product", self.test_product, "product_name")
-		)
-		self.assertEqual(row["bank"], self.bank)
-		self.assertEqual(
-			row["bank_name"], frappe.db.get_value("A2C Participating Bank", self.bank, "bank_name")
-		)
 
 	def test_5_archived_loan_product_rejected(self):
 		"""Verifies that add_lead_credit_info rejects inactive/archived products."""
@@ -267,12 +260,13 @@ class TestLeadCreditInfo(unittest.TestCase):
 	def test_8_second_add_rejected(self):
 		self._add(loan_amount=50000)
 
+		# An archived product too: the duplicate is reported before any product check.
 		res = add_lead_credit_info(
 			lead_id=self.lead_id,
 			loan_type="Land loan",
 			loan_amount=60000,
 			purpose_message="Second entry",
-			loan_product=self.second_product,
+			loan_product=self.archived_product,
 		)
 
 		self.assertEqual(res["status"], "error")
@@ -333,6 +327,42 @@ class TestLeadCreditInfo(unittest.TestCase):
 		self.assertEqual(doc.loan_product, self.second_product)
 		self.assertEqual(doc.loan_type, "Land loan")
 		self.assertEqual(self._credit_count(), 1)
+
+	def test_12b_update_loan_product_derives_loan_type(self):
+		"""Without a loan type, the controller takes it from the new product's Category term."""
+		credit_id = self._add(loan_amount=50000)
+		h = frappe.generate_hash(length=6)
+		term = frappe.get_doc(
+			{
+				"doctype": "A2C Term",
+				"term_id": f"land-{h}",
+				"term_name": f"Land Loans {h}",
+				"slug": f"land-{h}",
+			}
+		).insert(ignore_permissions=True, ignore_mandatory=True)
+		category = frappe.get_doc({"doctype": "A2C Term Category", "term": term.name}).insert(
+			ignore_permissions=True, ignore_mandatory=True
+		)
+		relation = frappe.get_doc(
+			{
+				"doctype": "A2C Term Relationship",
+				"loan_product": self.second_product,
+				"term_type": "Category",
+				"term_category": category.name,
+				"bank": self.bank,
+			}
+		).insert(ignore_permissions=True, ignore_mandatory=True)
+		try:
+			res = self._update(credit_id, loan_product=self.second_product)
+
+			self.assertEqual(res["status"], "success", res)
+			doc = frappe.get_doc("A2C Credit Information", credit_id)
+			self.assertEqual(doc.loan_product, self.second_product)
+			self.assertEqual(doc.loan_type, f"Land Loans {h}")
+		finally:
+			frappe.db.delete("A2C Term Relationship", {"name": relation.name})
+			frappe.db.delete("A2C Term Category", {"name": category.name})
+			frappe.db.delete("A2C Term", {"name": term.name})
 
 	def test_13_update_amount_outside_product_range_rejected(self):
 		credit_id = self._add(loan_amount=50000)

@@ -10,7 +10,7 @@ from typing import Literal, Optional
 
 import frappe
 from frappe import _
-from frappe.utils import flt, sanitize_html, strip_html
+from frappe.utils import sanitize_html, strip_html
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
@@ -19,7 +19,6 @@ from oan_a2c.api.utils import (
 	SafeDate,
 	SafeEmail,
 	apply_status_transition,
-	assert_amount_within_product_range,
 	handle_api_errors,
 	parse_multi_value,
 	success_response,
@@ -617,44 +616,8 @@ def add_lead_credit_info(**kwargs):
 	if not frappe.db.exists("A2C Lead", lead_id):
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
 
-	# One credit entry per lead (A2C-561). Checked here too, before the product lookups,
-	# so the caller gets this message rather than an unrelated product error; the
-	# controller enforces it again under a row lock for every other write path.
-	if frappe.db.exists("A2C Credit Information", {"lead": lead_id}):
-		frappe.throw(
-			_("Credit information already exists for this lead. Edit the existing entry instead."),
-			frappe.DuplicateEntryError,
-		)
-
-	if not loan_product:
-		frappe.throw(_("Loan Product is required for Credit Information."), frappe.ValidationError)
-
-	product_info = frappe.db.get_value(
-		"A2C Loan Product",
-		loan_product,
-		["status", "min_amount", "max_amount"],
-		as_dict=True,
-	)
-	if not product_info:
-		frappe.throw(_("Loan Product {0} not found").format(loan_product), frappe.DoesNotExistError)
-
-	if product_info.status != "Active":
-		frappe.throw(
-			_("Loan Product {0} is not active (currently {1}).").format(
-				loan_product, product_info.status or "Unknown"
-			),
-			frappe.ValidationError,
-		)
-
-	assert_amount_within_product_range(
-		loan_amount,
-		min_amount=product_info.min_amount,
-		max_amount=product_info.max_amount,
-	)
-
-	if not loan_type:
-		loan_type = _loan_type_from_product(loan_product)
-
+	# The controller checks the one-entry rule, the lead status and the product, and
+	# derives the loan type from the product when none is given.
 	credit_info = frappe.new_doc("A2C Credit Information")
 	credit_info.lead = lead_id
 	credit_info.loan_type = loan_type
@@ -669,7 +632,7 @@ def add_lead_credit_info(**kwargs):
 	audit_event.event_type = "Credit Info Added"
 	audit_event.event_title = "Credit Info Added"
 	audit_event.event_description = _("Credit Information added: {0} for ETB {1:,.2f}.").format(
-		loan_type, float(loan_amount)
+		credit_info.loan_type, float(loan_amount)
 	)
 	audit_event.insert()
 
@@ -697,79 +660,16 @@ def get_lead_credit_infos(**kwargs):
 			"loan_type",
 			"loan_amount",
 			"purpose_message",
+			# The edit form pre-fills the product from this.
 			"loan_product",
 			"created_by",
 			"creation",
-			"modified",
 		],
 		filters={"lead": lead_id},
 		order_by="creation desc",
 	)
 
-	# The product's display name and its bank, so the client can show the real product
-	# (not just the loan type) and pre-fill the edit form. Two batched lookups.
-	product_ids = {row["loan_product"] for row in results if row.get("loan_product")}
-	products = (
-		{
-			p["name"]: p
-			# Name/bank of products linked to credit rows the caller may read; a bank-scoped
-			# read would blank them for a Development Agent.
-			# bank-scope-exempt: display lookup for already-authorised credit rows
-			for p in frappe.get_all(
-				"A2C Loan Product",
-				filters={"name": ["in", list(product_ids)]},
-				fields=["name", "product_name", "bank"],
-			)
-		}
-		if product_ids
-		else {}
-	)
-	bank_ids = {p["bank"] for p in products.values() if p.get("bank")}
-	bank_names = (
-		dict(
-			frappe.get_all(
-				"A2C Participating Bank",
-				filters={"name": ["in", list(bank_ids)]},
-				fields=["name", "bank_name"],
-				as_list=True,
-			)
-		)
-		if bank_ids
-		else {}
-	)
-
-	for row in results:
-		product = products.get(row.get("loan_product")) or {}
-		row["product_name"] = product.get("product_name")
-		row["bank"] = product.get("bank")
-		row["bank_name"] = bank_names.get(product.get("bank"))
-
 	return success_response(data=results, message="Lead credit information retrieved successfully")
-
-
-def _loan_type_from_product(loan_product: str) -> str:
-	"""The loan type stored on credit information: the name of the product's Category term."""
-	category = frappe.db.get_value(
-		"A2C Term Relationship",
-		{"loan_product": loan_product, "term_type": "Category"},
-		"term_category",
-	)
-	if not category:
-		frappe.throw(
-			_("Loan Product {0} has no category to derive a loan type from.").format(loan_product),
-			frappe.ValidationError,
-		)
-
-	# term_category stores the taxonomy term ID; resolve to the human-readable
-	# term name, which is what we store as the loan_type.
-	term = frappe.db.get_value("A2C Term Category", category, "term")
-	loan_type = frappe.db.get_value("A2C Term", term, "term_name") if term else None
-	if not loan_type:
-		frappe.throw(
-			_("Could not resolve a loan type from the product's category."),
-			frappe.ValidationError,
-		)
-	return loan_type
 
 
 @validate_request(UpdateLeadCreditInfoSchema)
@@ -780,9 +680,9 @@ def update_lead_credit_info(**kwargs):
 	never deleted by the user).
 
 	Only the supplied fields change. Changing the loan product re-derives the loan type
-	unless one is given. The controller re-checks that the product is active and that
-	the amount fits its range, and refuses the edit once a loan application exists for
-	the lead or the lead is Processed / Granted / Rejected.
+	unless one is given. The controller checks the product and the amount again, and
+	refuses the edit once a loan application exists for the lead or the lead is
+	Processed / Granted / Rejected.
 	"""
 	lead_id = kwargs.get("lead_id")
 	credit_info_id = kwargs.get("credit_info_id")
@@ -799,34 +699,25 @@ def update_lead_credit_info(**kwargs):
 		)
 
 	credit_info = frappe.get_doc("A2C Credit Information", credit_info_id)
-	# Snapshot to detect a no-op edit: has_value_changed only works inside save().
-	tracked = ("loan_product", "loan_type", "loan_amount", "purpose_message")
-	before = {f: credit_info.get(f) for f in tracked}
 
-	loan_product = kwargs.get("loan_product")
-	loan_type = kwargs.get("loan_type")
-	if loan_product and loan_product != credit_info.loan_product:
-		if not frappe.db.exists("A2C Loan Product", loan_product):
-			frappe.throw(_("Loan Product {0} not found").format(loan_product), frappe.DoesNotExistError)
-		credit_info.loan_product = loan_product
-		if not loan_type:
-			loan_type = _loan_type_from_product(loan_product)
-	if loan_type:
-		credit_info.loan_type = loan_type
-	if kwargs.get("loan_amount") is not None:
-		credit_info.loan_amount = kwargs.get("loan_amount")
+	# Only the fields whose value differs are set; none set means a no-op.
+	changes = {}
 	if kwargs.get("purpose_message") is not None:
-		credit_info.purpose_message = strip_html(kwargs.get("purpose_message"))
+		kwargs["purpose_message"] = strip_html(kwargs["purpose_message"])
+	for field in ("loan_product", "loan_type", "loan_amount", "purpose_message"):
+		value = kwargs.get(field)
+		if value is not None and value != credit_info.get(field):
+			changes[field] = value
+	if "loan_product" in changes and "loan_type" not in changes and not kwargs.get("loan_type"):
+		# Left empty, the controller derives it from the new product.
+		changes["loan_type"] = None
 
-	unchanged = all(
-		flt(credit_info.get(f)) == flt(before[f]) if f == "loan_amount" else credit_info.get(f) == before[f]
-		for f in tracked
-	)
-	if unchanged:
+	if not changes:
 		return success_response(
 			data={"credit_info_id": credit_info.name}, message="Credit information is unchanged."
 		)
 
+	credit_info.update(changes)
 	credit_info.save(ignore_permissions=False)
 
 	audit_event = frappe.new_doc("A2C Lead Audit Event")

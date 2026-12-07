@@ -6348,15 +6348,6 @@ components:
           type: string
         loan_product:
           type: string
-        product_name:
-          type: string
-          nullable: true
-        bank:
-          type: string
-          nullable: true
-        bank_name:
-          type: string
-          nullable: true
     LeadCreditInfoListData:
       type: object
       properties:

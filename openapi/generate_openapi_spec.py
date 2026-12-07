@@ -732,9 +732,6 @@ data(
 			"loan_amount": N(),
 			"purpose_message": S(),
 			"loan_product": S(),
-			"product_name": S(nullable=True),
-			"bank": S(nullable=True),
-			"bank_name": S(nullable=True),
 		}
 	),
 )
