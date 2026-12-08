@@ -8,19 +8,24 @@ Three services, two credentials:
   the registry accepts.
 - Consent Manager partner portal (`/consent/v1/partner-portal/*`) — raises the
   OTP consent request and verifies the code the farmer received.
-- Aggregation Layer (`/dci/registry/sync/search`, beneficiary360) — returns the
-  farmer's registry data against the granted `consent_id`.
+- Agri Stack composite (`/composite/v1/use-cases/{use case}/query`) — returns the
+  farmer's registry data against the granted `consent_id`. The query is a signed
+  envelope (detached RS256 JWS), not a bearer-token call.
 
-The CM and AL are called with the bank's *partner* token (Keycloak partner realm),
-configured in the `A2C OpenG2P Settings` single doctype.
+The CM is called with the bank's *partner* token (Keycloak partner realm); the composite
+is called with the partner's signing key. Both are configured in the `A2C OpenG2P
+Settings` single doctype.
 """
 
+import base64
+import json
 import os
 import time
 import uuid
 from typing import Any
 
 import frappe
+import jwt
 import requests
 from frappe import _
 from frappe.utils import now_datetime
@@ -87,13 +92,6 @@ class DriftWarnModel(BaseModel):
 
 # The Farmer register's id in the farmer registry (g2p_register_definitions); overridable in settings.
 FARMER_REGISTER_ID = "a1a4d25a-1cd4-4356-abac-985a0b3c6bcd"
-
-
-# Default consent subject type (settings `subject_id_type` overrides): the Aggregation Layer only accepts the Fayda FIN.
-SUBJECT_ID_TYPE = "FIN"
-# The only data controller the Aggregation Layer validates consent for; the partner's other
-# bindings (the registries) add no data, and one consent request covers one controller.
-AGGREGATION_CONTROLLER = "aggregation_layer"
 
 
 def _fayda_digits(value) -> str:
@@ -176,7 +174,8 @@ CM_ERROR_MESSAGES = {
 	"not_found": "The consent request was not found.",
 }
 
-# The Aggregation Layer refuses a search with `{"error": reason, "detail": ...}`.
+# The composite refuses a query with `{"error": reason, "detail": ...}`, or answers 200 with
+# `header.status` "rjct" and a `status_reason_code`.
 AL_ERROR_MESSAGES = {
 	"no_subject_consent": "The farmer's consent was not found or is no longer valid.",
 	"consent_withdrawn": "The farmer has withdrawn this consent.",
@@ -195,7 +194,7 @@ class OpenG2PClient:
 		required = (
 			"keycloak_url",
 			"consent_manager_url",
-			"aggregation_url",
+			"composite_url",
 			"partner_client_id",
 			"partner_id",
 		)
@@ -261,10 +260,24 @@ class OpenG2PClient:
 		frappe.cache().set_value(TOKEN_CACHE_KEY, token, expires_in_sec=ttl)
 		return token
 
-	def _request(self, method, url, *, token=None, json=None, headers=None, error_messages=None, attempt=0):
+	def _request(
+		self,
+		method,
+		url,
+		*,
+		token=None,
+		json=None,
+		headers=None,
+		error_messages=None,
+		attempt=0,
+		authenticated=True,
+		files=None,
+		data=None,
+	):
 		"""Send one request and return the decoded JSON body.
 
-		`token=None` means "use the partner token" (refreshed once on a 401).
+		`token=None` means "use the partner token" (refreshed once on a 401); `authenticated=False`
+		sends no bearer at all (the composite checks the message signature instead).
 		Non-2xx replies are turned into frappe exceptions with a user-facing message.
 		"""
 		if frappe.cache().get_value("cb:openg2p") == "open":
@@ -274,12 +287,16 @@ class OpenG2PClient:
 				)
 			)
 
-		use_partner_token = token is None
-		bearer = self._partner_token() if use_partner_token else token
-		headers = {**(headers or {}), "Authorization": f"Bearer {bearer}"}
+		use_partner_token = authenticated and token is None
+		headers = dict(headers or {})
+		if authenticated:
+			bearer = self._partner_token() if use_partner_token else token
+			headers["Authorization"] = f"Bearer {bearer}"
 
 		try:
-			response = self.session.request(method, url, json=json, headers=headers, timeout=TIMEOUT)
+			response = self.session.request(
+				method, url, json=json, data=data, files=files, headers=headers, timeout=TIMEOUT
+			)
 		except requests.exceptions.RequestException as e:
 			if attempt < 2:
 				time.sleep(0.5 * (2**attempt))
@@ -291,6 +308,9 @@ class OpenG2PClient:
 					headers=headers,
 					error_messages=error_messages,
 					attempt=attempt + 1,
+					authenticated=authenticated,
+					files=files,
+					data=data,
 				)
 
 			fails = int(frappe.cache().get_value("cb:openg2p_fails") or 0) + 1
@@ -305,7 +325,14 @@ class OpenG2PClient:
 			# The cached token was revoked or expired early: fetch a fresh one once.
 			frappe.cache().delete_value(TOKEN_CACHE_KEY)
 			return self._request(
-				method, url, json=json, headers=headers, error_messages=error_messages, attempt=1
+				method,
+				url,
+				json=json,
+				headers=headers,
+				error_messages=error_messages,
+				attempt=1,
+				files=files,
+				data=data,
 			)
 
 		if response.ok:
@@ -450,7 +477,7 @@ class OpenG2PClient:
 		body = {
 			"method": "otp",
 			"subject_id": {
-				"type": self.settings.get("subject_id_type") or SUBJECT_ID_TYPE,
+				"type": self.settings.subject_id_type,
 				"value": _fayda_digits(national_id),
 			},
 			"purpose": {"code": purpose},
@@ -478,67 +505,73 @@ class OpenG2PClient:
 		return self._parse(CMConsentRequest, result, "resend OTP").model_dump()
 
 	def get_bindings(self) -> list[dict]:
-		"""What this partner may ask for from the Aggregation Layer: scopes, purposes."""
+		"""What this partner may ask for: one binding per data controller, with its scopes and purposes."""
 		cache_key = "openg2p_partner_bindings"
 		cached = frappe.cache().get_value(cache_key)
 		if cached:
 			return cached
 
 		result = self._request("GET", self._cm("/bindings"), error_messages=CM_ERROR_MESSAGES)
-		bindings = [
-			self._parse(CMBinding, b, "bindings").model_dump()
-			for b in (result or [])
-			if b.get("data_controller") == AGGREGATION_CONTROLLER
-		]
+		bindings = [self._parse(CMBinding, b, "bindings").model_dump() for b in result]
 		frappe.cache().set_value(cache_key, bindings, expires_in_sec=3600)
 		return bindings
 
-	# -------------------------------------------------------------------------
-	# Aggregation Layer — farmer data
-	# -------------------------------------------------------------------------
-
-	def fetch_beneficiary360(self, national_id, consent_id) -> dict:
-		"""Return the beneficiary360 record (`reg_records[0]`) for a granted consent."""
-		body = {
-			"header": {"sender_id": self.settings.partner_id, "receiver_id": "aggregation-layer"},
-			"message": {
-				"transaction_id": frappe.generate_hash(length=20),
-				"search_request": [
-					{
-						"reference_id": frappe.generate_hash(length=20),
-						"search_criteria": {
-							"query_type": "beneficiary360",
-							"query": {
-								"@context": "https://schemas.openg2p.org/beneficiary360/v1/context.jsonld",
-								"foundationalId": _fayda_digits(national_id),
-								"timeframe": self.settings.timeframe or "Timeframe-Medium",
-								"sections": ["REGISTRIES"],
-							},
-							"purpose": {"code": self.settings.purpose_code or "loan_origination"},
-							"authorize": {"consent_id": consent_id},
-						},
-					}
-				],
-			},
-		}
-		result = self._request(
+	def upload_evidence(self, request_id, filename, content, content_type, kind="signed_form") -> dict:
+		"""Attach a document (PDF, JPEG or PNG) to a pending consent request as evidence."""
+		return self._request(
 			"POST",
-			f"{self.settings.aggregation_url}/dci/registry/sync/search",
-			json=body,
-			error_messages=AL_ERROR_MESSAGES,
+			self._cm(f"/consent-requests/{request_id}/evidence"),
+			files={"file": (filename, content, content_type)},
+			data={"kind": kind},
+			error_messages=CM_ERROR_MESSAGES,
 		)
 
-		header = result.get("header") or {}
-		search_response = ((result.get("message") or {}).get("search_response") or [{}])[0]
-		if header.get("status") != "succ" or search_response.get("status") not in (None, "succ"):
-			frappe.log_error(
-				f"Aggregation Layer rejected the search: {header.get('status_reason_code')} "
-				f"{header.get('status_reason_message')}",
-				"OpenG2P Error",
-			)
-			frappe.throw(_("The farmer registries are unavailable right now. Please try again later."))
+	# -------------------------------------------------------------------------
+	# Agri Stack composite — farmer data
+	# -------------------------------------------------------------------------
 
-		records = (search_response.get("data") or {}).get("reg_records") or []
-		if not records:
-			frappe.throw(_("No registry data was returned for this farmer."), frappe.DoesNotExistError)
-		return records[0]
+	def fetch_farmer_profile(self, national_id, consent_id) -> dict:
+		"""Query the composite use case under a granted consent; returns the response `message`
+		(`sources` status per registry, `data` the mapped result).
+
+		The envelope is signed with the partner's key (detached RS256 JWS over the canonical
+		{header, message}); no bearer token is sent."""
+		header = {
+			"version": "1.0.0",
+			"message_id": str(uuid.uuid4()),
+			"message_ts": now_datetime().astimezone().isoformat(),
+			"action": "query",
+			"sender_id": self.settings.partner_id,
+			"receiver_id": self.settings.composite_partner_id,
+		}
+		message = {
+			"subject": {"type": self.settings.subject_id_type, "value": _fayda_digits(national_id)},
+			"parameters": {},
+			"consent_id": consent_id,
+		}
+
+		def b64(data: bytes) -> str:
+			return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+		def canonical(obj) -> bytes:
+			return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+		protected = b64(canonical({"alg": "RS256", "kid": self.settings.partner_kid}))
+		rs256 = jwt.get_algorithm_by_name("RS256")
+		signature = rs256.sign(
+			f"{protected}.{b64(canonical({'header': header, 'message': message}))}".encode(),
+			rs256.prepare_key(self.settings.get_password("partner_private_key")),
+		)
+		result = self._request(
+			"POST",
+			f"{self.settings.composite_url}/composite/v1/use-cases/{self.settings.use_case}/query",
+			json={"signature": f"{protected}..{b64(signature)}", "header": header, "message": message},
+			error_messages=AL_ERROR_MESSAGES,
+			authenticated=False,
+		)
+		if result["header"]["status"] != "succ":
+			frappe.throw(
+				_("The farmer registries are unavailable right now. Please try again later.")
+				+ f" ({result['header'].get('status_reason_code')})"
+			)
+		return result["message"]

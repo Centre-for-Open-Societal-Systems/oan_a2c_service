@@ -661,6 +661,11 @@ _FALLBACK_ROUTES = [
 	),
 	(
 		"POST",
+		"/v1/consent/requests/{consentRequestId}/evidence",
+		"oan_a2c.api.v1.consent.consent.upload_consent_evidence",
+	),
+	(
+		"POST",
 		"/v1/consent/requests/{consentRequestId}/farmer-data",
 		"oan_a2c.api.v1.consent.consent.fetch_consent_farmer_data",
 	),

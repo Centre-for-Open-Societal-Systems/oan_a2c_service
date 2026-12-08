@@ -1,160 +1,61 @@
-"""Read an Aggregation Layer beneficiary360 record into A2C Farmer Profile fields.
+"""Read the composite's `farmer-profile` answer into A2C Farmer Profile fields.
 
-The AL returns (oan-aggregation-api bene360.py, deploy/registries.yaml):
+What is stored (`farmer_data_json`, `raw_consent_data`) is the composite response `message`:
 
-	{"beneficiary": {"foundationalId", "matchedRegistryCount"},
-	 "registries": [{"registryCode", "registers": [
-	     {"registerMnemonic", "attributes": {<scope>: {...}},
-	      "tables": [{"tableMnemonic", "attributes": {...}, "tables": [...]}]}]}],
-	 "meta": {"warnings": [{"system", "code", "message"}], ...}}
+	{"sources": {"farmer": {"status": "ok", ...}, "crops": {...}, "livestock": {...}},
+	 "data": {"farmer": {"record": <DCI FarmerRecord>, "name", "sex", ...},
+	          "crops": {"records": [...]}, "livestock": {"records": [...]}}}
 
-`extract_profile_fields` is the one place that says which registry value feeds which
-profile column. To surface another field, add a line to ATTRIBUTE_FIELDS (a value under
-the register's attributes) or TABLE_FIELDS (a value in a table row). The AL must expose
-the field first (its scope's `fields` in registries.yaml) and the A2C Farmer Profile
-needs the column.
+`extract_profile_fields` is the one place that says which farmer-record value feeds which
+profile column. A field the record lacks raises, so a changed use case shows up at once.
 """
 
 from frappe.utils import cint
 
 ACRE_TO_HECTARE = 0.40468564224
 
-FARMER_REGISTRY = "FARMER_REGISTRY"
-CROPSOWN_REGISTRY = "CROPSOWN_REGISTRY"
-PERSONAL = "farmer_personal_details"
-CROP_SOWN = "crop_sown_details"
+
+def _record(message):
+	return message["data"]["farmer"]["record"]
 
 
-def _capitalize(value):
-	return str(value).capitalize()
-
-
-def _first(value):
-	"""The registry sends a phone as a list (`["+2519..."]`); the profile keeps one number."""
-	if isinstance(value, list):
-		return next((v for v in value if v not in (None, "")), None)
-	return value
-
-
-# profile field -> ("<scope>.<dotted path>", transform), read under the register's `attributes`.
-ATTRIBUTE_FIELDS = {
-	"gender": (f"{PERSONAL}.demographic_info.sex", _capitalize),
-	"date_of_birth": (f"{PERSONAL}.demographic_info.birth_date", None),
-	"marital_status": (f"{PERSONAL}.marital_status", _capitalize),
-	"education_level": (f"{PERSONAL}.education_level", None),
-}
-
-# profile field -> (TABLE mnemonic, dotted path in the row, transform). The first row, at
-# any depth, that has a value wins.
-TABLE_FIELDS = {
-	"size_of_family": ("HOUSEHOLD", "group_size", cint),
-	"land_ownership_status": ("FARM", "land_tenure", None),
-	"kebele": ("FARM", "place.name", None),
-}
-
-
-def _dig(obj, path):
-	"""`obj["a"]["b"]` for "a.b"; None when any step is missing or not a dict."""
-	for key in path.split("."):
-		if not isinstance(obj, dict):
-			return None
-		obj = obj.get(key)
-	return obj
-
-
-def _tables(register, mnemonic):
-	"""Every table row with this mnemonic, at any depth under the register."""
-	stack = list(register.get("tables") or [])
-	while stack:
-		table = stack.pop(0)
-		if table.get("tableMnemonic") == mnemonic:
-			yield table.get("attributes") or {}
-		stack.extend(table.get("tables") or [])
-
-
-def _farmer_register(record):
+def _identifier(record, identifier_type):
 	return next(
-		(
-			reg
-			for registry in (record or {}).get("registries") or []
-			if registry.get("registryCode") == FARMER_REGISTRY
-			for reg in registry.get("registers") or []
-		),
-		None,
+		i["identifier_value"]
+		for i in record["farmer_personal_details"]["member_identifier"]
+		if i["identifier_type"] == identifier_type
 	)
 
 
-def extract_farmer_id(record) -> str | None:
-	"""The shared farmer-registry id (`FR-...`) from a beneficiary360 record.
-
-	The Farmer Registry's own `farmer_personal_details.farmer_id` wins. Until the AL
-	exposes it, the Crop Sown Registry carries the same id under
-	`crop_sown_details.farmer_info.farmer_id`, which covers farmers with crop data.
-	None when neither is present; callers fall back to the consent webhook's farmer id."""
-	farmer_register = _farmer_register(record)
-	if farmer_register:
-		value = _dig(farmer_register.get("attributes") or {}, f"{PERSONAL}.farmer_id")
-		if value not in (None, "", False):
-			return str(value)
-
-	for registry in (record or {}).get("registries") or []:
-		if registry.get("registryCode") != CROPSOWN_REGISTRY:
-			continue
-		for register in registry.get("registers") or []:
-			value = _dig(register.get("attributes") or {}, f"{CROP_SOWN}.farmer_info.farmer_id")
-			if value not in (None, "", False):
-				return str(value)
-	return None
+def extract_farmer_id(message) -> str:
+	"""The shared farmer-registry id (`FR-...`)."""
+	return _identifier(_record(message), "FARMER_ID")
 
 
-def _farmland_hectares(farms):
-	hectares = 0.0
-	for farm in farms:
-		try:
-			size = float(farm.get("land_size") or 0)
-		except (TypeError, ValueError):
-			continue
-		is_acre = str(farm.get("measurement") or "").lower().startswith("acre")
-		hectares += size * ACRE_TO_HECTARE if is_acre else size
-	return round(hectares, 4)
-
-
-def extract_profile_fields(record) -> dict:
-	"""A2C Farmer Profile columns from a beneficiary360 record; empty values are left out.
-
-	Empty when the farmer is in no FARMER_REGISTRY register (the AL answers 200 without a
-	warning then)."""
-	register = _farmer_register(record)
-	if not register:
-		return {}
-
-	attributes = register.get("attributes") or {}
-	fields = {}
-
-	# More than a path lookup: the name is split into parts, the Fayda ID is the
-	# beneficiary's foundational ID, and the farmland size is summed over the farms.
-	name = _dig(attributes, f"{PERSONAL}.demographic_info.name") or {}
-	fields["first_name"] = name.get("given_name")
-	fields["last_name"] = " ".join(p for p in (name.get("second_name"), name.get("surname")) if p)
-	fields["phone_number"] = _first(_dig(attributes, f"{PERSONAL}.demographic_info.phone_number"))
-
-	fayda_id = (record.get("beneficiary") or {}).get("foundationalId")
-	if fayda_id:
-		fields["id_type"] = "uid"
-		fields["id_number"] = str(fayda_id)
-
-	for field, (path, transform) in ATTRIBUTE_FIELDS.items():
-		value = _dig(attributes, path)
-		fields[field] = transform(value) if transform and value not in (None, "") else value
-
-	for field, (mnemonic, path, transform) in TABLE_FIELDS.items():
-		value = next(
-			(v for row in _tables(register, mnemonic) if (v := _dig(row, path)) not in (None, "")), None
-		)
-		fields[field] = transform(value) if transform and value is not None else value
-
-	farms = list(_tables(register, "FARM"))
-	if farms:
-		fields["farmland_size_hectares"] = _farmland_hectares(farms)
-
+def extract_profile_fields(message) -> dict:
+	"""A2C Farmer Profile columns from the composite message; empty values are left out."""
+	record = _record(message)
+	personal = record["farmer_personal_details"]
+	info = personal["demographic_info"]
+	name = info["name"]
+	farms = record["farm_details"]
+	hectares = sum(
+		f["land_size"] * (ACRE_TO_HECTARE if f["measurement"].lower().startswith("acre") else 1)
+		for f in farms
+	)
+	fields = {
+		"first_name": name["given_name"],
+		"last_name": " ".join(p for p in (name["second_name"], name["surname"]) if p),
+		"phone_number": next(iter(info["phone_number"]), None),
+		"id_type": "uid",
+		"id_number": _identifier(record, "UIN"),
+		"gender": info["sex"].capitalize(),
+		"date_of_birth": info["birth_date"],
+		"marital_status": personal["marital_status"].capitalize(),
+		"education_level": personal["education_level"],
+		"size_of_family": cint(record["family_details"]["group_size"]),
+		"land_ownership_status": next((f["land_tenure"] for f in farms if f["land_tenure"]), None),
+		"kebele": next((f["place"]["name"] for f in farms if f["place"]["name"]), None),
+		"farmland_size_hectares": round(hectares, 4) if farms else None,
+	}
 	return {k: v for k, v in fields.items() if v not in (None, "")}

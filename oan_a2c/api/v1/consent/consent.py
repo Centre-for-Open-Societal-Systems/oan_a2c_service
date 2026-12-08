@@ -1,5 +1,6 @@
 import base64
 import json
+import mimetypes
 
 import frappe
 from frappe import _
@@ -47,6 +48,14 @@ class VerifyOTPSchema(BaseModel):
 class ResendOTPSchema(BaseModel):
 	lead_id: str | None = None
 	consent_request: str = Field(..., min_length=1)
+
+
+class UploadEvidenceSchema(BaseModel):
+	consent_request: str = Field(..., min_length=1)
+	filename: str = Field(..., min_length=1)
+	content_base64: str = Field(..., min_length=1)
+	# "signed_form" or "other": the Consent Manager rejects anything else.
+	kind: str = "signed_form"
 
 
 class SubmitConsentSchema(BaseModel):
@@ -456,12 +465,32 @@ def resend_otp(**kwargs):
 	)
 
 
+# 4b ──────────────────────────────────────────────────────────────────────────
+@validate_request(UploadEvidenceSchema)
+@handle_api_errors
+def upload_evidence(**kwargs):
+	"""Attach the signed form (PDF, JPEG or PNG) to the pending consent request as evidence
+	at the Consent Manager. → client.upload_evidence"""
+	consent_request = kwargs["consent_request"]
+	frappe.has_permission("A2C Consent Request", "write", doc=consent_request, throw=True)
+	cr_doc = _lock_consent_request(consent_request, "Pending OTP")
+
+	evidence = OpenG2PClient().upload_evidence(
+		cr_doc.otp_transaction_id,
+		kwargs["filename"],
+		base64.b64decode(kwargs["content_base64"], validate=True),
+		mimetypes.guess_type(kwargs["filename"])[0],
+		kwargs["kind"],
+	)
+	return success_response(data=evidence, message="Evidence uploaded.")
+
+
 # 5 ───────────────────────────────────────────────────────────────────────────
 @validate_request(SubmitConsentSchema)
 @handle_api_errors
 def submit_consent(**kwargs):
 	"""Fetch the farmer's registry data against the approved consent and save it to
-	the lead / farmer profile. → client.fetch_beneficiary360"""
+	the lead / farmer profile. → client.fetch_farmer_profile"""
 	lead_id = kwargs.get("lead_id")
 	consent_request = kwargs.get("consent_request")
 	consent_form_filename = kwargs.get("consent_form_filename")
@@ -551,28 +580,10 @@ def submit_consent(**kwargs):
 		cr_doc.consent_type = kwargs.get("consent_type")
 		cr_doc.save(ignore_permissions=False)
 
-		# Aggregation Layer call — the farmer's registry data under the granted consent.
-		record = OpenG2PClient().fetch_beneficiary360(cr_doc.farmer_fayda_id, cr_doc.openg2p_consent_id)
+		# Composite call — the farmer's registry data under the granted consent.
+		record = OpenG2PClient().fetch_farmer_profile(cr_doc.farmer_fayda_id, cr_doc.openg2p_consent_id)
 		profile_fields = extract_profile_fields(record)
-		if not profile_fields.get("first_name"):
-			frappe.throw(
-				_("No farmer registry data was returned for Fayda ID '{0}'.").format(cr_doc.farmer_fayda_id),
-				frappe.DoesNotExistError,
-			)
 		full_name = f"{profile_fields['first_name']} {profile_fields.get('last_name', '')}".strip()
-
-		# A registry that failed or timed out is reported, not fatal: keep what came back.
-		warnings = (record.get("meta") or {}).get("warnings") or []
-		if warnings:
-			frappe.get_doc(
-				{
-					"doctype": "Comment",
-					"comment_type": "Info",
-					"reference_doctype": "A2C Consent Request",
-					"reference_name": consent_request,
-					"content": f"Aggregation Layer warnings: {frappe.as_json(warnings)}",
-				}
-			).insert(ignore_permissions=True)
 
 		data_fetched_at = now_datetime()
 		frappe.db.set_value("A2C Consent Request", consent_request, "data_fetched_at", data_fetched_at)
@@ -585,7 +596,7 @@ def submit_consent(**kwargs):
 		# its own transaction only after this one commits, so it sees the committed
 		# status and its rollback/commit can never corrupt this request.
 		consent_payload = {
-			"source": "aggregation_layer",
+			"source": "agri_composite",
 			"event_type": "WEBSUB_INDIVIDUAL_UPDATED",
 			"published_at": to_tz_aware_iso(now_datetime()),
 			"consent": {
@@ -685,7 +696,8 @@ def get_consent_allowed_fields(**kwargs):
 #   POST /v1/consent/requests                      → POST /consent-requests
 #   POST /v1/consent/requests/{id}/verify-otp      → POST /consent-requests/{id}/verify-otp
 #   POST /v1/consent/requests/{id}/resend-otp      → POST /consent-requests/{id}/resend-otp
-#   POST /v1/consent/requests/{id}/farmer-data     → Aggregation Layer beneficiary360
+#   POST /v1/consent/requests/{id}/farmer-data     → composite farmer-profile query
+#   POST /v1/consent/requests/{id}/evidence        → POST /consent-requests/{id}/evidence
 #   GET  /v1/consent/requests/{id}
 #
 # The older /v1/consent/otp* routes stay as they are and run the same functions.
@@ -718,6 +730,11 @@ def verify_consent_otp(**kwargs):
 @handle_api_errors
 def resend_consent_otp(**kwargs):
 	return resend_otp(**_from_path(kwargs))
+
+
+@handle_api_errors
+def upload_consent_evidence(**kwargs):
+	return upload_evidence(**_from_path(kwargs))
 
 
 @handle_api_errors

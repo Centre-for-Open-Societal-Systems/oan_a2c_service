@@ -74,7 +74,7 @@ iamServices:
 openg2pSettings:
   keycloak_url: "https://keycloak.{{ .Values.global.baseDomain }}"
   consent_manager_url: "https://consent-manager.{{ .Values.global.baseDomain }}"
-  aggregation_url: "https://aggregation.{{ .Values.global.baseDomain }}"
+  composite_url: "https://agri-composite.{{ .Values.global.baseDomain }}"
   agent_api_url: "https://staff-farmer.{{ .Values.global.baseDomain }}"
   # Must equal the partner_id claim of the partner token.
   partner_id: a2c_service
