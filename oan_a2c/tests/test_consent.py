@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 
 from oan_a2c.api.v1.consent.consent import request_otp, submit_consent, verify_otp
-from oan_a2c.tests.api_case import set_column
+from oan_a2c.tests.api_case import ApiTestCase, set_column
 
 PDF_B64 = "JVBERi0xLjQKJcOkw7zDtsOfCjIgMCBvYmoKPDwvTGVuZ3RoIDMgMCBSL0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQp4nDPQM1Qo5ypUMFAwALJMLU31jBQsTAz1LBSKk_NTizjzS_NKYtPzKgDs8Qh4CmVuZHN0cmVhbQplbmRvYmoKCjMgMCBvYmoKNTEKZW5kb2JqCgo0IDAgb2JqCjw8L1R5cGUvUGFnZS9NZWRpYUJveFswIDAgNTk1LjI4IDg0MS44OV0vUGFyZW50IDUgMCBSL1Jlc291cmNlczw8L1Byb2NTZXRbL1BERiAvVGV4dCAvSW1hZ2VCIC9JbWFnZUMgL0ltYWdlSV0+Pi9Db250ZW50cyAyIDAgUj4+CmVuZG9iagoKNSAwIG9iago8PC9UeXBlL1BhZ2VzL0NvdW50IDEvS2lkc1s0IDAgUl0+PgplbmRvYmoKCjYgMCBvYmoKPDwvVHlwZS9DYXRhbG9nL1BhZ2VzIDUgMCBSPj4KZW5kb2JqCgoxIDAgb2JqCjw8L1Byb2R1Y2VyKGNhaXJvIDEuMTYuMCAoaHR0cHM6Ly9jYWlyb2dyYXBoaWNzLm9yZykpL0NyZWF0b3IoWEV2aW5jZSBEb2N1bWVudCBWaWV3ZXIgMy4zNi4wKS9DcmVhdGlvbkRhdGUoRDoyMDIwMTExNzExMTIwM1opPj4KZW5kb2JqCgp4cmVmCjAgNwowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDA0MDYgMDAwMDAgbiAKMDAwMDAwMDAxNSAwMDAwMCBuIAowMDAwMDAwMTM4IDAwMDAwIG4gCjAwMDAwMDAxNTkgMDAwMDAgbiAKMDAwMDAwMDI5NCAwMDAwMCBuIAowMDAwMDAwMzUyIDAwMDAwIG4gCnRyYWlsZXIKPDwvU2l6ZSA3L1Jvb3QgNiAwIFIvSW5mbyAxIDAgUj4+CnN0YXJ0eHJlZgo1NDIKJSVFT0YK"
 
@@ -205,3 +205,209 @@ class TestConsentAPI(unittest.TestCase):
 		self.assertEqual(vals_after_submit.get("status"), "Approved")
 		self.assertIsNotNone(vals_after_submit.get("validity_from"))
 		self.assertIsNotNone(vals_after_submit.get("validity_to"))
+
+
+class TestConsentResourceRoutes(ApiTestCase):
+	"""End-to-end HTTP tests for the /v1/consent/requests* resource routes."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.admin = self.make_user("consent_routes_admin@example.com", ["A2C Administrator"])
+		self.lead = frappe.get_doc(
+			{"doctype": "A2C Lead", "phone_number": "+251911123457", "status": "Active"}
+		).insert(ignore_permissions=True)
+		frappe.cache.delete_keys("oan_auth:user:oan_a2c.api.v1.consent.consent.")
+
+	def _mock_client_otp(self, mock_instance):
+		mock_instance.lookup_beneficiary.return_value = {"internal_record_id": "REC-36"}
+		mock_instance.settings.partner_id = "DB-PARTNER-001"
+		mock_instance.create_otp_request.return_value = {
+			"id": "MOCK-TXN-ROUTE-1",
+			"otp_channel": "091****1111",
+			"otp_expires_at": None,
+			"purpose": {"code": "AGRI_LOAN"},
+			"grants": [{"data_scopes": ["farmer_personal_details"]}],
+		}
+
+	def _create_pending_consent(self, mock_instance):
+		self._mock_client_otp(mock_instance)
+		status, body = self.api(
+			"POST",
+			"/api/v1/consent/requests",
+			user=self.admin,
+			json={"lead_id": self.lead.name, "fayda_id": "FAYDA-ROUTE-1"},
+		)
+		self.assertEqual(status, 200)
+		self.assertEqual(body.get("status"), "success")
+		return body["data"]["consent_request"]
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_create_consent_request_success_and_error(self, MockClient):
+		self._mock_client_otp(MockClient.return_value)
+
+		status, body = self.api(
+			"POST",
+			"/api/v1/consent/requests",
+			user=self.admin,
+			json={"lead_id": self.lead.name, "fayda_id": "FAYDA-ROUTE-1"},
+		)
+		self.assertEqual(status, 200)
+		self.assertEqual(body.get("status"), "success")
+		self.assertEqual(body.get("data", {}).get("transaction_id"), "MOCK-TXN-ROUTE-1")
+		self.assertTrue(body.get("data", {}).get("consent_request"))
+
+		status, err_body = self.api(
+			"POST",
+			"/api/v1/consent/requests",
+			user=self.admin,
+			json={"lead_id": "NO-SUCH-LEAD", "fayda_id": "FAYDA-ROUTE-1"},
+		)
+		self.assertEqual(status, 404)
+		self.assertEqual(err_body.get("status"), "error")
+		self.assertEqual(err_body.get("code"), "NOT_FOUND")
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_get_consent_request_success_and_error(self, MockClient):
+		cr_name = self._create_pending_consent(MockClient.return_value)
+
+		status, body = self.api("GET", f"/api/v1/consent/requests/{cr_name}", user=self.admin)
+		self.assertEqual(status, 200)
+		self.assertEqual(body.get("status"), "success")
+		self.assertEqual(body.get("data", {}).get("consent_request"), cr_name)
+		self.assertEqual(body.get("data", {}).get("status"), "Pending OTP")
+		self.assertEqual(body.get("data", {}).get("next_step"), "verify_otp")
+		self.assertEqual(body.get("data", {}).get("lead_id"), self.lead.name)
+
+		status, err_body = self.api("GET", "/api/v1/consent/requests/NO-SUCH-CONSENT", user=self.admin)
+		self.assertEqual(status, 404)
+		self.assertEqual(err_body.get("status"), "error")
+		self.assertEqual(err_body.get("code"), "NOT_FOUND")
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_verify_consent_otp_success_and_error(self, MockClient):
+		mock_instance = MockClient.return_value
+		cr_name = self._create_pending_consent(mock_instance)
+		mock_instance.verify_otp.return_value = {
+			"consent_id": "MOCK-G2P-CONS-ROUTE",
+			"valid_from": "2026-01-01T00:00:00Z",
+			"valid_until": "2026-12-27T00:00:00Z",
+		}
+
+		status, body = self.api(
+			"POST",
+			f"/api/v1/consent/requests/{cr_name}/verify-otp",
+			user=self.admin,
+			json={"otp_code": "123456"},
+		)
+		self.assertEqual(status, 200)
+		self.assertEqual(body.get("status"), "success")
+		self.assertEqual(body.get("data", {}).get("status"), "Approved")
+		self.assertEqual(body.get("data", {}).get("openg2p_consent_id"), "MOCK-G2P-CONS-ROUTE")
+
+		# Verifying again after Approved must return an error envelope, not wrapped success
+		status, err_body = self.api(
+			"POST",
+			f"/api/v1/consent/requests/{cr_name}/verify-otp",
+			user=self.admin,
+			json={"otp_code": "123456"},
+		)
+		self.assertEqual(status, 400)
+		self.assertEqual(err_body.get("status"), "error")
+		self.assertEqual(err_body.get("code"), "VALIDATION_ERROR")
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_resend_consent_otp_success_and_error(self, MockClient):
+		mock_instance = MockClient.return_value
+		cr_name = self._create_pending_consent(mock_instance)
+		mock_instance.resend_otp.return_value = {
+			"otp_channel": "091****1111",
+			"otp_expires_at": None,
+		}
+
+		status, body = self.api(
+			"POST",
+			f"/api/v1/consent/requests/{cr_name}/resend-otp",
+			user=self.admin,
+			json={},
+		)
+		self.assertEqual(status, 200)
+		self.assertEqual(body.get("status"), "success")
+		self.assertEqual(body.get("data", {}).get("consent_request"), cr_name)
+		self.assertEqual(body.get("data", {}).get("masked_phone"), "091****1111")
+
+		status, err_body = self.api(
+			"POST",
+			"/api/v1/consent/requests/NO-SUCH-CONSENT/resend-otp",
+			user=self.admin,
+			json={},
+		)
+		self.assertEqual(status, 404)
+		self.assertEqual(err_body.get("status"), "error")
+		self.assertEqual(err_body.get("code"), "NOT_FOUND")
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_fetch_consent_farmer_data_success_and_error(self, MockClient):
+		mock_instance = MockClient.return_value
+		cr_name = self._create_pending_consent(mock_instance)
+
+		# Fetching before OTP verification must return an error envelope
+		status, err_body = self.api(
+			"POST",
+			f"/api/v1/consent/requests/{cr_name}/farmer-data",
+			user=self.admin,
+			json={},
+		)
+		self.assertEqual(status, 400)
+		self.assertEqual(err_body.get("status"), "error")
+		self.assertEqual(err_body.get("code"), "VALIDATION_ERROR")
+
+		mock_instance.verify_otp.return_value = {
+			"consent_id": "MOCK-G2P-CONS-ROUTE",
+			"valid_from": "2026-01-01T00:00:00Z",
+			"valid_until": "2026-12-27T00:00:00Z",
+		}
+		v_status, _ = self.api(
+			"POST",
+			f"/api/v1/consent/requests/{cr_name}/verify-otp",
+			user=self.admin,
+			json={"otp_code": "123456"},
+		)
+		self.assertEqual(v_status, 200)
+
+		mock_instance.fetch_beneficiary360.return_value = {
+			"beneficiary": {"foundationalId": "FAYDA-ROUTE-1"},
+			"registries": [
+				{
+					"registryCode": "FARMER_REGISTRY",
+					"registers": [
+						{
+							"attributes": {
+								"farmer_personal_details": {
+									"demographic_info": {
+										"name": {"given_name": "Route", "surname": "Farmer"},
+										"phone_number": "+251911123457",
+									}
+								}
+							}
+						}
+					],
+				}
+			],
+		}
+
+		status, body = self.api(
+			"POST",
+			f"/api/v1/consent/requests/{cr_name}/farmer-data",
+			user=self.admin,
+			json={},
+		)
+		self.assertEqual(status, 200)
+		self.assertEqual(body.get("status"), "success")
+		self.assertEqual(body.get("data", {}).get("consent_request"), cr_name)
+		self.assertEqual(body.get("data", {}).get("status"), "Approved")
+		self.assertIsNotNone(body.get("data", {}).get("consent_receipt"))
