@@ -202,6 +202,7 @@ class TestConsentResourceRoutes(ApiTestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
+		frappe.conf.secret_key = "test_secret_key"
 		type(self)._lead_seq += 1
 		self.admin = self.make_user("consent_routes_admin@example.com", ["A2C Administrator"])
 		self.lead = frappe.get_doc(

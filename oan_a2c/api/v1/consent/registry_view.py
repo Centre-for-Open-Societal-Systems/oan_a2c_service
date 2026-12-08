@@ -143,7 +143,9 @@ def _register_view(register):
 
 
 def build_registry_view(message) -> dict:
-	"""The display view of the stored composite message (dict or JSON string)."""
+	"""The display view of the stored composite message (dict or JSON string); empty before any data is fetched."""
+	if not message:
+		return {"registries": [], "warnings": []}
 	if isinstance(message, str):
 		message = json.loads(message)
 	data = message["data"]
