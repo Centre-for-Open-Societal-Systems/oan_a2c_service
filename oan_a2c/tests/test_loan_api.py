@@ -17,7 +17,7 @@ from oan_a2c.api.v1.loan_applications import (
 	update_loan_status,
 	update_loan_step,
 )
-from oan_a2c.tests.api_case import ApiTestCase, force_delete_loan, set_column
+from oan_a2c.tests.api_case import ApiTestCase, composite_message, force_delete_loan, set_column
 
 
 class TestLoansV1API(ApiTestCase):
@@ -1549,37 +1549,19 @@ class TestLoanStatusReadPath(ApiTestCase):
 				"status": "approved",
 			},
 			"farmer": {"id": 12345, "name": "Dynamic TestFarmer"},
-			# selected_data is the Aggregation Layer's beneficiary360 record; anything else
-			# it carries is kept verbatim in farmer_data_json.
-			"selected_data": {
-				"beneficiary": {"foundationalId": f"FAYDA-{self.h}"},
-				"registries": [
-					{
-						"registryCode": "FARMER_REGISTRY",
-						"registers": [
-							{
-								"attributes": {
-									"farmer_personal_details": {
-										"demographic_info": {
-											"name": {"given_name": "Dynamic", "surname": "TestFarmer"},
-											"phone_number": "+251911999888",
-										}
-									},
-									"Custom Dynamic Field": "Custom Dynamic Value",
-									"Soil Mineral Analysis": {"nitrogen": 45, "ph": 6.5},
-									"Irrigation Methods": ["Drip", "Rainfed"],
-								},
-								"tables": [
-									{
-										"tableMnemonic": "FARM",
-										"attributes": {"place": {"name": "Ambo Kebele"}},
-									}
-								],
-							}
-						],
-					}
-				],
-			},
+			# selected_data is the composite's farmer-profile message; anything else it carries
+			# is kept verbatim in farmer_data_json.
+			"selected_data": composite_message(
+				f"FAYDA-{self.h}",
+				"Dynamic",
+				"TestFarmer",
+				"+251911999888",
+				**{
+					"Custom Dynamic Field": "Custom Dynamic Value",
+					"Soil Mineral Analysis": {"nitrogen": 45, "ph": 6.5},
+					"Irrigation Methods": ["Drip", "Rainfed"],
+				},
+			),
 		}
 
 		# Process the webhook

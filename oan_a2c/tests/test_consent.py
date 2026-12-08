@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 
 from oan_a2c.api.v1.consent.consent import request_otp, submit_consent, verify_otp
-from oan_a2c.tests.api_case import ApiTestCase, set_column
+from oan_a2c.tests.api_case import ApiTestCase, composite_message, set_column
 
 PDF_B64 = "JVBERi0xLjQKJcOkw7zDtsOfCjIgMCBvYmoKPDwvTGVuZ3RoIDMgMCBSL0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQp4nDPQM1Qo5ypUMFAwALJMLU31jBQsTAz1LBSKk_NTizjzS_NKYtPzKgDs8Qh4CmVuZHN0cmVhbQplbmRvYmoKCjMgMCBvYmoKNTEKZW5kb2JqCgo0IDAgb2JqCjw8L1R5cGUvUGFnZS9NZWRpYUJveFswIDAgNTk1LjI4IDg0MS44OV0vUGFyZW50IDUgMCBSL1Jlc291cmNlczw8L1Byb2NTZXRbL1BERiAvVGV4dCAvSW1hZ2VCIC9JbWFnZUMgL0ltYWdlSV0+Pi9Db250ZW50cyAyIDAgUj4+CmVuZG9iagoKNSAwIG9iago8PC9UeXBlL1BhZ2VzL0NvdW50IDEvS2lkc1s0IDAgUl0+PgplbmRvYmoKCjYgMCBvYmoKPDwvVHlwZS9DYXRhbG9nL1BhZ2VzIDUgMCBSPj4KZW5kb2JqCgoxIDAgb2JqCjw8L1Byb2R1Y2VyKGNhaXJvIDEuMTYuMCAoaHR0cHM6Ly9jYWlyb2dyYXBoaWNzLm9yZykpL0NyZWF0b3IoWEV2aW5jZSBEb2N1bWVudCBWaWV3ZXIgMy4zNi4wKS9DcmVhdGlvbkRhdGUoRDoyMDIwMTExNzExMTIwM1opPj4KZW5kb2JqCgp4cmVmCjAgNwowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDA0MDYgMDAwMDAgbiAKMDAwMDAwMDAxNSAwMDAwMCBuIAowMDAwMDAwMTM4IDAwMDAwIG4gCjAwMDAwMDAxNTkgMDAwMDAgbiAKMDAwMDAwMDI5NCAwMDAwMCBuIAowMDAwMDAwMzUyIDAwMDAwIG4gCnRyYWlsZXIKPDwvU2l6ZSA3L1Jvb3QgNiAwIFIvSW5mbyAxIDAgUj4+CnN0YXJ0eHJlZgo1NDIKJSVFT0YK"
 
@@ -156,26 +156,9 @@ class TestConsentAPI(unittest.TestCase):
 		self.assertEqual(vals.get("openg2p_consent_id"), "MOCK-G2P-CONS-001")
 
 		# 2. Test Submit Consent step
-		mock_instance.fetch_beneficiary360.return_value = {
-			"beneficiary": {"foundationalId": "FAYDA-123"},
-			"registries": [
-				{
-					"registryCode": "FARMER_REGISTRY",
-					"registers": [
-						{
-							"attributes": {
-								"farmer_personal_details": {
-									"demographic_info": {
-										"name": {"given_name": "Test", "surname": "Farmer"},
-										"phone_number": "+251911123456",
-									}
-								}
-							}
-						}
-					],
-				}
-			],
-		}
+		mock_instance.fetch_farmer_profile.return_value = composite_message(
+			"FAYDA-123", "Test", "Farmer", "+251911123456"
+		)
 
 		frappe.clear_messages()
 		submit_response = submit_consent(
@@ -382,26 +365,9 @@ class TestConsentResourceRoutes(ApiTestCase):
 		)
 		self.assertEqual(v_status, 200)
 
-		mock_instance.fetch_beneficiary360.return_value = {
-			"beneficiary": {"foundationalId": "FAYDA-ROUTE-1"},
-			"registries": [
-				{
-					"registryCode": "FARMER_REGISTRY",
-					"registers": [
-						{
-							"attributes": {
-								"farmer_personal_details": {
-									"demographic_info": {
-										"name": {"given_name": "Route", "surname": "Farmer"},
-										"phone_number": "+251911123457",
-									}
-								}
-							}
-						}
-					],
-				}
-			],
-		}
+		mock_instance.fetch_farmer_profile.return_value = composite_message(
+			"FAYDA-ROUTE-1", "Route", "Farmer", "+251911123457"
+		)
 
 		status, body = self.api(
 			"POST",
