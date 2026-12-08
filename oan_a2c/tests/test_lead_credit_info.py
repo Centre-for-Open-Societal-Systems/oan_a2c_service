@@ -104,6 +104,47 @@ class TestLeadCreditInfo(unittest.TestCase):
 		frappe.db.set_value("A2C Loan Product", archived_prod, "status", "Archived")
 		cls.archived_product = archived_prod
 
+		# A2C-575: an Active product whose bank is Suspended.
+		suspended_code = f"TBS_{frappe.generate_hash(length=6)}"
+		cls.suspended_bank = (
+			frappe.get_doc(
+				{
+					"doctype": "A2C Participating Bank",
+					"registered_city": "Test City",
+					"kyc_document": "/private/files/test_kyc.pdf",
+					"gro_name": "Test GRO",
+					"ops_name": "Test Ops",
+					"bank_name": f"Test Bank {suspended_code}",
+					"bank_code": suspended_code,
+					"status": "Active",
+					"entity_type": "Commercial Bank",
+					"registered_email": f"{suspended_code.lower()}@test.com",
+					"registered_phone": "+251911000000",
+					"registered_region": "Addis Ababa",
+					"registered_country": "Ethiopia",
+				}
+			)
+			.insert(ignore_permissions=True)
+			.name
+		)
+		cls.suspended_bank_product = (
+			frappe.get_doc(
+				{
+					"doctype": "A2C Loan Product",
+					"product_name": f"Test Product Suspended Bank {suspended_code}",
+					"bank": cls.suspended_bank,
+					"status": "Active",
+					"min_interest_rate": 5,
+					"min_amount": 1000,
+					"max_amount": 200000,
+					"tenure_months": 12,
+				}
+			)
+			.insert(ignore_permissions=True)
+			.name
+		)
+		frappe.db.set_value("A2C Participating Bank", cls.suspended_bank, "status", "Suspended")
+
 		frappe.db.commit()
 
 	@classmethod
@@ -124,6 +165,9 @@ class TestLeadCreditInfo(unittest.TestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
+		# The endpoints are called directly, so an earlier test's thrown message would
+		# otherwise still be in message_log and be joined into this test's error.
+		frappe.clear_messages()
 		# Delete credit information records before each test
 		for name in frappe.get_all("A2C Credit Information", pluck="name"):
 			frappe.delete_doc("A2C Credit Information", name, ignore_permissions=True, force=True)
@@ -224,6 +268,8 @@ class TestLeadCreditInfo(unittest.TestCase):
 			loan_product=self.archived_product,
 		)
 		self.assertEqual(res["status"], "error")
+		# One message for every path, without the product's status (A2C-575 review).
+		self.assertEqual(res["message"], f"Loan Product {self.archived_product} is not active.")
 
 	def test_6_loan_amount_exceeding_max_rejected(self):
 		"""Verifies that loan amounts above product max_amount are rejected."""
@@ -459,3 +505,74 @@ class TestLeadCreditInfo(unittest.TestCase):
 		remaining = frappe.get_all("A2C Credit Information", filters={"lead": self.lead_id}, pluck="name")
 		self.assertEqual(remaining, [names[1]])
 		self.assertEqual(float(frappe.db.get_value("A2C Lead", self.lead_id, "loan_amount")), 20000.0)
+
+	# ------------------------------------------------------------------
+	# A2C-575: products of a bank that is not Active cannot be chosen
+	# ------------------------------------------------------------------
+
+	def test_21_suspended_banks_product_rejected_with_clear_message(self):
+		"""An Active product of a Suspended bank cannot be added as credit info."""
+		res = add_lead_credit_info(
+			lead_id=self.lead_id,
+			loan_type="Input loan (seeds, agrochemicals)",
+			loan_amount=50000,
+			purpose_message="Product of a suspended bank",
+			loan_product=self.suspended_bank_product,
+		)
+
+		self.assertEqual(res["status"], "error")
+		self.assertEqual(res["code"], "VALIDATION_ERROR")
+		self.assertIn("bank is not active", res["message"])
+		self.assertEqual(self._credit_count(), 0)
+
+	def test_22_doctype_rejects_suspended_banks_product(self):
+		"""The controller guard covers writes that bypass the API (Desk, imports)."""
+		doc = frappe.new_doc("A2C Credit Information")
+		doc.lead = self.lead_id
+		doc.loan_type = "Input loan (seeds, agrochemicals)"
+		doc.loan_amount = 50000
+		doc.purpose_message = "Product of a suspended bank"
+		doc.loan_product = self.suspended_bank_product
+
+		with self.assertRaisesRegex(frappe.ValidationError, "bank is not active"):
+			doc.insert(ignore_permissions=True)
+
+	def test_23_row_saved_before_suspension_is_not_wedged(self):
+		"""A row whose bank was suspended later still saves when its product is unchanged;
+		create_loan_application is what stops it from going further."""
+		frappe.db.set_value("A2C Participating Bank", self.suspended_bank, "status", "Active")
+		try:
+			doc = frappe.new_doc("A2C Credit Information")
+			doc.lead = self.lead_id
+			doc.loan_type = "Input loan (seeds, agrochemicals)"
+			doc.loan_amount = 50000
+			doc.purpose_message = "Saved while the bank was Active"
+			doc.loan_product = self.suspended_bank_product
+			doc.insert(ignore_permissions=True)
+		finally:
+			frappe.db.set_value("A2C Participating Bank", self.suspended_bank, "status", "Suspended")
+
+		res = self._update(doc.name, purpose_message="Edited after the bank was suspended")
+		self.assertEqual(res["status"], "success", res)
+
+		# Moving away and then picking the suspended bank's product again is a new
+		# choice: refused.
+		# loan_type is passed so the update does not try to derive one from a product
+		# category these fixtures do not have.
+		res = self._update(doc.name, loan_product=self.test_product, loan_type="Land loan")
+		self.assertEqual(res["status"], "success", res)
+		res = self._update(doc.name, loan_product=self.suspended_bank_product, loan_type="Land loan")
+		self.assertEqual(res["status"], "error")
+		self.assertIn("bank is not active", res["message"])
+
+	def test_24_update_to_suspended_banks_product_rejected(self):
+		"""update_lead_credit_info (A2C-561) refuses a suspended bank's product too."""
+		credit_id = self._add(loan_amount=50000)
+
+		res = self._update(credit_id, loan_product=self.suspended_bank_product, loan_type="Land loan")
+
+		self.assertEqual(res["status"], "error")
+		self.assertIn("bank is not active", res["message"])
+		self.assertEqual(
+			frappe.db.get_value("A2C Credit Information", credit_id, "loan_product"), self.test_product
+		)

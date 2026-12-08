@@ -616,8 +616,9 @@ def add_lead_credit_info(**kwargs):
 	if not frappe.db.exists("A2C Lead", lead_id):
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
 
-	# The controller checks the one-entry rule, the lead status and the product, and
-	# derives the loan type from the product when none is given.
+	# The controller checks the one-entry rule, the lead status and the product (its
+	# status, its bank's status and the amount range), and derives the loan type from
+	# the product when none is given.
 	credit_info = frappe.new_doc("A2C Credit Information")
 	credit_info.lead = lead_id
 	credit_info.loan_type = loan_type

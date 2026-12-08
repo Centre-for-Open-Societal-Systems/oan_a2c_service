@@ -1187,6 +1187,149 @@ class TestProductDetailPermissions(FarmerB2CFixtures):
 		self.assertNotIn(archived_prod.name, farmer_product_names)
 
 
+class TestSuspendedBankProducts(FarmerB2CFixtures):
+	"""A2C-575: an Active product of a bank that is not Active is off the marketplace."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		import frappe
+
+		suspended = frappe.get_doc(
+			{
+				"doctype": "A2C Participating Bank",
+				"bank_name": f"SuspBank-{cls.h}",
+				"bank_code": f"SuspBank-{cls.h}",
+			}
+		).insert(ignore_permissions=True, ignore_mandatory=True)
+		frappe.db.set_value("A2C Participating Bank", suspended.name, "status", "Suspended")
+		cls.suspended_bank = suspended.name
+
+		cls.suspended_prod = frappe.get_doc(
+			{
+				"doctype": "A2C Loan Product",
+				"product_name": f"SuspProd-{cls.h}",
+				"bank": cls.suspended_bank,
+				"min_interest_rate": 5,
+				"max_amount": 1000,
+				"tenure_months": 12,
+				"status": "Active",
+			}
+		).insert(ignore_permissions=True, ignore_mandatory=True)
+		frappe.db.set_value("A2C Loan Product", cls.suspended_prod.name, "status", "Active")
+
+	def setUp(self):
+		super().setUp()
+		import frappe
+
+		# Some tests move the bank or product to another status; start each one
+		# from a Suspended bank with an Active product.
+		frappe.db.set_value("A2C Participating Bank", self.suspended_bank, "status", "Suspended")
+		frappe.db.set_value("A2C Loan Product", self.suspended_prod.name, "status", "Active")
+
+	def _catalog_names(self, user):
+		import frappe
+
+		from oan_a2c.api.v1.farmer.catalog import list_catalog
+
+		frappe.set_user(user)
+		# Narrowed to this run's products: the bench holds other catalog rows.
+		res = list_catalog(limit=100, start=0, search=self.h)
+		self.assertEqual(res["status"], "success")
+		return [p["name"] for p in res["data"]["products"]]
+
+	def test_dev_agent_catalog_hides_suspended_banks_products(self):
+		names = self._catalog_names(self.dev_agent)
+		self.assertIn(self.prod_1.name, names, "an Active bank's product must still be listed")
+		self.assertNotIn(self.suspended_prod.name, names)
+
+	def test_farmer_catalog_hides_suspended_banks_products(self):
+		names = self._catalog_names(self.farmer_a)
+		self.assertIn(self.prod_1.name, names)
+		self.assertNotIn(self.suspended_prod.name, names)
+
+	def test_in_review_bank_is_hidden_too(self):
+		import frappe
+
+		frappe.db.set_value("A2C Participating Bank", self.suspended_bank, "status", "In Review")
+		self.assertNotIn(self.suspended_prod.name, self._catalog_names(self.dev_agent))
+
+	def test_reactivated_bank_is_listed_again(self):
+		import frappe
+
+		frappe.db.set_value("A2C Participating Bank", self.suspended_bank, "status", "Active")
+		self.assertIn(self.suspended_prod.name, self._catalog_names(self.dev_agent))
+
+	def test_dev_agent_cannot_open_suspended_banks_product(self):
+		import frappe
+
+		from oan_a2c.api.v1.seller.loan_products import get_product
+
+		frappe.set_user(self.dev_agent)
+		self.assertEqual(get_product(product_id=self.suspended_prod.name)["status"], "error")
+		self.assertEqual(get_product(product_id=self.prod_1.name)["status"], "success")
+
+	def test_farmer_cannot_save_suspended_banks_product(self):
+		import frappe
+
+		from oan_a2c.api.v1.farmer.catalog import save_product
+
+		frappe.set_user(self.farmer_a)
+		self.assertEqual(save_product(loan_product=self.suspended_prod.name)["status"], "error")
+
+	def test_farmer_cannot_apply_for_suspended_banks_product(self):
+		import frappe
+
+		from oan_a2c.api.v1.farmer.applications import create_application
+
+		frappe.set_user(self.farmer_a)
+		res = create_application(loan_product=self.suspended_prod.name, requested_amount=500)
+
+		self.assertEqual(res["status"], "error")
+		self.assertIn("bank is not active", res["message"])
+		self.assertFalse(frappe.db.exists("A2C Loan Application", {"loan_product": self.suspended_prod.name}))
+
+	def test_sql_and_python_rules_agree(self):
+		"""MARKETPLACE_PRODUCT_CONDITION (list queries) and is_marketplace_product
+		(single-doc reads) are one rule written twice; they must give the same answer
+		for every product status x bank status."""
+		import frappe
+
+		product_statuses = ("Pending Approval", "Active", "Rejected", "Archived")
+		bank_statuses = ("In Review", "Active", "Suspended")
+		name = self.suspended_prod.name
+
+		for bank_status in bank_statuses:
+			for product_status in product_statuses:
+				with self.subTest(bank=bank_status, product=product_status):
+					frappe.set_user("Administrator")
+					frappe.db.set_value("A2C Participating Bank", self.suspended_bank, "status", bank_status)
+					frappe.db.set_value("A2C Loan Product", name, "status", product_status)
+					expected = bank_status == "Active" and product_status == "Active"
+
+					frappe.set_user(self.dev_agent)
+					listed = bool(frappe.get_list("A2C Loan Product", filters={"name": name}, pluck="name"))
+					readable = frappe.has_permission(
+						"A2C Loan Product", "read", doc=frappe.get_doc("A2C Loan Product", name)
+					)
+
+					self.assertEqual(listed, expected, "SQL rule (list)")
+					self.assertEqual(readable, expected, "Python rule (single doc)")
+
+		frappe.set_user("Administrator")
+		frappe.db.set_value("A2C Loan Product", name, "status", "Active")
+
+	def test_platform_admin_still_sees_suspended_banks_products(self):
+		"""Platform admins still see every product, whatever the bank's status."""
+		import frappe
+
+		frappe.set_user("Administrator")
+		self.assertIn(
+			self.suspended_prod.name,
+			frappe.get_list("A2C Loan Product", filters={"bank": self.suspended_bank}, pluck="name"),
+		)
+
+
 class TestCatalogCategoryFilter(FarmerB2CFixtures):
 	"""The loan-type filter is a multi-select, and a union.
 

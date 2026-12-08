@@ -22,7 +22,8 @@ def _make_lead_verifiable(lead_id):
 			"ops_name": "Test Ops",
 			"bank_name": f"Verifiable Test Bank {suffix}",
 			"bank_code": f"VTB{suffix}",
-			"status": "In Review",
+			# Active: credit information refuses a product of a bank that is not (A2C-575).
+			"status": "Active",
 			"entity_type": "Commercial Bank",
 			"registered_email": f"vtb{suffix}@test.com",
 			"registered_phone": "+251911000000",
@@ -1179,7 +1180,8 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 				"ops_name": "Test Ops",
 				"bank_name": f"XSS Test Bank {suffix}",
 				"bank_code": f"XSS{suffix}",
-				"status": "In Review",
+				# Active: credit information refuses a product of a bank that is not (A2C-575).
+				"status": "Active",
 				"entity_type": "Commercial Bank",
 				"registered_email": f"xss{suffix}@test.com",
 				"registered_phone": "+251911000000",
