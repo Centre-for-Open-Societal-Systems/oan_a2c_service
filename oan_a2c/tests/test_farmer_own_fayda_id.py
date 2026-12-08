@@ -11,6 +11,7 @@ also the answer for an ID the registry does not know. The Development Agent path
 from unittest.mock import patch
 
 import frappe
+from frappe.utils import now_datetime
 
 from oan_a2c.a2c_marketplace.farmer_identity import NOT_OWN_FAYDA_ID_MESSAGE, get_own_fayda_id
 from oan_a2c.a2c_marketplace.roles import FARMER_ROLE
@@ -73,6 +74,8 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 				"farmer": "openg2p-own",
 				"farmer_fayda_id": fayda_id,
 				"status": status,
+				# An Approved consent is usable only once the farmer's data was fetched under it.
+				"data_fetched_at": now_datetime() if status == "Approved" else None,
 			}
 		).insert(ignore_permissions=True, ignore_mandatory=True)
 		# insert() stamps the session user as owner; the farmer raised this one.
