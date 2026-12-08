@@ -34,6 +34,16 @@ class BankNotActive(frappe.PermissionError):
 	"""
 
 
+class NotOwnFaydaId(frappe.PermissionError):
+	"""Raised when a farmer names a Fayda ID that is not their own (A2C-563).
+
+	Also raised when the ID is not in the registry, so the answer never tells the
+	caller whether someone else exists. handle_api_errors catches it before the
+	generic PermissionError branch to pass the message through instead of the
+	opaque "Permission denied".
+	"""
+
+
 def is_bank_unbound(user=None):
 	"""True if the user bypasses bank tenant isolation (sees all banks)."""
 	if not user:

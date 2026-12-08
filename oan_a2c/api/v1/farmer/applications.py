@@ -5,6 +5,12 @@ from frappe import _
 from frappe.utils import cint, flt, now_datetime
 from pydantic import BaseModel, Field
 
+from oan_a2c.a2c_marketplace.farmer_identity import (
+	FILLED_PROFILE_FILTER,
+	assert_own_fayda_id,
+	bind_fayda_id,
+	get_own_fayda_id,
+)
 from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE, FARMER_ROLE
 from oan_a2c.a2c_marketplace.stages import (
 	build_status_payloads,
@@ -227,7 +233,9 @@ def update_application(**kwargs):
 def create_application(**kwargs):
 	"""Creates an Active application for the farmer."""
 	user = frappe.session.user
-	profile_name = frappe.db.get_value("A2C Farmer Profile", {"user": user}, "name")
+	# The empty profile a first Fayda lookup creates (A2C-563) does not count: the
+	# application copies the farmer's details from it, which consent has not filled yet.
+	profile_name = frappe.db.get_value("A2C Farmer Profile", {"user": user, **FILLED_PROFILE_FILTER}, "name")
 	if not profile_name:
 		frappe.throw(_("You must have a Farmer Profile to create an application."), frappe.ValidationError)
 
@@ -251,6 +259,17 @@ def create_application(**kwargs):
 			frappe.throw(_("Consent Request is not approved."), frappe.ValidationError)
 	else:
 		consent_id = profile.consent_id
+
+	# A2C-563: the consent has to be for the farmer's own Fayda ID. A consent
+	# approved by OTP proves the ID belongs to whoever answered it, so a farmer with
+	# no recorded ID yet takes the ID of their own approved consent.
+	if consent_id:
+		consent_fayda_id, consent_status = frappe.db.get_value(
+			"A2C Consent Request", consent_id, ["farmer_fayda_id", "status"]
+		) or (None, None)
+		if not get_own_fayda_id(user) and consent_status == "Approved" and consent_fayda_id:
+			bind_fayda_id(consent_fayda_id, user)
+		assert_own_fayda_id(consent_fayda_id, user)
 
 	# Self-service applications carry no lead. A lead is the Development Agent's
 	# CRM record for a farmer they are working, and everything hanging off it --

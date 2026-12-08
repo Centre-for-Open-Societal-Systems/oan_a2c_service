@@ -7,6 +7,13 @@ from frappe.utils import now_datetime
 from oan_auth_service.api.utils import rate_limit_per_user
 from pydantic import BaseModel, Field
 
+from oan_a2c.a2c_marketplace.farmer_identity import (
+	assert_own_fayda_id,
+	bind_fayda_id,
+	get_own_fayda_id,
+	is_same_fayda_id,
+	refuse_not_own_fayda_id,
+)
 from oan_a2c.a2c_marketplace.roles import FARMER_ROLE
 from oan_a2c.api.utils import handle_api_errors, success_response, to_tz_aware_iso, validate_request
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
@@ -119,6 +126,27 @@ def _lead_for_consent_request(cr_doc, claimed_lead_id=None) -> str | None:
 	return actual
 
 
+def _lookup_own_record(fayda_id) -> dict:
+	"""Registry lookup for a farmer searching for themselves (A2C-563).
+
+	Another person's ID is refused before the registry is asked, and an ID the
+	registry does not know gets the same answer, so the reply never says whether
+	someone else exists. The first ID the registry finds becomes the farmer's own.
+	"""
+	own = get_own_fayda_id()
+	if own and not is_same_fayda_id(own, fayda_id):
+		refuse_not_own_fayda_id()
+
+	try:
+		farmer = OpenG2PClient().lookup_beneficiary(fayda_id)
+	except frappe.DoesNotExistError:
+		refuse_not_own_fayda_id()
+
+	if not own:
+		bind_fayda_id(fayda_id)
+	return farmer
+
+
 # 1 ───────────────────────────────────────────────────────────────────────────
 @validate_request(SearchFarmerSchema)
 @handle_api_errors
@@ -140,7 +168,10 @@ def search_farmer(**kwargs):
 		):
 			frappe.throw(_("Not permitted to search farmer profile"), frappe.PermissionError)
 
-	farmer = OpenG2PClient().lookup_beneficiary(fayda_id)
+	if not lead_id and FARMER_ROLE in frappe.get_roles():
+		farmer = _lookup_own_record(fayda_id)
+	else:
+		farmer = OpenG2PClient().lookup_beneficiary(fayda_id)
 
 	# mobile / phone / profile_image_url are kept for client compatibility; the
 	# registry lookup does not return them.
@@ -210,6 +241,16 @@ def request_otp(**kwargs):
 			_("lead_id is required when requesting consent on a farmer's behalf."),
 			frappe.ValidationError,
 		)
+	else:
+		# A2C-563: a farmer raises consent only for their own Fayda ID, which the
+		# lookup in search_farmer records. Checked before the idempotency cache, so
+		# a replayed key cannot return a consent request for another ID.
+		if not get_own_fayda_id():
+			frappe.throw(
+				_("Search for your Fayda ID before requesting consent."),
+				frappe.ValidationError,
+			)
+		assert_own_fayda_id(fayda_id)
 
 	# Idempotency lock & check using Redis cache
 	if idempotency_key:
