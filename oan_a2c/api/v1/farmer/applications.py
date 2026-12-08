@@ -5,7 +5,12 @@ from frappe import _
 from frappe.utils import cint, flt, now_datetime
 from pydantic import BaseModel, Field
 
-from oan_a2c.a2c_marketplace.farmer_identity import assert_own_fayda_id, bind_fayda_id, get_own_fayda_id
+from oan_a2c.a2c_marketplace.farmer_identity import (
+	FILLED_PROFILE_FILTER,
+	assert_own_fayda_id,
+	bind_fayda_id,
+	get_own_fayda_id,
+)
 from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE, FARMER_ROLE
 from oan_a2c.a2c_marketplace.stages import (
 	build_status_payloads,
@@ -228,7 +233,9 @@ def update_application(**kwargs):
 def create_application(**kwargs):
 	"""Creates an Active application for the farmer."""
 	user = frappe.session.user
-	profile_name = frappe.db.get_value("A2C Farmer Profile", {"user": user}, "name")
+	# The empty profile a first Fayda lookup creates (A2C-563) does not count: the
+	# application copies the farmer's details from it, which consent has not filled yet.
+	profile_name = frappe.db.get_value("A2C Farmer Profile", {"user": user, **FILLED_PROFILE_FILTER}, "name")
 	if not profile_name:
 		frappe.throw(_("You must have a Farmer Profile to create an application."), frappe.ValidationError)
 

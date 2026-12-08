@@ -1,5 +1,6 @@
 import frappe
 
+from oan_a2c.a2c_marketplace.farmer_identity import FILLED_PROFILE_FILTER
 from oan_a2c.a2c_marketplace.roles import FARMER_ROLE
 from oan_a2c.a2c_marketplace.stages import build_status_payloads
 from oan_a2c.api.utils import (
@@ -38,7 +39,8 @@ def get_dashboard_summary(**kwargs):
 	user = frappe.session.user
 
 	farmer_profile = {}
-	profile_name = frappe.db.get_value("A2C Farmer Profile", {"user": user}, "name")
+	# Not the empty profile a first Fayda lookup creates (A2C-563): nothing to show yet.
+	profile_name = frappe.db.get_value("A2C Farmer Profile", {"user": user, **FILLED_PROFILE_FILTER}, "name")
 	if profile_name:
 		row = frappe.db.get_value("A2C Farmer Profile", profile_name, list(_PROFILE_FIELDS), as_dict=True)
 		if row:

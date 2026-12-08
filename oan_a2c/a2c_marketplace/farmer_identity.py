@@ -1,10 +1,17 @@
 """A farmer's own Fayda ID, and the check that a farmer acts only for themselves (A2C-563).
 
 A signed-in farmer can only look up, raise consent for, and apply as the person
-behind their own Fayda ID. That ID is kept on the User (`a2c_fayda_id`) and is
-set by the first registry lookup that finds it. Farmers whose consent was
-approved before this field existed are covered by their profile's ID, which came
-from the registry record they consented with.
+behind their own Fayda ID. That ID lives on the farmer's A2C Farmer Profile
+(`id_type` "uid", `id_number`), the same fields the consent webhook fills.
+
+A farmer who has not consented yet has no profile, so the first registry lookup
+that finds their ID creates an empty one holding just the account and the ID.
+The consent webhook later fills the rest of that same profile. Until then the
+profile has no first name; that is what tells it apart from a filled one (see
+is_filled_profile), so "has the farmer's data arrived" keeps meaning what it did.
+
+The ID cannot be changed on the profile afterwards (A2C Farmer Profile.validate),
+because farmers have write permission on their own profile.
 
 Development Agents act for farmers through a lead and are not limited by this.
 """
@@ -14,11 +21,15 @@ from frappe import _
 
 from oan_a2c.a2c_marketplace.permissions import NotOwnFaydaId
 
-FAYDA_ID_FIELD = "a2c_fayda_id"
+FAYDA_ID_TYPE = "uid"
 
 # One message for "someone else's ID" and "not in the registry", so the answer
 # never tells a farmer whether another person exists.
 NOT_OWN_FAYDA_ID_MESSAGE = "You can only apply for yourself."
+
+# Filter for profiles the consent webhook has filled (every fill sets first_name),
+# i.e. not the empty profile a first lookup creates.
+FILLED_PROFILE_FILTER = {"first_name": ["is", "set"]}
 
 
 def normalize_fayda_id(value) -> str:
@@ -32,34 +43,65 @@ def normalize_fayda_id(value) -> str:
 	return digits or text
 
 
-def get_own_fayda_id(user=None) -> str | None:
-	"""The Fayda ID recorded for `user`, or None if none is recorded yet."""
-	user = user or frappe.session.user
-	stored = frappe.db.get_value("User", user, FAYDA_ID_FIELD)
-	if stored:
-		return stored
+def is_same_fayda_id(a, b) -> bool:
+	return bool(a) and bool(b) and normalize_fayda_id(a) == normalize_fayda_id(b)
 
+
+def is_filled_profile(first_name) -> bool:
+	"""False for the empty profile a first lookup creates, before consent fills it."""
+	return bool(first_name)
+
+
+def get_own_fayda_id(user=None) -> str | None:
+	"""The Fayda ID on `user`'s farmer profile, or None if none is recorded yet."""
+	user = user or frappe.session.user
 	profile = frappe.db.get_value(
 		"A2C Farmer Profile", {"user": user}, ["id_type", "id_number"], as_dict=True
 	)
-	if profile and profile.id_type == "uid" and profile.id_number:
-		bind_fayda_id(profile.id_number, user)
+	if profile and profile.id_type == FAYDA_ID_TYPE and profile.id_number:
 		return profile.id_number
 	return None
 
 
 def bind_fayda_id(fayda_id, user=None) -> None:
-	"""Record `fayda_id` as the user's own. Never overwrites one already recorded."""
+	"""Record `fayda_id` as the user's own. Never overwrites one already recorded.
+
+	Creates the farmer's (empty) profile if they have none yet.
+	"""
 	user = user or frappe.session.user
-	if frappe.flags.read_only or frappe.db.get_value("User", user, FAYDA_ID_FIELD):
+	if frappe.flags.read_only or get_own_fayda_id(user):
 		return
-	# db.set_value: the field is set_only_once, and a User save would run unrelated
-	# validation (password policy, role checks) for what is a single column write.
-	frappe.db.set_value("User", user, FAYDA_ID_FIELD, str(fayda_id).strip(), update_modified=False)
+	fayda_id = str(fayda_id).strip()
 
+	profile = frappe.db.get_value("A2C Farmer Profile", {"user": user}, "name")
+	if not profile:
+		# Savepoint: on Postgres a failed insert aborts the whole transaction.
+		frappe.db.savepoint("a2c_bind_fayda_id")
+		try:
+			# Names are left blank for the consent webhook to fill, hence
+			# ignore_mandatory. ignore_permissions: farmers hold no create DocPerm.
+			frappe.get_doc(
+				{
+					"doctype": "A2C Farmer Profile",
+					"user": user,
+					"id_type": FAYDA_ID_TYPE,
+					"id_number": fayda_id,
+				}
+			).insert(ignore_permissions=True, ignore_mandatory=True)
+			return
+		except (frappe.UniqueValidationError, frappe.DuplicateEntryError):
+			# A concurrent request created it first (`user` is unique).
+			frappe.db.rollback(save_point="a2c_bind_fayda_id")
+			profile = frappe.db.get_value("A2C Farmer Profile", {"user": user}, "name")
 
-def is_same_fayda_id(a, b) -> bool:
-	return bool(a) and bool(b) and normalize_fayda_id(a) == normalize_fayda_id(b)
+	# db.set_value: an existing profile may predate required fields, and this is a
+	# two-column write that must not run the rest of the profile's validation.
+	frappe.db.set_value(
+		"A2C Farmer Profile",
+		profile,
+		{"id_type": FAYDA_ID_TYPE, "id_number": fayda_id},
+		update_modified=False,
+	)
 
 
 def refuse_not_own_fayda_id():

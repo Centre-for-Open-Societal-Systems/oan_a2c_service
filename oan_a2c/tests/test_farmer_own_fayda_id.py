@@ -1,24 +1,23 @@
 """A2C-563: a signed-in farmer can only look up, consent and apply for themselves.
 
-The farmer's own Fayda ID is recorded on their User by the first registry lookup
-that finds it. Any other ID is refused at search_farmer, request_otp and
-create_application with one message, which is also the answer for an ID the
-registry does not know. The Development Agent path (with a lead) is unchanged.
+The farmer's own Fayda ID lives on their A2C Farmer Profile (id_type "uid",
+id_number). A farmer with no profile yet gets an empty one from the first registry
+lookup that finds their ID; consent fills the rest later. Any other ID is refused
+at search_farmer, request_otp and create_application with one message, which is
+also the answer for an ID the registry does not know. The Development Agent path
+(with a lead) is unchanged.
 """
 
 from unittest.mock import patch
 
 import frappe
 
-from oan_a2c.a2c_marketplace.farmer_identity import (
-	FAYDA_ID_FIELD,
-	NOT_OWN_FAYDA_ID_MESSAGE,
-	get_own_fayda_id,
-)
+from oan_a2c.a2c_marketplace.farmer_identity import NOT_OWN_FAYDA_ID_MESSAGE, get_own_fayda_id
 from oan_a2c.a2c_marketplace.roles import FARMER_ROLE
 from oan_a2c.api.auth import on_user_profile
 from oan_a2c.api.v1.consent.consent import request_otp, search_farmer
 from oan_a2c.api.v1.farmer.applications import create_application
+from oan_a2c.api.v1.loan_applications import get_basic_profile
 from oan_a2c.tests.test_farmer_b2c import FarmerB2CFixtures
 
 CLIENT = "oan_a2c.api.v1.consent.consent.OpenG2PClient"
@@ -50,18 +49,22 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 		self.own_id = f"1111{digits}"
 		self.other_id = f"2222{digits}"
 
-	def _bind(self, fayda_id=None):
-		frappe.db.set_value("User", self.farmer, FAYDA_ID_FIELD, fayda_id or self.own_id)
+	def _profile(self, fayda_id=None, filled=True):
+		"""The farmer's profile: filled by consent, or the empty one a first lookup makes."""
+		doc = {"doctype": "A2C Farmer Profile", "user": self.farmer}
+		if filled:
+			doc.update(first_name="Own", last_name="Farmer")
+		if fayda_id:
+			doc.update(id_type="uid", id_number=fayda_id)
+		return frappe.get_doc(doc).insert(ignore_permissions=True, ignore_mandatory=True)
 
-	def _profile(self):
-		return frappe.get_doc(
-			{
-				"doctype": "A2C Farmer Profile",
-				"user": self.farmer,
-				"first_name": "Own",
-				"last_name": "Farmer",
-			}
-		).insert(ignore_permissions=True, ignore_mandatory=True)
+	def _profile_row(self):
+		return frappe.db.get_value(
+			"A2C Farmer Profile",
+			{"user": self.farmer},
+			["name", "first_name", "id_type", "id_number"],
+			as_dict=True,
+		)
 
 	def _consent(self, fayda_id, status="Approved"):
 		doc = frappe.get_doc(
@@ -102,7 +105,7 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 
 	# ── Farmer uses their own ID: allowed ─────────────────────────────────────
 
-	def test_first_lookup_records_the_farmers_own_id(self):
+	def test_first_lookup_records_the_id_on_an_empty_farmer_profile(self):
 		frappe.set_user(self.farmer)
 		with patch(CLIENT) as client:
 			self._registry(client)
@@ -110,10 +113,23 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 
 		self.assertEqual(res["status"], "success")
 		self.assertEqual(res["data"]["farmer"]["name"], "Own Farmer")
-		self.assertEqual(frappe.db.get_value("User", self.farmer, FAYDA_ID_FIELD), self.own_id)
+		row = self._profile_row()
+		self.assertEqual((row.id_type, row.id_number), ("uid", self.own_id))
+		self.assertFalse(row.first_name, "consent fills the rest of the profile later")
+
+	def test_first_lookup_records_the_id_on_an_existing_profile_without_one(self):
+		profile = self._profile()
+		frappe.set_user(self.farmer)
+		with patch(CLIENT) as client:
+			self._registry(client)
+			search_farmer(fayda_id=self.own_id)
+
+		row = self._profile_row()
+		self.assertEqual(row.name, profile.name, "no second profile is created")
+		self.assertEqual((row.id_type, row.id_number), ("uid", self.own_id))
 
 	def test_own_id_is_allowed_at_search_and_consent(self):
-		self._bind()
+		self._profile(self.own_id, filled=False)
 		frappe.set_user(self.farmer)
 		with patch(CLIENT) as client:
 			inst = self._registry(client)
@@ -130,8 +146,7 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 		)
 
 	def test_own_approved_consent_is_allowed_at_application(self):
-		self._bind()
-		self._profile()
+		self._profile(self.own_id)
 		consent = self._consent(self.own_id)
 
 		frappe.set_user(self.farmer)
@@ -150,25 +165,62 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 			loan_product=self.prod_1.name, requested_amount=300, consent_request=consent.name
 		)
 		self.assertEqual(res["status"], "success")
-		self.assertEqual(frappe.db.get_value("User", self.farmer, FAYDA_ID_FIELD), self.own_id)
-
-	def test_existing_farmer_profile_id_counts_as_their_own(self):
-		"""Farmers who consented before A2C-563 have their ID on the profile only."""
-		profile = self._profile()
-		frappe.db.set_value("A2C Farmer Profile", profile.name, {"id_type": "uid", "id_number": self.own_id})
-
 		self.assertEqual(get_own_fayda_id(self.farmer), self.own_id)
-		self.assertEqual(frappe.db.get_value("User", self.farmer, FAYDA_ID_FIELD), self.own_id)
 
 	def test_auth_me_carries_the_farmers_own_id(self):
-		self._bind()
+		self._profile(self.own_id, filled=False)
 		_ns, data = on_user_profile(frappe.get_doc("User", self.farmer), [FARMER_ROLE])
 		self.assertEqual(data["fayda_id"], self.own_id)
+
+	# ── The empty profile is not the farmer's data yet ───────────────────────
+
+	def test_empty_profile_does_not_count_as_created(self):
+		"""The client polls farmer_profile_created until consent data arrives."""
+		self._profile(self.own_id, filled=False)
+		frappe.set_user(self.farmer)
+
+		self.assertFalse(get_basic_profile()["data"]["farmer_profile_created"])
+		res = create_application(loan_product=self.prod_1.name, requested_amount=300)
+		self.assertEqual(res["status"], "error")
+		self.assertIn("Farmer Profile", res["message"])
+
+	def test_empty_profile_is_not_counted_as_an_enrolled_farmer(self):
+		from oan_a2c.a2c_marketplace.dashboard_rollup import _farmer_rows
+
+		def programme_total():
+			return sum(r["total"] for r in _farmer_rows() if not r.get("bank"))
+
+		before = programme_total()
+		self._profile(self.own_id, filled=False)
+		self.assertEqual(programme_total(), before)
+
+	# ── The recorded ID cannot be changed on the profile ─────────────────────
+
+	def test_farmer_cannot_change_their_fayda_id_on_the_profile(self):
+		"""Farmers have write permission on their own profile, so the ID is locked."""
+		profile = self._profile(self.own_id)
+
+		frappe.set_user(self.farmer)
+		doc = frappe.get_doc("A2C Farmer Profile", profile.name)
+		doc.id_number = self.other_id
+		with self.assertRaises(frappe.ValidationError):
+			doc.save()
+
+		doc = frappe.get_doc("A2C Farmer Profile", profile.name)
+		doc.id_type = "passport"
+		with self.assertRaises(frappe.ValidationError):
+			doc.save()
+
+		# The same ID in another form (as beneficiary360 may send it) is fine.
+		doc = frappe.get_doc("A2C Farmer Profile", profile.name)
+		doc.id_number = f"FAN-{self.own_id}"
+		doc.save()
+		self.assertTrue(get_own_fayda_id(self.farmer))
 
 	# ── Farmer uses another ID: refused at search, consent and application ───
 
 	def test_another_id_is_refused_at_search_without_asking_the_registry(self):
-		self._bind()
+		self._profile(self.own_id, filled=False)
 		frappe.set_user(self.farmer)
 		with patch(CLIENT) as client:
 			inst = self._registry(client, name="Somebody Else")
@@ -176,7 +228,7 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 
 		self._assert_refused(res)
 		inst.lookup_beneficiary.assert_not_called()
-		self.assertEqual(frappe.db.get_value("User", self.farmer, FAYDA_ID_FIELD), self.own_id)
+		self.assertEqual(get_own_fayda_id(self.farmer), self.own_id)
 
 	def test_an_unknown_id_gets_the_same_answer_as_someone_elses(self):
 		"""No difference between "not yours" and "not found" reveals who exists."""
@@ -189,10 +241,11 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 
 		self._assert_refused(not_found)
 		self.assertNotIn(self.other_id, not_found["message"])
-		# A failed lookup records nothing.
-		self.assertIsNone(frappe.db.get_value("User", self.farmer, FAYDA_ID_FIELD))
+		# A failed lookup records nothing and creates no profile.
+		self.assertIsNone(self._profile_row())
 
-		self._bind()
+		frappe.set_user("Administrator")
+		self._profile(self.own_id, filled=False)
 		frappe.set_user(self.farmer)
 		with patch(CLIENT) as client:
 			self._registry(client)
@@ -202,7 +255,7 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 		self.assertEqual(frappe.response.get("http_status_code"), 403)
 
 	def test_another_id_is_refused_at_request_otp(self):
-		self._bind()
+		self._profile(self.own_id, filled=False)
 		frappe.set_user(self.farmer)
 		with patch(CLIENT) as client:
 			inst = self._registry(client)
@@ -224,8 +277,7 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 
 	def test_another_persons_consent_is_refused_at_application(self):
 		"""A consent raised for someone else (as the bug allowed) cannot carry an application."""
-		self._bind()
-		self._profile()
+		profile = self._profile(self.own_id)
 		foreign = self._consent(self.other_id)
 
 		frappe.set_user(self.farmer)
@@ -236,7 +288,7 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 
 		# Also when the consent is only the one bound to the profile.
 		frappe.set_user("Administrator")
-		frappe.db.set_value("A2C Farmer Profile", {"user": self.farmer}, "consent_id", foreign.name)
+		frappe.db.set_value("A2C Farmer Profile", profile.name, "consent_id", foreign.name)
 		frappe.set_user(self.farmer)
 		implicit = create_application(loan_product=self.prod_1.name, requested_amount=300)
 		self._assert_refused(implicit)
@@ -271,4 +323,4 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 		self.assertEqual(otp["status"], "success")
 		inst.lookup_beneficiary.assert_called_with(self.other_id)
 		inst.create_otp_request.assert_called_once_with(self.other_id)
-		self.assertIsNone(frappe.db.get_value("User", self.dev_agent, FAYDA_ID_FIELD))
+		self.assertFalse(frappe.db.exists("A2C Farmer Profile", {"user": self.dev_agent}))

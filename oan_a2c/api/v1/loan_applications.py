@@ -7,6 +7,7 @@ from frappe.utils import cint, flt, sanitize_html
 from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import MAX_LOAN_AMOUNT, MAX_QUERY_AMOUNT
+from oan_a2c.a2c_marketplace.farmer_identity import is_filled_profile
 from oan_a2c.a2c_marketplace.permissions import can_see_onboarding_step, get_user_farmer_profile, is_farmer
 from oan_a2c.a2c_marketplace.roles import ADMIN_ROLE, BANK_ADMIN_ROLE, BANK_AGENT_ROLE, DEVELOPMENT_AGENT_ROLE
 from oan_a2c.a2c_marketplace.stages import (
@@ -307,7 +308,13 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 		profile_name = get_user_farmer_profile(user)
 		consent_id = None
 		if profile_name:
-			consent_id = frappe.db.get_value("A2C Farmer Profile", profile_name, "consent_id")
+			consent_id, first_name = frappe.db.get_value(
+				"A2C Farmer Profile", profile_name, ["consent_id", "first_name"]
+			)
+			# A2C-563: the empty profile a first Fayda lookup creates is not the
+			# farmer's data yet; the client polls farmer_profile_created for that.
+			if not is_filled_profile(first_name):
+				profile_name = None
 		if not consent_id:
 			consent_id = frappe.db.get_value(
 				"A2C Consent Request",
@@ -390,7 +397,10 @@ def update_basic_profile(
 		if not is_farmer(user) or user == "Administrator":
 			frappe.throw(_("lead_id is required"), frappe.ValidationError)
 		profile_name = get_user_farmer_profile(user)
-		if not profile_name:
+		# The empty profile a first Fayda lookup creates (A2C-563) is not editable yet.
+		if not profile_name or not is_filled_profile(
+			frappe.db.get_value("A2C Farmer Profile", profile_name, "first_name")
+		):
 			frappe.throw(_("Farmer Profile not found"), frappe.ValidationError)
 
 	frappe.has_permission("A2C Farmer Profile", "write", doc=profile_name, throw=True)
