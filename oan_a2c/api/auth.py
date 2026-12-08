@@ -5,6 +5,7 @@ from frappe import _
 from oan_auth_service.api.utils import rate_limit_per_user, validate_mobile
 from pydantic import BaseModel, Field, field_validator
 
+from oan_a2c.a2c_marketplace.farmer_identity import get_own_fayda_id
 from oan_a2c.a2c_marketplace.roles import (
 	ADMIN_ROLE,
 	BANK_ADMIN_ROLE,
@@ -134,6 +135,9 @@ def on_user_profile(user_doc, roles: list[str]) -> tuple[str, dict]:
 	`data.profiles.a2c`.
 	"""
 	data = {"user_type": _classify_user_type(roles)}
+	if FARMER_ROLE in roles:
+		# A2C-563: the client pre-fills this (read-only) on Apply for Loan.
+		data["fayda_id"] = get_own_fayda_id(user_doc.name)
 	if any(r in BANK_ROLES for r in roles):
 		data.update(_get_user_bank_context(user_doc.name))
 	return "a2c", data

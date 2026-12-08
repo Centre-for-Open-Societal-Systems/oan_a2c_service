@@ -5,6 +5,7 @@ from frappe import _
 from frappe.utils import cint, flt, now_datetime
 from pydantic import BaseModel, Field
 
+from oan_a2c.a2c_marketplace.farmer_identity import assert_own_fayda_id, bind_fayda_id, get_own_fayda_id
 from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE, FARMER_ROLE
 from oan_a2c.a2c_marketplace.stages import (
 	build_status_payloads,
@@ -251,6 +252,17 @@ def create_application(**kwargs):
 			frappe.throw(_("Consent Request is not approved."), frappe.ValidationError)
 	else:
 		consent_id = profile.consent_id
+
+	# A2C-563: the consent has to be for the farmer's own Fayda ID. A consent
+	# approved by OTP proves the ID belongs to whoever answered it, so a farmer with
+	# no recorded ID yet takes the ID of their own approved consent.
+	if consent_id:
+		consent_fayda_id, consent_status = frappe.db.get_value(
+			"A2C Consent Request", consent_id, ["farmer_fayda_id", "status"]
+		) or (None, None)
+		if not get_own_fayda_id(user) and consent_status == "Approved" and consent_fayda_id:
+			bind_fayda_id(consent_fayda_id, user)
+		assert_own_fayda_id(consent_fayda_id, user)
 
 	# Self-service applications carry no lead. A lead is the Development Agent's
 	# CRM record for a farmer they are working, and everything hanging off it --

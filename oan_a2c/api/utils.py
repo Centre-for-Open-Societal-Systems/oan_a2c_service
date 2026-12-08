@@ -11,6 +11,7 @@ from pydantic import ValidationError as PydanticValidationError
 from oan_a2c.a2c_marketplace.permissions import (  # pyright: ignore[reportMissingTypeStubs]
 	BankNotActive,
 	BankNotOnboarded,
+	NotOwnFaydaId,
 	is_bank_active,
 )
 
@@ -764,6 +765,12 @@ def handle_api_errors(func):
 				str(e) or "Your bank is not active yet. Complete onboarding to manage products.",
 				"BANK_NOT_ACTIVE",
 			)
+		except NotOwnFaydaId as e:
+			# A2C-563: the farmer needs to know why, but the message is the same for
+			# "someone else's ID" and "not in the registry".
+			frappe.local.message_log = []
+			frappe.response["http_status_code"] = 403
+			return error_response(str(e) or "You can only apply for yourself.", "NOT_OWN_FAYDA_ID")
 		except frappe.PermissionError:
 			frappe.local.message_log = []
 			frappe.response["http_status_code"] = 403

@@ -2797,6 +2797,7 @@ components_schemas = {
 					"PERMISSION_DENIED",
 					"BANK_NOT_ACTIVE",
 					"BANK_NOT_ONBOARDED",
+					"NOT_OWN_FAYDA_ID",
 					"PASSWORD_CHANGE_REQUIRED",
 					"NOT_FOUND",
 					"RATE_LIMITED",
