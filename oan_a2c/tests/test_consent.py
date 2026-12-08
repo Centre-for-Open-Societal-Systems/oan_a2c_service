@@ -210,6 +210,8 @@ class TestConsentAPI(unittest.TestCase):
 class TestConsentResourceRoutes(ApiTestCase):
 	"""End-to-end HTTP tests for the /v1/consent/requests* resource routes."""
 
+	_lead_seq = 0
+
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -217,9 +219,10 @@ class TestConsentResourceRoutes(ApiTestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
+		type(self)._lead_seq += 1
 		self.admin = self.make_user("consent_routes_admin@example.com", ["A2C Administrator"])
 		self.lead = frappe.get_doc(
-			{"doctype": "A2C Lead", "phone_number": "+251911123457", "status": "Active"}
+			{"doctype": "A2C Lead", "phone_number": f"+2519111234{self._lead_seq:02d}", "status": "Active"}
 		).insert(ignore_permissions=True)
 		frappe.cache.delete_keys("oan_auth:user:oan_a2c.api.v1.consent.consent.")
 
