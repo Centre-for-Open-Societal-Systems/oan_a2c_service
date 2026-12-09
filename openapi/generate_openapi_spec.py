@@ -1204,10 +1204,34 @@ REQ["UpdateTeamMemberRequest"] = adapt_request_schema("UpdateUserSchema", strip_
 REQ["ResetMemberPasswordRequest"] = adapt_request_schema("ResetMemberPasswordSchema", strip_fields=["email"])
 
 REQ["CreateProductRequest"] = adapt_request_schema("CreateProductSchema")
+
+
+# A2C-570: Loan Type (categories, at least one) and tags are sent with the product.
+# Added here because the original-spec snapshot predates these fields.
+def _product_term_props():
+	return {
+		"categories": ARR(
+			S(maxLength=140, minLength=1),
+			description="Loan Type: A2C Term Category ids. Required, at least one.",
+			nullable=True,
+		),
+		"tags": ARR(S(maxLength=140, minLength=1), description="A2C Term Tag ids.", nullable=True),
+	}
+
+
+REQ["CreateProductRequest"]["properties"].update(_product_term_props())
+SUBSCHEMAS["SingleProductSchema"]["properties"].update(_product_term_props())
+SUBSCHEMAS["SingleProductSchema"]["properties"]["categories"].pop("nullable")
+SUBSCHEMAS["SingleProductSchema"]["properties"]["categories"]["minItems"] = 1
+SUBSCHEMAS["SingleProductSchema"]["required"].append("categories")
 REQ["UpdateProductRequest"] = adapt_request_schema("UpdateProductSchema", strip_fields=["product_id"])
 REQ["SetProductStatusRequest"] = adapt_request_schema("SetProductStatusSchema", strip_fields=["product_id"])
 REQ["SetProductCategoriesRequest"] = adapt_request_schema("SetTermsSchema", strip_fields=["product_id"])
 REQ["SetProductTagsRequest"] = adapt_request_schema("SetTermsSchema", strip_fields=["product_id"])
+# A2C-570: the Loan Type cannot be cleared on edit either (tags can). Copy first:
+# both requests come from SetTermsSchema and may share the property dict.
+_category_ids = REQ["SetProductCategoriesRequest"]["properties"]["term_ids"]
+REQ["SetProductCategoriesRequest"]["properties"]["term_ids"] = {**_category_ids, "minItems": 1}
 REQ["SetProductAttributesRequest"] = adapt_request_schema("SetAttributesSchema", strip_fields=["product_id"])
 REQ["CreateCategoryRequest"] = adapt_request_schema("CreateCategorySchema")
 REQ["CreateTagRequest"] = adapt_request_schema("CreateTagSchema")
