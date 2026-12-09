@@ -186,6 +186,10 @@ class TestConsentAPI(unittest.TestCase):
 		consent step: verify, resend and submit are all refused."""
 		mock_instance = MockClient.return_value
 		consent_name = self._setup_request_otp(mock_instance)["data"]["consent_request"]
+		# request_otp's notifications can leave messages behind (e.g. "Please setup
+		# default outgoing Email Account" on a site with none, as in CI); the error
+		# envelope joins everything in message_log, so start the next calls clean.
+		frappe.clear_messages()
 
 		self._set_lead_status("Rejected")
 		try:
