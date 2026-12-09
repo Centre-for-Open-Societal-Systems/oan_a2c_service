@@ -9,7 +9,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from oan_a2c.a2c_marketplace.roles import BANK_AGENT_ROLE
+from oan_a2c.a2c_marketplace.roles import BANK_AGENT_ROLE, FARMER_ROLE
 from oan_a2c.api.auth import update_profile
 
 AGENT = "a2c569-agent@example.com"
@@ -113,6 +113,60 @@ class TestUpdateProfile(IntegrationTestCase):
 		res = self._patch(language="Klingon")
 
 		self._assert_field_error(res, "language", "Unsupported language")
+
+	# A2C-567: required ("*") fields sent empty.
+
+	def _assert_required(self, res, details):
+		self.assertEqual(frappe.response.get("http_status_code"), 400)
+		self.assertEqual(res["status"], "error", res)
+		self.assertEqual(res["code"], "VALIDATION_ERROR")
+		self.assertEqual(res["details"], details)
+
+	def test_empty_full_name_is_required(self):
+		res = self._patch(full_name="")
+
+		self._assert_required(res, {"full_name": "Full Name is required"})
+		self.assertEqual(frappe.db.get_value("User", self.agent, "first_name"), "A2C569")
+
+	def test_whitespace_only_full_name_is_required(self):
+		res = self._patch(full_name="   ")
+
+		self._assert_required(res, {"full_name": "Full Name is required"})
+		self.assertEqual(frappe.db.get_value("User", self.agent, "first_name"), "A2C569")
+
+	def test_full_name_left_out_still_saves(self):
+		res = self._patch(gender="Female", phone_number="+251911569005", language="English")
+
+		self.assertEqual(res["status"], "success", res)
+		self.assertEqual(frappe.db.get_value("User", self.agent, "first_name"), "A2C569")
+
+	def test_empty_gender_is_required(self):
+		for gender in ("", "  "):
+			with self.subTest(gender=gender):
+				res = self._patch(gender=gender)
+
+				self._assert_required(res, {"gender": "Gender is required"})
+
+	def test_empty_phone_and_language_are_required_and_kept(self):
+		self.assertEqual(self._patch(phone_number="+251911569006", language="Amharic")["status"], "success")
+
+		res = self._patch(phone_number=" ", language="")
+
+		self._assert_required(
+			res, {"phone_number": "Phone Number is required", "language": "Language is required"}
+		)
+		self.assertEqual(frappe.db.get_value("User", self.agent, "mobile_no"), "+251911569006")
+		self.assertEqual(frappe.db.get_value("User", self.agent, "language"), "am")
+
+	def test_farmer_may_leave_phone_and_language_blank(self):
+		# Farmer details come from the registry and may legitimately be blank.
+		farmer = _make_user("a2c569-farmer@example.com", role=FARMER_ROLE, mobile_no="+251911569007")
+		frappe.set_user(farmer)
+
+		res = self._patch(phone_number="", language="")
+
+		self.assertEqual(res["status"], "success", res)
+		self.assertFalse(frappe.db.get_value("User", farmer, "mobile_no"))
 
 	def test_unique_violation_at_save_is_a_field_error(self):
 		# The race: the number is taken between the duplicate check and the save.

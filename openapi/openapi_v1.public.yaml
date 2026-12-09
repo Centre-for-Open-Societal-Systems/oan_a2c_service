@@ -4932,8 +4932,13 @@ components:
       type: object
       properties:
         full_name:
+          maxLength: 100
+          minLength: 2
           type: string
           nullable: true
+          description: "Person's name (A2C-566): letters from any script, spaces, hyphens,
+            apostrophes (' and ’) and full stops; must start with a letter; 2-100 characters
+            after trimming."
         phone_number:
           type: string
           nullable: true
@@ -5156,10 +5161,13 @@ components:
           type: string
           nullable: true
         full_name:
-          maxLength: 140
+          maxLength: 100
           minLength: 2
           title: Full Name
           type: string
+          description: "Person's name (A2C-566): letters from any script, spaces, hyphens,
+            apostrophes (' and ’) and full stops; must start with a letter; 2-100 characters
+            after trimming."
         role:
           default: A2C Bank Agent
           maxLength: 140
@@ -5179,9 +5187,13 @@ components:
       type: object
       properties:
         full_name:
-          maxLength: 140
+          maxLength: 100
+          minLength: 2
           type: string
           nullable: true
+          description: "Person's name (A2C-566): letters from any script, spaces, hyphens,
+            apostrophes (' and ’) and full stops; must start with a letter; 2-100 characters
+            after trimming."
         role:
           maxLength: 140
           type: string
