@@ -4,38 +4,6 @@ import frappe
 from frappe import _
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
-from oan_a2c.a2c_marketplace.permissions import (
-	BankNotActive,
-	bank_scoped,
-	get_user_bank,
-	is_bank_unbound,
-)
-from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE
-from oan_a2c.api.utils import handle_api_errors, success_response, to_tz_aware_iso, validate_request
-from oan_a2c.api.v1.seller.taxonomy import LOAN_TYPE_REQUIRED, add_product_terms, assert_terms_exist
-
-
-def assert_bank_active(bank: str | None) -> None:
-	"""Block catalog writes for a bank that isn't Active (e.g. In Review/Suspended).
-
-	Bank binding alone (enforced by @bank_scoped) only proves the user belongs to a
-	bank, not that the bank is approved to trade. A None bank is an unbound admin,
-	who is exempt. Raises BankNotActive (a PermissionError subclass) so the API
-	returns a distinct BANK_NOT_ACTIVE code with a KYC/approval hint instead of an
-	opaque "Permission denied".
-	"""
-	if not bank:
-		return
-	status = frappe.db.get_value("A2C Participating Bank", bank, "status")
-	if status != "Active":
-		frappe.throw(
-			_("Your bank is not active yet (currently {0}). Complete onboarding to manage products.").format(
-				_(status or "Unknown")
-			),
-			BankNotActive,
-		)
-
-
 from oan_a2c.a2c_marketplace.doctype_schemas import (
 	MAX_INTEREST_RATE,
 	MAX_LOAN_AMOUNT,
@@ -43,6 +11,15 @@ from oan_a2c.a2c_marketplace.doctype_schemas import (
 	ProductMetaSchema,
 	SingleProductSchema,
 )
+from oan_a2c.a2c_marketplace.permissions import (
+	assert_bank_active,
+	bank_scoped,
+	get_user_bank,
+	is_bank_unbound,
+)
+from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE
+from oan_a2c.api.utils import handle_api_errors, success_response, to_tz_aware_iso, validate_request
+from oan_a2c.api.v1.seller.taxonomy import LOAN_TYPE_REQUIRED, add_product_terms, assert_terms_exist
 
 TermId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=140)]
 

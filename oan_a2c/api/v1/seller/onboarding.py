@@ -11,7 +11,7 @@ from oan_a2c.a2c_marketplace.doctype_schemas import (
 	POSTAL_CODE_REGEX,
 	WEBSITE_REGEX,
 )
-from oan_a2c.a2c_marketplace.permissions import require_bank_role
+from oan_a2c.a2c_marketplace.permissions import assert_bank_active, require_bank_role
 from oan_a2c.a2c_marketplace.roles import (
 	ADMIN_ROLE,
 	BANK_ADMIN_ROLE,
@@ -712,6 +712,13 @@ def invite_team_member(email: str, full_name: str, password: str, role: str = BA
 
 	if not bank:
 		frappe.throw(_("No bank associated with the current user."))
+
+	# A2C-574: an In Review or Suspended bank cannot staff up. Checked before the
+	# email is looked at, so nothing is created and no account state is revealed.
+	assert_bank_active(
+		bank,
+		_("Your bank must be Active before you can invite team members (currently {0})."),
+	)
 
 	is_new_user = not frappe.db.exists("User", email)
 
