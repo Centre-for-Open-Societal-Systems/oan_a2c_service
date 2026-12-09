@@ -306,8 +306,14 @@ class TestInviteTeamMember(unittest.TestCase):
 		cls.suffix = frappe.generate_hash(length=6)
 
 		cls.bank = _create_test_bank(f"IU_BANK_{cls.suffix}", "Invite Users Bank")
+		# Only an Active bank may invite (A2C-574).
+		frappe.db.set_value("A2C Participating Bank", cls.bank, "status", "Active")
 		cls.bank_admin = _create_test_user(
 			f"iu_bankadmin_{cls.suffix}@oan.test", "IU Bank Admin", BANK_ADMIN_ROLE, cls.bank
+		)
+		cls.in_review_bank = _create_test_bank(f"IU_REVIEW_{cls.suffix}", "Invite Users In Review Bank")
+		cls.in_review_admin = _create_test_user(
+			f"iu_reviewadmin_{cls.suffix}@oan.test", "IU Review Admin", BANK_ADMIN_ROLE, cls.in_review_bank
 		)
 		cls.other_bank = _create_test_bank(f"IU_OTHER_{cls.suffix}", "Invite Users Other Bank")
 		cls.other_bank_admin = _create_test_user(
@@ -317,7 +323,7 @@ class TestInviteTeamMember(unittest.TestCase):
 		cls.unlinked_admin = _create_test_user(
 			f"iu_unlinkedadmin_{cls.suffix}@oan.test", "IU Unlinked Admin", BANK_ADMIN_ROLE
 		)
-		cls._users = [cls.bank_admin, cls.other_bank_admin, cls.unlinked_admin]
+		cls._users = [cls.bank_admin, cls.in_review_admin, cls.other_bank_admin, cls.unlinked_admin]
 		frappe.db.commit()
 
 	@classmethod
@@ -329,7 +335,7 @@ class TestInviteTeamMember(unittest.TestCase):
 			for perm in frappe.get_all("User Permission", filters={"user": email}, pluck="name"):
 				frappe.delete_doc("User Permission", perm, force=True, ignore_permissions=True)
 			frappe.delete_doc("User", email, force=True, ignore_permissions=True)
-		for bank in (cls.bank, cls.other_bank):
+		for bank in (cls.bank, cls.in_review_bank, cls.other_bank):
 			frappe.delete_doc("A2C Participating Bank", bank, force=True, ignore_permissions=True)
 
 	def setUp(self):
@@ -348,6 +354,51 @@ class TestInviteTeamMember(unittest.TestCase):
 			)
 		)
 		self.sendmail.assert_not_called()
+
+	# A2C-574: only an Active bank may invite.
+
+	def _assert_refused_as_bank_not_active(self, res):
+		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
+		self.assertEqual(res.get("status"), "error")
+		self.assertEqual(res.get("code"), "BANK_NOT_ACTIVE")
+		self.assertEqual(
+			res.get("message"),
+			"Your bank must be Active before you can invite team members (currently In Review).",
+		)
+		self.sendmail.assert_not_called()
+
+	def test_in_review_bank_cannot_invite_and_no_user_is_created(self):
+		invitee = self._invitee("in_review")
+		frappe.set_user(self.in_review_admin)
+
+		res = invite_team_member(email=invitee, full_name="Too Early", password="TempIssued1")
+
+		self._assert_refused_as_bank_not_active(res)
+		self.assertFalse(frappe.db.exists("User", invitee))
+		self.assertFalse(frappe.db.exists("User Permission", {"user": invitee}))
+
+	def test_in_review_bank_refusal_does_not_reveal_existing_accounts(self):
+		# Same answer for a taken email as for a new one: the status check comes first.
+		frappe.set_user(self.in_review_admin)
+
+		res = invite_team_member(email=self.other_bank_admin, full_name="Taken", password="TempIssued1")
+
+		self._assert_refused_as_bank_not_active(res)
+
+	def test_suspended_bank_cannot_invite(self):
+		invitee = self._invitee("suspended")
+		frappe.db.set_value("A2C Participating Bank", self.in_review_bank, "status", "Suspended")
+		self.addCleanup(
+			frappe.db.set_value, "A2C Participating Bank", self.in_review_bank, "status", "In Review"
+		)
+		frappe.set_user(self.in_review_admin)
+
+		res = invite_team_member(email=invitee, full_name="Suspended", password="TempIssued1")
+
+		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
+		self.assertEqual(res.get("code"), "BANK_NOT_ACTIVE")
+		self.assertIn("(currently Suspended)", res.get("message"))
+		self.assertFalse(frappe.db.exists("User", invitee))
 
 	# A2C-577: an invitation must never adopt an existing account.
 

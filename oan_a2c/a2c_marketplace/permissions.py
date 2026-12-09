@@ -375,6 +375,30 @@ def is_bank_active(bank) -> bool:
 	return bool(bank) and frappe.get_cached_value("A2C Participating Bank", bank, "status") == "Active"
 
 
+def assert_bank_active(bank: str | None, message: str | None = None) -> None:
+	"""Block a bank-side write for a bank that isn't Active (e.g. In Review/Suspended).
+
+	Bank binding alone (enforced by @bank_scoped) only proves the user belongs to a
+	bank, not that the bank is approved to trade. A None bank is an unbound admin,
+	who is exempt. Raises BankNotActive (a PermissionError subclass) so the API
+	returns a distinct BANK_NOT_ACTIVE code with a KYC/approval hint instead of an
+	opaque "Permission denied".
+
+	Args:
+		bank: A2C Participating Bank id, or None for an unbound admin.
+		message: translated text naming what the caller was trying to do; "{0}" in
+			it becomes the bank's current status. Defaults to the product wording.
+	"""
+	if not bank:
+		return
+	status = frappe.db.get_value("A2C Participating Bank", bank, "status")
+	if status != "Active":
+		template = message or _(
+			"Your bank is not active yet (currently {0}). Complete onboarding to manage products."
+		)
+		frappe.throw(template.format(_(status or "Unknown")), BankNotActive)
+
+
 def is_marketplace_product(doc) -> bool:
 	"""Single-doc twin of MARKETPLACE_PRODUCT_CONDITION -- keep the two in step."""
 	return doc.get("status") == "Active" and is_bank_active(doc.get("bank"))
