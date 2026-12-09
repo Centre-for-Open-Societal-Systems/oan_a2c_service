@@ -135,6 +135,8 @@ class TestTeamMemberFullName(unittest.TestCase):
 		frappe.set_user("Administrator")
 		suffix = frappe.generate_hash(length=6)
 		cls.bank = _create_test_bank(f"A2C566_{suffix}", "A2C-566 Bank")
+		# Only an Active bank may invite (A2C-574).
+		frappe.db.set_value("A2C Participating Bank", cls.bank, "status", "Active")
 		cls.bank_admin = _create_test_user(
 			f"a2c566_admin_{suffix}@oan.test", "Bank Admin", BANK_ADMIN_ROLE, cls.bank
 		)
@@ -142,7 +144,8 @@ class TestTeamMemberFullName(unittest.TestCase):
 			f"a2c566_agent_{suffix}@oan.test", "Bank Agent", BANK_AGENT_ROLE, cls.bank
 		)
 		cls._users = [cls.bank_admin, cls.agent]
-		frappe.db.commit()
+		# Commit so the fixtures survive the rollback handle_api_errors runs on each refused request.
+		frappe.db.commit()  # nosemgrep
 
 	@classmethod
 	def tearDownClass(cls):
@@ -154,7 +157,8 @@ class TestTeamMemberFullName(unittest.TestCase):
 				frappe.delete_doc("User Permission", perm, force=True, ignore_permissions=True)
 			frappe.delete_doc("User", email, force=True, ignore_permissions=True)
 		frappe.delete_doc("A2C Participating Bank", cls.bank, force=True, ignore_permissions=True)
-		frappe.db.commit()
+		# Commit the clean-up of the fixtures committed in setUpClass.
+		frappe.db.commit()  # nosemgrep
 
 	def setUp(self):
 		frappe.local.response = frappe._dict()
