@@ -490,6 +490,8 @@ _EVIDENCE_TYPES = (
 
 def _decode_evidence(filename: str, content_base64: str) -> tuple[bytes, str]:
 	b64_data = content_base64.split(",", 1)[1] if "," in content_base64 else content_base64
+	b64_data = b64_data.replace("-", "+").replace("_", "/")
+	b64_data += "=" * (-len(b64_data) % 4)
 	try:
 		file_content = base64.b64decode(b64_data, validate=True)
 	except (binascii.Error, ValueError):
