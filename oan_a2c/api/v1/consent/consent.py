@@ -1,6 +1,6 @@
 import base64
+import binascii
 import json
-import mimetypes
 
 import frappe
 from frappe import _
@@ -51,6 +51,7 @@ class ResendOTPSchema(BaseModel):
 
 
 class UploadEvidenceSchema(BaseModel):
+	lead_id: str | None = None
 	consent_request: str = Field(..., min_length=1)
 	filename: str = Field(..., min_length=1)
 	content_base64: str = Field(..., min_length=1)
@@ -135,6 +136,16 @@ def _lead_for_consent_request(cr_doc, claimed_lead_id=None) -> str | None:
 	return actual
 
 
+LEAD_REJECTED_MESSAGE = "This lead has been rejected."
+
+
+def _refuse_rejected_lead(lead_id):
+	"""A2C-571: a rejected lead is closed. It cannot be used to look up a farmer
+	or to take any consent step, so the registry is never queried for it."""
+	if frappe.db.get_value("A2C Lead", lead_id, "status") == "Rejected":
+		frappe.throw(_(LEAD_REJECTED_MESSAGE), frappe.ValidationError)
+
+
 def _lookup_own_record(fayda_id) -> dict:
 	"""Registry lookup for a farmer searching for themselves (A2C-563).
 
@@ -167,6 +178,7 @@ def search_farmer(**kwargs):
 
 	if lead_id:
 		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		_refuse_rejected_lead(lead_id)
 	else:
 		# No lead means the self-service (B2C) entry point: the farmer is doing the
 		# Fayda lookup that precedes request_otp, before any record exists. Farmers hold
@@ -228,6 +240,8 @@ def request_otp(**kwargs):
 		lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
 		if not lead_status:
 			frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
+		if lead_status == "Rejected":
+			frappe.throw(_(LEAD_REJECTED_MESSAGE), frappe.ValidationError)
 		# A2C-561: once the lead is verified its consent is settled; no new consent request.
 		if lead_status in A2CLead.VERIFIED_OR_LATER_STATUSES:
 			frappe.throw(
@@ -398,6 +412,7 @@ def verify_otp(**kwargs):
 	lead_id = _lead_for_consent_request(cr_doc, lead_id)
 	if lead_id:
 		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		_refuse_rejected_lead(lead_id)
 
 	consent = OpenG2PClient().verify_otp(cr_doc.otp_transaction_id, otp_code)
 
@@ -452,6 +467,7 @@ def resend_otp(**kwargs):
 	lead_id = _lead_for_consent_request(cr_doc, kwargs.get("lead_id"))
 	if lead_id:
 		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		_refuse_rejected_lead(lead_id)
 
 	cm_request = OpenG2PClient().resend_otp(cr_doc.otp_transaction_id)
 	return success_response(
@@ -465,21 +481,52 @@ def resend_otp(**kwargs):
 	)
 
 
+_EVIDENCE_TYPES = (
+	((".pdf",), b"%PDF-", "application/pdf"),
+	((".jpg", ".jpeg"), b"\xff\xd8\xff", "image/jpeg"),
+	((".png",), b"\x89PNG\r\n\x1a\n", "image/png"),
+)
+
+
+def _decode_evidence(filename: str, content_base64: str) -> tuple[bytes, str]:
+	b64_data = content_base64.split(",", 1)[1] if "," in content_base64 else content_base64
+	try:
+		file_content = base64.b64decode(b64_data, validate=True)
+	except (binascii.Error, ValueError):
+		frappe.throw(_("Invalid base64 content."), frappe.ValidationError)
+
+	if len(file_content) > 10 * 1024 * 1024:
+		frappe.throw(_("Evidence file exceeds the 10 MB maximum size."), frappe.ValidationError)
+
+	lower_name = str(filename).lower()
+	for extensions, magic, content_type in _EVIDENCE_TYPES:
+		if lower_name.endswith(extensions) and file_content.startswith(magic):
+			return file_content, content_type
+
+	frappe.throw(_("Evidence file must be a PDF, JPEG, or PNG."), frappe.ValidationError)
+
+
 # 4b ──────────────────────────────────────────────────────────────────────────
 @validate_request(UploadEvidenceSchema)
 @handle_api_errors
+@rate_limit_per_user(limit=5, window=60)
 def upload_evidence(**kwargs):
 	"""Attach the signed form (PDF, JPEG or PNG) to the pending consent request as evidence
 	at the Consent Manager. → client.upload_evidence"""
 	consent_request = kwargs["consent_request"]
 	frappe.has_permission("A2C Consent Request", "write", doc=consent_request, throw=True)
 	cr_doc = _lock_consent_request(consent_request, "Pending OTP")
+	lead_id = _lead_for_consent_request(cr_doc, kwargs.get("lead_id"))
+	if lead_id:
+		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		_refuse_rejected_lead(lead_id)
 
+	file_content, content_type = _decode_evidence(kwargs["filename"], kwargs["content_base64"])
 	evidence = OpenG2PClient().upload_evidence(
 		cr_doc.otp_transaction_id,
 		kwargs["filename"],
-		base64.b64decode(kwargs["content_base64"], validate=True),
-		mimetypes.guess_type(kwargs["filename"])[0],
+		file_content,
+		content_type,
 		kwargs["kind"],
 	)
 	return success_response(data=evidence, message="Evidence uploaded.")
@@ -513,6 +560,8 @@ def submit_consent(**kwargs):
 	lead_id = _lead_for_consent_request(frappe.get_doc("A2C Consent Request", consent_request), lead_id)
 	if lead_id:
 		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		# Also on the replay path: its response carries the farmer's name.
+		_refuse_rejected_lead(lead_id)
 
 	if row[1]:
 		cr_doc = frappe.get_doc("A2C Consent Request", consent_request)

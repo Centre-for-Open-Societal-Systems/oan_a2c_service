@@ -788,6 +788,7 @@ spec:
       - /v1/consent/otp/resend
       - /v1/consent/otp/verify
       - /v1/consent/requests
+      - /v1/consent/requests/:consentRequestId/evidence
       - /v1/consent/requests/:consentRequestId/farmer-data
       - /v1/consent/requests/:consentRequestId/resend-otp
       - /v1/consent/requests/:consentRequestId/verify-otp

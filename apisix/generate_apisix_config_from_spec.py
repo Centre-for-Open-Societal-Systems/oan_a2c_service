@@ -235,6 +235,7 @@ TIER_OVERRIDES = {
 	("POST", "/v1/consent/requests/{consentRequestId}/verify-otp"): "bank-partner-standard",
 	("POST", "/v1/consent/requests/{consentRequestId}/resend-otp"): "bank-partner-standard",
 	("POST", "/v1/consent/requests/{consentRequestId}/farmer-data"): "bank-partner-standard",
+	("POST", "/v1/consent/requests/{consentRequestId}/evidence"): "bank-partner-standard",
 	("POST", "/v1/webhooks/consent-data"): "webhooks-inbound",
 	# Domain 09: Notifications
 	("GET", "/v1/notifications"): "authenticated-core",

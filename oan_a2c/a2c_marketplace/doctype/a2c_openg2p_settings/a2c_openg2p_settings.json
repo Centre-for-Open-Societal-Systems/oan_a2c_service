@@ -177,7 +177,7 @@
     },
     {
       "default": "FAYDA_FAN",
-      "description": "Type of the Fayda ID sent as the consent subject and used to query the Aggregation Layer. It must be one of the partner binding's allowed subject ID types; the Aggregation Layer currently accepts only FIN.",
+      "description": "Type of the Fayda ID sent as the consent subject and used to query the Aggregation Layer. It must be one of the partner binding's allowed subject ID types (e.g. FAYDA_FAN or FIN).",
       "fieldname": "subject_id_type",
       "fieldtype": "Data",
       "label": "Subject ID Type"

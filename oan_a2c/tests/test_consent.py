@@ -4,7 +4,14 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 
-from oan_a2c.api.v1.consent.consent import request_otp, submit_consent, verify_otp
+from oan_a2c.api.v1.consent.consent import (
+	LEAD_REJECTED_MESSAGE,
+	request_otp,
+	resend_otp,
+	search_farmer,
+	submit_consent,
+	verify_otp,
+)
 from oan_a2c.tests.api_case import ApiTestCase, composite_message, set_column
 
 PDF_B64 = "JVBERi0xLjQKJcOkw7zDtsOfCjIgMCBvYmoKPDwvTGVuZ3RoIDMgMCBSL0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQp4nDPQM1Qo5ypUMFAwALJMLU31jBQsTAz1LBSKk_NTizjzS_NKYtPzKgDs8Qh4CmVuZHN0cmVhbQplbmRvYmoKCjMgMCBvYmoKNTEKZW5kb2JqCgo0IDAgb2JqCjw8L1R5cGUvUGFnZS9NZWRpYUJveFswIDAgNTk1LjI4IDg0MS44OV0vUGFyZW50IDUgMCBSL1Jlc291cmNlczw8L1Byb2NTZXRbL1BERiAvVGV4dCAvSW1hZ2VCIC9JbWFnZUMgL0ltYWdlSV0+Pi9Db250ZW50cyAyIDAgUj4+CmVuZG9iagoKNSAwIG9iago8PC9UeXBlL1BhZ2VzL0NvdW50IDEvS2lkc1s0IDAgUl0+PgplbmRvYmoKCjYgMCBvYmoKPDwvVHlwZS9DYXRhbG9nL1BhZ2VzIDUgMCBSPj4KZW5kb2JqCgoxIDAgb2JqCjw8L1Byb2R1Y2VyKGNhaXJvIDEuMTYuMCAoaHR0cHM6Ly9jYWlyb2dyYXBoaWNzLm9yZykpL0NyZWF0b3IoWEV2aW5jZSBEb2N1bWVudCBWaWV3ZXIgMy4zNi4wKS9DcmVhdGlvbkRhdGUoRDoyMDIwMTExNzExMTIwM1opPj4KZW5kb2JqCgp4cmVmCjAgNwowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDA0MDYgMDAwMDAgbiAKMDAwMDAwMDAxNSAwMDAwMCBuIAowMDAwMDAwMTM4IDAwMDAwIG4gCjAwMDAwMDAxNTkgMDAwMDAgbiAKMDAwMDAwMDI5NCAwMDAwMCBuIAowMDAwMDAwMzUyIDAwMDAwIG4gCnRyYWlsZXIKPDwvU2l6ZSA3L1Jvb3QgNiAwIFIvSW5mbyAxIDAgUj4+CnN0YXJ0eHJlZgo1NDIKJSVFT0YK"
@@ -99,8 +106,9 @@ class TestConsentAPI(unittest.TestCase):
 
 	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
 	def test_request_otp_rejected_once_lead_verified(self, MockClient):
-		"""A2C-561: a verified (or later) lead takes no new consent request."""
-		for status in ("Verified", "Processed", "Granted", "Rejected"):
+		"""A2C-561: a verified (or later) lead takes no new consent request. Rejected
+		has its own message (A2C-571), see test_request_otp_refused_on_rejected_lead."""
+		for status in ("Verified", "Processed", "Granted"):
 			with self.subTest(status=status):
 				frappe.db.set_value("A2C Lead", "TEST-LEAD-CONSENT", "status", status, update_modified=False)
 				try:
@@ -120,6 +128,93 @@ class TestConsentAPI(unittest.TestCase):
 				{"reference_doctype": "A2C Lead", "reference_name": "TEST-LEAD-CONSENT"},
 			)
 		)
+
+	def _set_lead_status(self, status):
+		frappe.db.set_value("A2C Lead", "TEST-LEAD-CONSENT", "status", status, update_modified=False)
+
+	def _assert_lead_rejected_error(self, response):
+		self.assertEqual(response.get("status"), "error")
+		self.assertEqual(response.get("code"), "VALIDATION_ERROR")
+		self.assertEqual(response.get("message"), LEAD_REJECTED_MESSAGE)
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_search_farmer_on_active_lead_returns_name(self, MockClient):
+		"""A2C-571: the lookup on a lead that is not rejected still works."""
+		MockClient.return_value.lookup_beneficiary.return_value = {
+			"internal_record_id": "REC-36",
+			"record_name": "Test Farmer",
+		}
+		response = search_farmer(lead_id="TEST-LEAD-CONSENT", fayda_id="FAYDA-123")
+
+		self.assertEqual(response.get("status"), "success")
+		self.assertEqual(response["data"]["farmer"]["name"], "Test Farmer")
+		MockClient.return_value.lookup_beneficiary.assert_called_once_with("FAYDA-123")
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_search_farmer_refused_on_rejected_lead(self, MockClient):
+		"""A2C-571: a rejected lead cannot be used to look up a farmer's name."""
+		self._set_lead_status("Rejected")
+		try:
+			response = search_farmer(lead_id="TEST-LEAD-CONSENT", fayda_id="FAYDA-123")
+		finally:
+			self._set_lead_status("Active")
+
+		self._assert_lead_rejected_error(response)
+		self.assertNotIn("data", response)
+		MockClient.return_value.lookup_beneficiary.assert_not_called()
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_request_otp_refused_on_rejected_lead(self, MockClient):
+		self._set_lead_status("Rejected")
+		try:
+			response = self._setup_request_otp(MockClient.return_value)
+		finally:
+			self._set_lead_status("Active")
+
+		self._assert_lead_rejected_error(response)
+		MockClient.return_value.create_otp_request.assert_not_called()
+		self.assertFalse(
+			frappe.db.exists(
+				"A2C Consent Request",
+				{"reference_doctype": "A2C Lead", "reference_name": "TEST-LEAD-CONSENT"},
+			)
+		)
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_otp_steps_refused_once_lead_rejected(self, MockClient):
+		"""A2C-571: a lead rejected while its consent is pending OTP takes no further
+		consent step: verify, resend and submit are all refused."""
+		mock_instance = MockClient.return_value
+		consent_name = self._setup_request_otp(mock_instance)["data"]["consent_request"]
+		# request_otp's notifications can leave messages behind (e.g. "Please setup
+		# default outgoing Email Account" on a site with none, as in CI); the error
+		# envelope joins everything in message_log, so start the next calls clean.
+		frappe.clear_messages()
+
+		self._set_lead_status("Rejected")
+		try:
+			responses = {
+				"verify_otp": verify_otp(
+					lead_id="TEST-LEAD-CONSENT", consent_request=consent_name, otp_code="123456"
+				),
+				"resend_otp": resend_otp(lead_id="TEST-LEAD-CONSENT", consent_request=consent_name),
+				"submit_consent": submit_consent(
+					consent_request=consent_name,
+					consent_type="specific",
+					consent_form_filename="signed_consent.pdf",
+					consent_form_base64=PDF_B64,
+				),
+			}
+		finally:
+			self._set_lead_status("Active")
+
+		for step, response in responses.items():
+			with self.subTest(step=step):
+				self._assert_lead_rejected_error(response)
+		mock_instance.verify_otp.assert_not_called()
+		mock_instance.resend_otp.assert_not_called()
+		mock_instance.fetch_beneficiary360.assert_not_called()
+		self.assertEqual(self._get_consent_values(consent_name, "status").get("status"), "Pending OTP")
 
 	@patch("oan_a2c.api.v1.consent.consent.frappe.get_roles")
 	def test_request_otp_without_lead_fails_for_dev_agent(self, mock_get_roles):
@@ -381,3 +476,99 @@ class TestConsentResourceRoutes(ApiTestCase):
 		self.assertEqual(body.get("data", {}).get("consent_request"), cr_name)
 		self.assertEqual(body.get("data", {}).get("status"), "Approved")
 		self.assertIsNotNone(body.get("data", {}).get("consent_receipt"))
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_upload_consent_evidence_success_and_validation(self, MockClient):
+		mock_instance = MockClient.return_value
+		cr_name = self._create_pending_consent(mock_instance)
+		mock_instance.upload_evidence.return_value = {"id": "EV-1", "kind": "signed_form"}
+
+		status, body = self.api(
+			"POST",
+			f"/api/v1/consent/requests/{cr_name}/evidence",
+			user=self.admin,
+			json={"filename": "consent.pdf", "content_base64": PDF_B64, "kind": "signed_form"},
+		)
+		self.assertEqual(status, 200)
+		self.assertEqual(body.get("status"), "success")
+		self.assertEqual(body.get("data", {}).get("id"), "EV-1")
+
+		# Invalid base64 -> 400
+		status, err_body = self.api(
+			"POST",
+			f"/api/v1/consent/requests/{cr_name}/evidence",
+			user=self.admin,
+			json={"filename": "consent.pdf", "content_base64": "not-valid-base64!!!"},
+		)
+		self.assertEqual(status, 400)
+		self.assertEqual(err_body.get("status"), "error")
+
+		# Non-PDF/JPEG/PNG -> 400
+		import base64
+
+		txt_b64 = base64.b64encode(b"plain text").decode()
+		status, err_body = self.api(
+			"POST",
+			f"/api/v1/consent/requests/{cr_name}/evidence",
+			user=self.admin,
+			json={"filename": "notes.txt", "content_base64": txt_b64},
+		)
+		self.assertEqual(status, 400)
+		self.assertEqual(err_body.get("status"), "error")
+
+
+class TestConsentParsingAndRegistryView(unittest.TestCase):
+	def test_build_registry_view_tolerant_on_legacy_and_invalid_json(self):
+		from oan_a2c.api.v1.consent.registry_view import build_registry_view
+
+		empty = {"registries": [], "warnings": []}
+		self.assertEqual(build_registry_view(None), empty)
+		self.assertEqual(build_registry_view("not valid json {{{"), empty)
+		self.assertEqual(
+			build_registry_view({"beneficiary": {"foundationalId": "123"}, "registries": []}),
+			empty,
+		)
+
+	def test_bene360_tolerant_on_optional_fields_and_strict_on_required(self):
+		from oan_a2c.api.v1.consent.bene360 import extract_farmer_id, extract_profile_fields
+
+		msg = {
+			"sources": {"farmer": {"status": "ok"}},
+			"data": {
+				"farmer": {
+					"record": {
+						"farmer_personal_details": {
+							"demographic_info": {
+								"name": {"given_name": "Abebe", "surname": "Bekele"},
+								"phone_number": "+251911223344",
+							},
+							"member_identifier": [{"identifier_type": "UIN", "identifier_value": "123456"}],
+						},
+						"farm_details": [{"land_size": "2.5", "measurement": "hectare"}],
+					}
+				}
+			},
+		}
+		self.assertIsNone(extract_farmer_id(msg))
+		fields = extract_profile_fields(msg)
+		self.assertEqual(fields["first_name"], "Abebe")
+		self.assertEqual(fields["last_name"], "Bekele")
+		self.assertEqual(fields["phone_number"], "+251911223344")
+		self.assertEqual(fields["id_number"], "123456")
+		self.assertEqual(fields["farmland_size_hectares"], 2.5)
+
+		# Missing UIN still raises
+		msg_no_uin = {
+			"data": {
+				"farmer": {
+					"record": {
+						"farmer_personal_details": {
+							"demographic_info": {"name": {"given_name": "Abebe"}},
+							"member_identifier": [],
+						}
+					}
+				}
+			}
+		}
+		with self.assertRaises(ValueError):
+			extract_profile_fields(msg_no_uin)

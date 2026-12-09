@@ -186,7 +186,9 @@ def process_consent_data(data, consent_doc_name, consent_request_id):
 			**profile_fields,
 			# The shared farmer-registry id (FR-...); the webhook's own id is the registry
 			# record id, kept only on a status-only redelivery that carries no record.
-			"farmer_id": extract_farmer_id(raw_selected_data) if has_data else farmer_data.id,
+			"farmer_id": (extract_farmer_id(raw_selected_data) or farmer_data.id)
+			if has_data
+			else farmer_data.id,
 			"consent_id": consent_doc_name,
 			# None on a status-only redelivery, which the loop below skips, so the
 			# blob captured by an earlier delivery survives.

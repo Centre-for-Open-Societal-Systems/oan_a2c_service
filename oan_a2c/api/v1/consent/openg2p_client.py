@@ -31,6 +31,8 @@ from frappe import _
 from frappe.utils import now_datetime
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
+from oan_a2c.api.utils import to_tz_aware_iso
+
 SETTINGS_DOCTYPE = "A2C OpenG2P Settings"
 TOKEN_CACHE_KEY = "openg2p_partner_token"
 TIMEOUT = (5, 15)
@@ -197,8 +199,20 @@ class OpenG2PClient:
 			"composite_url",
 			"partner_client_id",
 			"partner_id",
+			"composite_partner_id",
+			"partner_kid",
+			"partner_private_key",
+			"use_case",
 		)
-		missing = [f for f in required if not self.settings.get(f)]
+		missing = [
+			f
+			for f in required
+			if not (
+				self.settings.get_password(f, raise_exception=False)
+				if f == "partner_private_key"
+				else self.settings.get(f)
+			)
+		]
 		if missing:
 			frappe.log_error(
 				f"A2C OpenG2P Settings is missing: {', '.join(missing)}",
@@ -477,7 +491,7 @@ class OpenG2PClient:
 		body = {
 			"method": "otp",
 			"subject_id": {
-				"type": self.settings.subject_id_type,
+				"type": self.settings.subject_id_type or "FAYDA_FAN",
 				"value": _fayda_digits(national_id),
 			},
 			"purpose": {"code": purpose},
@@ -511,7 +525,7 @@ class OpenG2PClient:
 		if cached:
 			return cached
 
-		result = self._request("GET", self._cm("/bindings"), error_messages=CM_ERROR_MESSAGES)
+		result = self._request("GET", self._cm("/bindings"), error_messages=CM_ERROR_MESSAGES) or []
 		bindings = [self._parse(CMBinding, b, "bindings").model_dump() for b in result]
 		frappe.cache().set_value(cache_key, bindings, expires_in_sec=3600)
 		return bindings
@@ -539,13 +553,16 @@ class OpenG2PClient:
 		header = {
 			"version": "1.0.0",
 			"message_id": str(uuid.uuid4()),
-			"message_ts": now_datetime().astimezone().isoformat(),
+			"message_ts": to_tz_aware_iso(now_datetime()),
 			"action": "query",
 			"sender_id": self.settings.partner_id,
 			"receiver_id": self.settings.composite_partner_id,
 		}
 		message = {
-			"subject": {"type": self.settings.subject_id_type, "value": _fayda_digits(national_id)},
+			"subject": {
+				"type": self.settings.subject_id_type or "FAYDA_FAN",
+				"value": _fayda_digits(national_id),
+			},
 			"parameters": {},
 			"consent_id": consent_id,
 		}

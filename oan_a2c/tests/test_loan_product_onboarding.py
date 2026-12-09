@@ -28,6 +28,21 @@ class TestLoanProductOnboarding(unittest.TestCase):
 		cls.inactive_agent_email = "onboarding_inactive_agent@test.com"
 		cls._ensure_user(cls.inactive_agent_email, "A2C Bank Agent", cls.inactive_bank)
 
+		cls.category = cls._ensure_term("A2C Term Category", "onboarding-loan-type", "Onboarding Loan Type")
+		cls.tag = cls._ensure_term("A2C Term Tag", "onboarding-tag", "Onboarding Tag")
+
+	@staticmethod
+	def _ensure_term(doctype, term_id, term_name):
+		if not frappe.db.exists("A2C Term", term_id):
+			frappe.get_doc(
+				{"doctype": "A2C Term", "term_id": term_id, "term_name": term_name, "slug": term_id}
+			).insert(ignore_permissions=True, ignore_mandatory=True)
+		if not frappe.db.exists(doctype, term_id):
+			frappe.get_doc({"doctype": doctype, "term": term_id}).insert(
+				ignore_permissions=True, ignore_mandatory=True
+			)
+		return term_id
+
 	@staticmethod
 	def _ensure_bank(bank_code, bank_name, status):
 		existing = frappe.db.exists("A2C Participating Bank", {"bank_code": bank_code})
@@ -89,8 +104,8 @@ class TestLoanProductOnboarding(unittest.TestCase):
 		frappe.set_user(email)
 		frappe.clear_cache(user=email)
 
-	@staticmethod
-	def _payload(**overrides):
+	@classmethod
+	def _payload(cls, **overrides):
 		payload = {
 			"product_name": f"Onboarding Test Product {frappe.generate_hash(length=6)}",
 			"min_interest_rate": 5,
@@ -98,9 +113,22 @@ class TestLoanProductOnboarding(unittest.TestCase):
 			"min_amount": 1000,
 			"max_amount": 50000,
 			"tenure_months": 6,
+			"categories": [cls.category],
 		}
 		payload.update(overrides)
 		return payload
+
+	@staticmethod
+	def _terms(product_id, term_type):
+		field = "term_category" if term_type == "Category" else "term_tag"
+		return frappe.get_all(  # bank-scope-exempt: test reads back its own product
+			"A2C Term Relationship",
+			filters={"loan_product": product_id, "term_type": term_type},
+			pluck=field,
+		)
+
+	def _product_count(self):
+		return frappe.db.count("A2C Loan Product", {"bank": self.active_bank})
 
 	def test_bank_agent_created_product_starts_pending_approval(self):
 		self._login(self.agent_email)
@@ -151,3 +179,85 @@ class TestLoanProductOnboarding(unittest.TestCase):
 		res = create_product(**self._payload(min_amount=50000, max_amount=1000))
 		self.assertEqual(res.get("status"), "error")
 		self.assertEqual(res.get("code"), "VALIDATION_ERROR")
+
+	# --- A2C-570: Loan Type (category) is mandatory, tags are accepted on create ---
+
+	def _assert_rejected(self, res, text):
+		self.assertEqual(res.get("status"), "error", str(res))
+		self.assertEqual(res.get("code"), "VALIDATION_ERROR", str(res))
+		self.assertIn(text, str(res), str(res))
+
+	def test_create_without_loan_type_is_rejected_and_creates_nothing(self):
+		self._login(self.agent_email)
+		payload = self._payload()
+		del payload["categories"]
+		before = self._product_count()
+
+		res = create_product(**payload)
+
+		self._assert_rejected(res, "Loan Type is required")
+		self.assertEqual(self._product_count(), before)
+
+	def test_create_with_empty_loan_type_is_rejected(self):
+		self._login(self.agent_email)
+		res = create_product(**self._payload(categories=[]))
+		self._assert_rejected(res, "Loan Type is required")
+
+	def test_create_with_unknown_loan_type_is_rejected_and_creates_nothing(self):
+		self._login(self.agent_email)
+		before = self._product_count()
+
+		res = create_product(**self._payload(categories=["no-such-loan-type"]))
+
+		self._assert_rejected(res, "Category 'no-such-loan-type' does not exist.")
+		self.assertEqual(self._product_count(), before)
+
+	def test_create_with_unknown_tag_is_rejected_and_creates_nothing(self):
+		self._login(self.agent_email)
+		before = self._product_count()
+
+		res = create_product(**self._payload(tags=["no-such-tag"]))
+
+		self._assert_rejected(res, "Tag 'no-such-tag' does not exist.")
+		self.assertEqual(self._product_count(), before)
+
+	def test_create_saves_loan_type_and_tags(self):
+		self._login(self.agent_email)
+		res = create_product(**self._payload(tags=[self.tag, self.tag]))
+		self.assertEqual(res.get("status"), "success", str(res))
+
+		product_id = res["data"]["product_ids"][0]
+		self.assertEqual(self._terms(product_id, "Category"), [self.category])
+		self.assertEqual(self._terms(product_id, "Tag"), [self.tag], "duplicate ids are linked once")
+
+	def test_bulk_create_with_one_product_missing_loan_type_creates_nothing(self):
+		self._login(self.agent_email)
+		without_type = self._payload()
+		del without_type["categories"]
+		before = self._product_count()
+
+		res = create_product(products=[self._payload(), without_type])
+
+		self._assert_rejected(res, "Loan Type is required")
+		self.assertIn("products.1", res.get("details") or {}, str(res))
+		self.assertEqual(self._product_count(), before)
+
+	def test_loan_type_cannot_be_cleared_on_edit(self):
+		from oan_a2c.api.v1.seller.taxonomy import set_product_categories
+
+		self._login(self.agent_email)
+		product_id = create_product(**self._payload())["data"]["product_ids"][0]
+
+		res = set_product_categories(product_id=product_id, term_ids=[])
+
+		self._assert_rejected(res, "Loan Type is required")
+		self.assertEqual(self._terms(product_id, "Category"), [self.category])
+
+	def test_each_missing_mandatory_field_is_named(self):
+		self._login(self.agent_email)
+		for field in ("product_name", "min_interest_rate", "max_amount", "tenure_months"):
+			with self.subTest(field=field):
+				payload = self._payload()
+				del payload[field]
+				res = create_product(**payload)
+				self._assert_rejected(res, field)
