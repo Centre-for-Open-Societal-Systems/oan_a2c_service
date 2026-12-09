@@ -17,9 +17,15 @@ OTHER = "a2c569-other@example.com"
 OTHER_PHONE = "+251911569001"
 
 
-def _make_user(email, role=None, mobile_no=None):
-	if frappe.db.exists("User", email):
-		frappe.delete_doc("User", email, ignore_permissions=True, force=True)
+def _make_user(email, role=None, mobile_no=None) -> str:
+	"""Create a fresh user and return its name.
+
+	Looked up by email, not by name: Frappe develop names User records with a hash,
+	version-16 with the email.
+	"""
+	existing = frappe.db.get_value("User", {"email": email})
+	if existing:
+		frappe.delete_doc("User", existing, ignore_permissions=True, force=True)
 	user = frappe.get_doc(
 		{
 			"doctype": "User",
@@ -32,16 +38,24 @@ def _make_user(email, role=None, mobile_no=None):
 		}
 	)
 	user.insert(ignore_permissions=True)
-	return user
+	return user.name
+
+
+def _ensure_genders(*genders):
+	# A fresh CI site has no Gender records ("Could not find Gender: Female").
+	for gender in genders:
+		if not frappe.db.exists("Gender", gender):
+			frappe.get_doc({"doctype": "Gender", "gender": gender}).insert(ignore_permissions=True)
 
 
 class TestUpdateProfile(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.set_user("Administrator")
+		_ensure_genders("Male", "Female", "Other")
 		_make_user(OTHER, mobile_no=OTHER_PHONE)
-		_make_user(AGENT, role=BANK_AGENT_ROLE)
-		frappe.set_user(AGENT)
+		self.agent = _make_user(AGENT, role=BANK_AGENT_ROLE)
+		frappe.set_user(self.agent)
 		frappe.local.message_log = []
 		frappe.response["http_status_code"] = None
 
@@ -74,7 +88,7 @@ class TestUpdateProfile(IntegrationTestCase):
 
 		self._assert_field_error(res, "phone_number", "already used by another account")
 		self.assertNotEqual(res["message"], "User")
-		self.assertIsNone(frappe.db.get_value("User", AGENT, "mobile_no"))
+		self.assertIsNone(frappe.db.get_value("User", self.agent, "mobile_no"))
 
 	def test_same_number_with_spaces_is_caught_after_normalising(self):
 		# validate_mobile normalises to E.164 first, so the duplicate check sees the stored form.
@@ -102,7 +116,7 @@ class TestUpdateProfile(IntegrationTestCase):
 
 	def test_unique_violation_at_save_is_a_field_error(self):
 		# The race: the number is taken between the duplicate check and the save.
-		exc = frappe.UniqueValidationError("User", AGENT, Exception("duplicate mobile_no"))
+		exc = frappe.UniqueValidationError("User", self.agent, Exception("duplicate mobile_no"))
 		with patch("frappe.core.doctype.user.user.User.save", side_effect=exc):
 			res = self._patch(phone_number="+251911569004")
 
