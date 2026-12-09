@@ -21,6 +21,7 @@ from oan_a2c.a2c_marketplace.roles import (
 )
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
+	PersonName,
 	RequiredPhone,
 	SafeEmail,
 	UserEmail,
@@ -213,7 +214,7 @@ def _validate_temp_password(v: str) -> str:
 
 class InviteTeamMemberSchema(BaseModel):
 	email: UserEmail
-	full_name: str = Field(..., min_length=2, max_length=140)
+	full_name: PersonName
 	# Bank Admins may only create Bank Agents. The field stays in the contract so
 	# an explicit role is validated and rejected rather than silently ignored.
 	role: str = Field(default=BANK_AGENT_ROLE, min_length=2, max_length=140)
@@ -834,7 +835,7 @@ def list_users():
 # -----------------
 class UpdateUserSchema(BaseModel):
 	email: UserEmail
-	full_name: str | None = Field(None, max_length=140)
+	full_name: PersonName | None = None
 	role: str | None = Field(None, max_length=140)
 	enabled: bool | None = None
 

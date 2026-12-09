@@ -17,6 +17,7 @@ from oan_a2c.a2c_marketplace.roles import (
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
 	FieldValidationError,
+	PersonName,
 	handle_api_errors,
 	success_response,
 	validate_password_complexity,
@@ -27,7 +28,9 @@ me_route = prefixed("/api/v1/me")
 
 
 class UpdateProfileSchema(BaseModel):
-	full_name: str | None = Field(default=None)
+	# Checked only when sent. The UI sends it on every save, so a stored name that
+	# breaks the rule has to be fixed before anything else on the profile is saved.
+	full_name: PersonName | None = Field(default=None)
 	phone_number: str | None = Field(default=None)
 	language: str | None = Field(default=None)
 	user_image: str | None = Field(default=None)
@@ -142,6 +145,31 @@ def on_user_profile(user_doc, roles: list[str]) -> tuple[str, dict]:
 	if any(r in BANK_ROLES for r in roles):
 		data.update(_get_user_bank_context(user_doc.name))
 	return "a2c", data
+
+
+_A2C_ROLES = frozenset({ADMIN_ROLE, BANK_ADMIN_ROLE, BANK_AGENT_ROLE, DEVELOPMENT_AGENT_ROLE, FARMER_ROLE})
+
+
+class _RegisteredNameSchema(BaseModel):
+	full_name: PersonName
+
+
+def on_user_registered(user_doc, role=None, roles=None, **kwargs) -> None:
+	"""`on_user_registered` hook for oan_auth_service's POST /api/v1/auth/register.
+
+	Applies the A2C person-name rule (A2C-566) to self-registration, which oan_auth_service
+	owns and checks only for length. Accounts without an A2C role (other apps on the same
+	site) are left alone.
+
+	Raises pydantic's ValidationError on purpose: oan_auth_service rolls the new User back
+	and answers 400 with ``details: {"full_name": <message>}``, the shape and text the
+	profile and invite endpoints return for the same name.
+	"""
+	if not _A2C_ROLES.intersection(roles or ([role] if role else [])):
+		return
+	# create_account splits the name at its first space into first and last name.
+	full_name = " ".join(part for part in (user_doc.first_name, user_doc.last_name) if part)
+	_RegisteredNameSchema(full_name=full_name)
 
 
 @me_route("/profile", methods=("GET",), summary="Get user profile")
@@ -324,7 +352,8 @@ def update_profile(
 	user = frappe.get_doc("User", frappe.session.user)
 
 	if full_name is not None:
-		user.first_name = full_name.strip()
+		# Already trimmed and checked by UpdateProfileSchema (validate_person_name).
+		user.first_name = full_name
 		user.last_name = ""
 	if phone_number is not None:
 		phone_number = phone_number.strip()

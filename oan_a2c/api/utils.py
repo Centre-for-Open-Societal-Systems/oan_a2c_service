@@ -1,11 +1,12 @@
 import inspect
+import unicodedata
 from functools import wraps
 from typing import Annotated
 
 import frappe  # pyright: ignore[reportMissingImports]
 from frappe import _  # pyright: ignore[reportMissingImports]
 from frappe.utils import flt  # pyright: ignore[reportMissingImports]
-from pydantic import BaseModel, BeforeValidator
+from pydantic import AfterValidator, BaseModel, BeforeValidator
 from pydantic import ValidationError as PydanticValidationError
 
 from oan_a2c.a2c_marketplace.permissions import (  # pyright: ignore[reportMissingTypeStubs]
@@ -136,6 +137,46 @@ def validate_password_complexity(value: str) -> str:
 	if not any(not c.isalnum() for c in value):
 		raise ValueError("Password must contain at least one special character.")
 	return value
+
+
+PERSON_NAME_MIN_LENGTH = 2
+PERSON_NAME_MAX_LENGTH = 100
+PERSON_NAME_CHARACTERS_ERROR = (
+	"Full Name can contain only letters, spaces, hyphens, apostrophes and full stops"
+)
+# Besides letters and combining marks. U+2019 is the typographic apostrophe phone keyboards insert.
+_PERSON_NAME_PUNCTUATION = frozenset(" '\u2019.-")
+
+
+def _is_letter_or_mark(char: str) -> bool:
+	# Unicode categories L* (letters) and M* (combining marks): the regex \p{L}\p{M},
+	# which Python's re module does not support. Covers Ge'ez (Amharic, Tigrinya) and
+	# every other script, not only A-Z.
+	return unicodedata.category(char)[0] in ("L", "M")
+
+
+def validate_person_name(value: str) -> str:
+	"""Shared rule for a person's full name (A2C-566); returns the trimmed name.
+
+	Used by the profile edit, team-member invite and edit, and A2C self-registration,
+	so a name one of them accepts is never refused by another. Mirrors the UI's
+	src/lib/validation/personName.ts, messages included, so the text the API returns
+	is the text the form shows: letters from any script and combining marks, spaces,
+	hyphens, apostrophes (' and U+2019) and full stops; first character a letter; 2 to
+	100 characters after trimming.
+	"""
+	name = value.strip()
+	if not name:
+		raise ValueError("Full Name is required")
+	if len(name) < PERSON_NAME_MIN_LENGTH:
+		raise ValueError(f"Full Name must be at least {PERSON_NAME_MIN_LENGTH} characters")
+	if len(name) > PERSON_NAME_MAX_LENGTH:
+		raise ValueError(f"Full Name must be at most {PERSON_NAME_MAX_LENGTH} characters")
+	if not _is_letter_or_mark(name[0]) or not all(
+		_is_letter_or_mark(c) or c in _PERSON_NAME_PUNCTUATION for c in name
+	):
+		raise ValueError(PERSON_NAME_CHARACTERS_ERROR)
+	return name
 
 
 def validate_request(schema: type[BaseModel]):
@@ -536,6 +577,8 @@ SafeEmail = Annotated[str | None, BeforeValidator(validate_email_string)]
 UserEmail = Annotated[str, BeforeValidator(validate_user_email_string)]
 SafePhone = Annotated[str | None, BeforeValidator(validate_phone_string)]
 RequiredPhone = Annotated[str, BeforeValidator(validate_required_phone_string)]
+# After, not Before: the rule runs only on a string, so `PersonName | None` still takes None.
+PersonName = Annotated[str, AfterValidator(validate_person_name)]
 
 
 def assert_amount_within_product_range(amount, min_amount=None, max_amount=None):
