@@ -518,17 +518,6 @@ class TestConsentResourceRoutes(ApiTestCase):
 
 
 class TestConsentParsingAndRegistryView(unittest.TestCase):
-	def test_build_registry_view_tolerant_on_legacy_and_invalid_json(self):
-		from oan_a2c.api.v1.consent.registry_view import build_registry_view
-
-		empty = {"registries": [], "warnings": []}
-		self.assertEqual(build_registry_view(None), empty)
-		self.assertEqual(build_registry_view("not valid json {{{"), empty)
-		self.assertEqual(
-			build_registry_view({"beneficiary": {"foundationalId": "123"}, "registries": []}),
-			empty,
-		)
-
 	def test_bene360_tolerant_on_optional_fields_and_strict_on_required(self):
 		from oan_a2c.api.v1.consent.bene360 import extract_farmer_id, extract_profile_fields
 

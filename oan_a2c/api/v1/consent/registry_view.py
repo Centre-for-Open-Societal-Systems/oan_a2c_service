@@ -143,37 +143,16 @@ def _register_view(register):
 
 
 def build_registry_view(message) -> dict:
-	"""The display view of the stored composite message (dict or JSON string); empty when missing,
-	invalid, or not the composite shape (e.g. legacy beneficiary360 rows). Never raises."""
-	empty = {"registries": [], "warnings": []}
+	"""The display view of the stored composite message (dict or JSON string); empty before any data is fetched."""
 	if not message:
-		return empty
+		return {"registries": [], "warnings": []}
 	if isinstance(message, str):
-		try:
-			message = json.loads(message)
-		except ValueError:
-			return empty
-	if not isinstance(message, dict):
-		return empty
-	data = message.get("data")
-	if not isinstance(data, dict):
-		return empty
-
-	farmer_block = data.get("farmer")
-	farmer_record = farmer_block.get("record") if isinstance(farmer_block, dict) else None
-	crops_block = data.get("crops")
-	crops_records = crops_block.get("records") if isinstance(crops_block, dict) else None
-	livestock_block = data.get("livestock")
-	livestock_records = livestock_block.get("records") if isinstance(livestock_block, dict) else None
-
+		message = json.loads(message)
+	data = message["data"]
 	records = {
-		"farmer": [farmer_record] if isinstance(farmer_record, dict) else [],
-		"crops": [r for r in crops_records if isinstance(r, dict)] if isinstance(crops_records, list) else [],
-		"livestock": (
-			[r for r in livestock_records if isinstance(r, dict)]
-			if isinstance(livestock_records, list)
-			else []
-		),
+		"farmer": [data["farmer"]["record"]],
+		"crops": data.get("crops", {}).get("records", []),
+		"livestock": data.get("livestock", {}).get("records", []),
 	}
 	registries = [
 		{
@@ -184,10 +163,9 @@ def build_registry_view(message) -> dict:
 		for source, rows in records.items()
 		if rows
 	]
-	sources = message.get("sources")
 	warnings = [
-		{"system": source, "code": info.get("status"), "message": info.get("message")}
-		for source, info in (sources.items() if isinstance(sources, dict) else ())
-		if isinstance(info, dict) and info.get("status") not in (None, "ok")
+		{"system": source, "code": info["status"], "message": info.get("message")}
+		for source, info in message["sources"].items()
+		if info["status"] != "ok"
 	]
 	return {"registries": registries, "warnings": warnings}
