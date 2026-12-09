@@ -4722,6 +4722,22 @@ components:
             $ref: '#/components/schemas/ProductMetaSchema'
           type: array
           nullable: true
+        categories:
+          items:
+            maxLength: 140
+            minLength: 1
+            type: string
+          description: 'Loan Type: A2C Term Category ids. Required, at least one.'
+          type: array
+          nullable: true
+        tags:
+          items:
+            maxLength: 140
+            minLength: 1
+            type: string
+          description: A2C Term Tag ids.
+          type: array
+          nullable: true
         products:
           items:
             $ref: '#/components/schemas/SingleProductSchema'
@@ -4793,6 +4809,7 @@ components:
             type: string
           title: Term Ids
           type: array
+          minItems: 1
       required:
       - term_ids
     SetProductTagsRequest:
@@ -7030,11 +7047,28 @@ components:
             $ref: '#/components/schemas/ProductMetaSchema'
           type: array
           nullable: true
+        categories:
+          items:
+            maxLength: 140
+            minLength: 1
+            type: string
+          description: 'Loan Type: A2C Term Category ids. Required, at least one.'
+          type: array
+          minItems: 1
+        tags:
+          items:
+            maxLength: 140
+            minLength: 1
+            type: string
+          description: A2C Term Tag ids.
+          type: array
+          nullable: true
       required:
       - product_name
       - min_interest_rate
       - max_amount
       - tenure_months
+      - categories
   responses:
     400ValidationError:
       description: Request failed validation.
