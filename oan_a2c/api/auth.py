@@ -120,28 +120,6 @@ def _get_user_bank_context(user_id: str) -> dict[str, str | None]:
 	}
 
 
-def refuse_suspended_bank_login(user: str) -> None:
-	"""`oan_auth_on_password_login` hook: a bank's staff cannot sign in while it is Suspended (A2C-573).
-
-	oan_auth_service calls this only once the password has been verified, so
-	BANK_NOT_ACTIVE never tells a caller with a wrong password which accounts
-	exist. It is called for disabled accounts too: suspension also disables the
-	bank's users, and without this they would get the vaguer USER_NOT_ACTIVE.
-	It reads the bank status itself rather than trusting that disable, which
-	misses a user re-enabled by hand or bound to the bank after the suspension.
-
-	Only Suspended is refused, not every non-Active status: a Bank Admin signs
-	in to register the bank and finish KYC while it is In Review.
-	"""
-	# Imported here: only an oan_auth_service that calls this hook defines it.
-	from oan_auth_service.api.utils import LoginRefused
-
-	if not any(role in BANK_ROLES for role in frappe.get_roles(user)):
-		return
-	if _get_user_bank_context(user)["bank_status"] == "Suspended":
-		raise LoginRefused(_("Bank is not in active status."), "BANK_NOT_ACTIVE")
-
-
 def access_token_claims(user: str, roles: list[str]) -> dict:
 	"""`on_access_token_claims` hook: put the user type in every access token.
 

@@ -1,7 +1,12 @@
 # Copyright (c) 2026, OpenAgriNet and Contributors
 # See license.txt
 
-"""A2C-573: the staff of a Suspended bank get BANK_NOT_ACTIVE at login, once the password is right."""
+"""A2C-573: the staff of a Suspended bank get USER_NOT_ACTIVE at login, once the password is right.
+
+Suspending a bank disables its users (A2CParticipatingBank.set_users_enabled), and
+oan_auth_service's login answers a disabled account with the right password with
+403 USER_NOT_ACTIVE (oan_auth_service#47). A wrong password stays the plain 401.
+"""
 
 import json
 import unittest
@@ -9,7 +14,6 @@ import unittest
 import frappe
 import frappe.api
 from oan_auth_service.api.router import ensure_routes_registered
-from oan_auth_service.api.v1 import auth as auth_login_module
 from oan_auth_service.tests.test_router import make_test_request
 from oan_auth_service.tests.utils import cleanup_user, clear_rate_limits, configured_keys, make_user
 
@@ -17,14 +21,6 @@ from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_AGENT_ROLE
 
 PASSWORD = "Original1!"
 WRONG_PASSWORD = "Not-the-password-1"
-
-# CI installs oan_auth_service from its default branch. Until that branch calls
-# oan_auth_on_password_login (oan_auth_service PRs #47 and #48), login cannot
-# return BANK_NOT_ACTIVE; these tests then run on their own once it does.
-_needs_password_login_hook = unittest.skipUnless(
-	hasattr(auth_login_module, "PASSWORD_LOGIN_HOOK"),
-	"the installed oan_auth_service does not call oan_auth_on_password_login yet",
-)
 
 
 def _login(usr: str, pwd: str) -> tuple[int, dict]:
@@ -54,7 +50,7 @@ class TestBankSuspendedLogin(unittest.TestCase):
 			frappe.delete_doc("A2C Participating Bank", bank, force=True, ignore_permissions=True)
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit
 
-	def _bank(self, status: str = "Active"):
+	def _bank(self):
 		suffix = frappe.generate_hash(length=6)
 		bank = frappe.get_doc(
 			{
@@ -65,7 +61,7 @@ class TestBankSuspendedLogin(unittest.TestCase):
 				"ops_name": "Test Ops",
 				"bank_name": f"A2C-573 Bank {suffix}",
 				"bank_code": f"TEST_573_{suffix}",
-				"status": status,
+				"status": "Active",
 				"entity_type": "Commercial Bank",
 				"registered_email": f"a2c573_{suffix}@test.com",
 				"registered_phone": "+251911000573",
@@ -95,37 +91,46 @@ class TestBankSuspendedLogin(unittest.TestCase):
 		frappe.clear_messages()
 		return user
 
-	def _suspend(self, bank):
-		# Through the controller, as the admin API does: it also disables the bank's users.
+	def _set_status(self, bank, status: str):
+		# Through the controller, as the admin API does: it disables or re-enables the bank's users.
 		bank.reload()
-		bank.status = "Suspended"
+		bank.status = status
 		bank.save(ignore_permissions=True)
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit
 		frappe.clear_messages()
 
-	def _assert_bank_not_active(self, status: int, body: dict):
+	def _assert_user_not_active(self, status: int, body: dict):
 		self.assertEqual(status, 403, msg=body)
-		self.assertEqual(body["code"], "BANK_NOT_ACTIVE")
-		self.assertEqual(body["message"], "Bank is not in active status.")
+		self.assertEqual(body["code"], "USER_NOT_ACTIVE")
+		self.assertEqual(body["message"], "User is not in active status.")
 		self.assertNotIn("access_token", json.dumps(body))
 		self.assertNotIn("refresh_token", json.dumps(body))
 
-	@_needs_password_login_hook
-	def test_agent_of_suspended_bank_with_correct_password_gets_bank_not_active(self):
+	def test_agent_of_suspended_bank_with_correct_password_gets_user_not_active(self):
 		bank = self._bank()
 		agent = self._staff(bank)
-		self._suspend(bank)
+		self._set_status(bank, "Suspended")
 
 		with configured_keys():
 			status, body = _login(agent, PASSWORD)
 
-		self._assert_bank_not_active(status, body)
+		self._assert_user_not_active(status, body)
+
+	def test_bank_admin_of_suspended_bank_gets_user_not_active(self):
+		bank = self._bank()
+		admin = self._staff(bank, role=BANK_ADMIN_ROLE)
+		self._set_status(bank, "Suspended")
+
+		with configured_keys():
+			status, body = _login(admin, PASSWORD)
+
+		self._assert_user_not_active(status, body)
 
 	def test_wrong_password_still_gets_the_generic_failure(self):
-		"""Otherwise BANK_NOT_ACTIVE would tell an anonymous caller which accounts exist."""
+		"""Otherwise USER_NOT_ACTIVE would tell an anonymous caller which accounts exist."""
 		bank = self._bank()
 		agent = self._staff(bank)
-		self._suspend(bank)
+		self._set_status(bank, "Suspended")
 
 		with configured_keys():
 			status, body = _login(agent, WRONG_PASSWORD)
@@ -133,50 +138,14 @@ class TestBankSuspendedLogin(unittest.TestCase):
 		self.assertEqual(status, 401, msg=body)
 		self.assertEqual(body["code"], "AUTHENTICATION_ERROR")
 
-	@_needs_password_login_hook
-	def test_agent_re_enabled_by_hand_is_still_refused(self):
-		"""The bank status decides, not only the users being disabled at suspension."""
+	def test_agent_signs_in_again_once_the_bank_is_reactivated(self):
 		bank = self._bank()
 		agent = self._staff(bank)
-		self._suspend(bank)
-		frappe.db.set_value("User", agent, "enabled", 1)
-		frappe.db.commit()  # nosemgrep: frappe-manual-commit
-
-		with configured_keys():
-			status, body = _login(agent, PASSWORD)
-
-		self._assert_bank_not_active(status, body)
-
-	@_needs_password_login_hook
-	def test_bank_admin_of_suspended_bank_gets_bank_not_active(self):
-		bank = self._bank()
-		admin = self._staff(bank, role=BANK_ADMIN_ROLE)
-		self._suspend(bank)
-
-		with configured_keys():
-			status, body = _login(admin, PASSWORD)
-
-		self._assert_bank_not_active(status, body)
-
-	def test_staff_of_active_bank_sign_in(self):
-		agent = self._staff(self._bank())
+		self._set_status(bank, "Suspended")
+		self._set_status(bank, "Active")
 
 		with configured_keys():
 			status, body = _login(agent, PASSWORD)
 
 		self.assertEqual(status, 200, msg=body)
 		self.assertIn("access_token", body["data"])
-
-	def test_bank_admin_of_bank_in_review_signs_in(self):
-		"""A Bank Admin finishes KYC while the bank is In Review, so only Suspended is refused."""
-		admin = self._staff(self._bank(status="In Review"), role=BANK_ADMIN_ROLE)
-
-		with configured_keys():
-			status, body = _login(admin, PASSWORD)
-
-		self.assertEqual(status, 200, msg=body)
-
-	def test_hook_is_registered(self):
-		self.assertIn(
-			"oan_a2c.api.auth.refuse_suspended_bank_login", frappe.get_hooks("oan_auth_on_password_login")
-		)
