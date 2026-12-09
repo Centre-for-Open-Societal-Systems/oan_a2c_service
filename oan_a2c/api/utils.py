@@ -109,6 +109,19 @@ class PasswordChangeRequired(frappe.AuthenticationError):
 	"""
 
 
+class FieldValidationError(frappe.ValidationError):
+	"""A ValidationError that names the request field it is about.
+
+	handle_api_errors returns it as a 400 whose ``details`` maps ``field`` to the
+	message -- the same shape as a schema (pydantic) failure -- so a client can show
+	the message under the input that caused it instead of a bare error.
+	"""
+
+	def __init__(self, message: str, field: str):
+		super().__init__(message)
+		self.field = field
+
+
 def validate_password_complexity(value: str) -> str:
 	"""Shared password rule: at least one letter, one digit and one symbol.
 
@@ -800,6 +813,11 @@ def handle_api_errors(func):
 			frappe.local.message_log = []
 			frappe.response["http_status_code"] = 400
 			return error_response(message="Validation failed", code="VALIDATION_ERROR", details=errors)
+		except FieldValidationError as e:
+			# Must precede the ValidationError branch below — this subclasses it.
+			frappe.local.message_log = []
+			frappe.response["http_status_code"] = 400
+			return error_response(str(e), "VALIDATION_ERROR", details={e.field: str(e)})
 		except frappe.DoesNotExistError as e:
 			error_msg = get_error_message(e, "Resource not found")
 			frappe.local.message_log = []

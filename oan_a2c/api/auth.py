@@ -16,6 +16,7 @@ from oan_a2c.a2c_marketplace.roles import (
 )
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
+	FieldValidationError,
 	handle_api_errors,
 	success_response,
 	validate_password_complexity,
@@ -248,12 +249,36 @@ def _resolve_language(value):
 	if code and frappe.db.exists("Language", code):
 		return code
 
-	frappe.throw(
+	raise FieldValidationError(
 		_(
 			"Unsupported language '{0}'. Provide a valid language code (e.g. 'en', 'am', 'sw') or name."
 		).format(raw),
-		frappe.ValidationError,
+		field="language",
 	)
+
+
+def _phone_in_use() -> FieldValidationError:
+	return FieldValidationError(
+		_("This phone number is already used by another account."), field="phone_number"
+	)
+
+
+def _resolve_phone_number(value: str, user) -> str:
+	"""Validate a new profile phone number and return it in E.164.
+
+	User.mobile_no is a unique column. Without the check below a number held by
+	another account reaches user.save() as a UniqueValidationError whose message is
+	only the doctype -- "User" -- on Postgres (Frappe adds "Mobile No must be unique"
+	on MariaDB alone), which is the bare error A2C-569 reported.
+	"""
+	try:
+		phone_number = validate_mobile(value)
+	except frappe.ValidationError as e:
+		raise FieldValidationError(str(e), field="phone_number") from e
+
+	if frappe.db.exists("User", {"mobile_no": phone_number, "name": ("!=", user.name)}):
+		raise _phone_in_use()
+	return phone_number
 
 
 def _user_owned_file(file_url: str | None, user: str) -> str | None:
@@ -306,7 +331,7 @@ def update_profile(
 		# Only a changed number is validated: clients resend the stored value on every
 		# save, and a legacy number must not block an unrelated name/language edit.
 		if phone_number and phone_number != user.mobile_no:
-			phone_number = validate_mobile(phone_number)
+			phone_number = _resolve_phone_number(phone_number, user)
 		user.mobile_no = phone_number
 	if language is not None:
 		user.language = _resolve_language(language)
@@ -330,7 +355,15 @@ def update_profile(
 	# access to the User DocType is a security risk. By ignoring permissions here,
 	# we securely allow users to update ONLY their own specific allowed profile
 	# fields (name, phone, language, photo) without granting them raw table permissions.
-	user.save(ignore_permissions=True)
+	# Savepoint: on Postgres a failed write aborts the whole transaction.
+	frappe.db.savepoint("a2c_update_profile")
+	try:
+		user.save(ignore_permissions=True)
+	except frappe.UniqueValidationError as e:
+		# Another request took the number between the check above and this save.
+		# mobile_no is the only unique field this endpoint writes.
+		frappe.db.rollback(save_point="a2c_update_profile")
+		raise _phone_in_use() from e
 
 	return get_user_profile()
 
