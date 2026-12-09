@@ -796,6 +796,10 @@ def handle_api_errors(func):
 			if getattr(frappe.local, "response", None) and frappe.local.response.get("type") == "download":
 				return res
 
+			# Pass through error envelopes returned by a delegated @handle_api_errors handler
+			if isinstance(res, dict) and res.get("status") == "error":
+				return res
+
 			message = "Success"
 			pagination = None
 			meta = None

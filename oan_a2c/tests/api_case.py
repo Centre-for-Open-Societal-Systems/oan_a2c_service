@@ -57,3 +57,40 @@ class ApiTestCase(IntegrationTestCase):
 				}
 			).insert(ignore_permissions=True)
 		return email
+
+
+def composite_message(fayda, given_name, surname, phone, kebele="Ambo Kebele", **extra_sections):
+	"""A composite `farmer-profile` message with the farmer record fields A2C reads."""
+	return {
+		"sources": {"farmer": {"status": "ok"}},
+		"data": {
+			"farmer": {
+				"record": {
+					"farmer_personal_details": {
+						"member_identifier": [
+							{"identifier_type": "UIN", "identifier_value": fayda},
+							{"identifier_type": "FARMER_ID", "identifier_value": f"FR-{fayda}"},
+						],
+						"demographic_info": {
+							"name": {"given_name": given_name, "second_name": "", "surname": surname},
+							"sex": "male",
+							"birth_date": "1990-01-01",
+							"phone_number": [phone],
+						},
+						"marital_status": "single",
+						"education_level": "primary",
+					},
+					"family_details": {"group_size": 4},
+					"farm_details": [
+						{
+							"land_tenure": "owned",
+							"land_size": 2,
+							"measurement": "hectare",
+							"place": {"name": kebele},
+						}
+					],
+					**extra_sections,
+				}
+			}
+		},
+	}

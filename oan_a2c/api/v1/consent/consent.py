@@ -1,4 +1,5 @@
 import base64
+import binascii
 import json
 
 import frappe
@@ -47,6 +48,15 @@ class VerifyOTPSchema(BaseModel):
 class ResendOTPSchema(BaseModel):
 	lead_id: str | None = None
 	consent_request: str = Field(..., min_length=1)
+
+
+class UploadEvidenceSchema(BaseModel):
+	lead_id: str | None = None
+	consent_request: str = Field(..., min_length=1)
+	filename: str = Field(..., min_length=1)
+	content_base64: str = Field(..., min_length=1)
+	# "signed_form" or "other": the Consent Manager rejects anything else.
+	kind: str = "signed_form"
 
 
 class SubmitConsentSchema(BaseModel):
@@ -391,7 +401,7 @@ def request_otp(**kwargs):
 @handle_api_errors
 def verify_otp(**kwargs):
 	"""Verify the farmer's OTP; a correct code grants the consent in the Consent
-	Manager. → client.verify_otp"""
+	Manager, so the request becomes Approved. → client.verify_otp"""
 	lead_id = kwargs.get("lead_id")
 	otp_code = kwargs.get("otp_code")
 	consent_request = kwargs.get("consent_request")
@@ -416,13 +426,13 @@ def verify_otp(**kwargs):
 		}
 	).insert(ignore_permissions=True)
 
-	# The consent now exists upstream; the farmer data is fetched against it in
-	# submit_consent, which moves the request to Approved.
+	# The consent is granted upstream, so it is Approved here too. The farmer data
+	# is fetched against it in submit_consent, which records data_fetched_at.
 	frappe.db.set_value(
 		"A2C Consent Request",
 		consent_request,
 		{
-			"status": "OTP Verified",
+			"status": "Approved",
 			"otp_verified_at": now_datetime(),
 			"openg2p_consent_id": consent["consent_id"],
 			"validity_from": (consent.get("valid_from") or "")[:10] or None,
@@ -436,9 +446,11 @@ def verify_otp(**kwargs):
 			"consent_request": consent_request,
 			"transaction_id": cr_doc.otp_transaction_id,
 			"openg2p_consent_id": consent["consent_id"],
-			"status": "OTP Verified",
+			"status": "Approved",
+			"validity_from": (consent.get("valid_from") or "")[:10] or None,
+			"validity_to": (consent.get("valid_until") or "")[:10] or None,
 		},
-		message="OTP verified successfully. Proceed to submit consent.",
+		message="Consent approved. Proceed to fetch the farmer's data.",
 	)
 
 
@@ -469,12 +481,65 @@ def resend_otp(**kwargs):
 	)
 
 
+_EVIDENCE_TYPES = (
+	((".pdf",), b"%PDF-", "application/pdf"),
+	((".jpg", ".jpeg"), b"\xff\xd8\xff", "image/jpeg"),
+	((".png",), b"\x89PNG\r\n\x1a\n", "image/png"),
+)
+
+
+def _decode_evidence(filename: str, content_base64: str) -> tuple[bytes, str]:
+	b64_data = content_base64.split(",", 1)[1] if "," in content_base64 else content_base64
+	b64_data = b64_data.replace("-", "+").replace("_", "/")
+	b64_data += "=" * (-len(b64_data) % 4)
+	try:
+		file_content = base64.b64decode(b64_data, validate=True)
+	except (binascii.Error, ValueError):
+		frappe.throw(_("Invalid base64 content."), frappe.ValidationError)
+
+	if len(file_content) > 10 * 1024 * 1024:
+		frappe.throw(_("Evidence file exceeds the 10 MB maximum size."), frappe.ValidationError)
+
+	lower_name = str(filename).lower()
+	for extensions, magic, content_type in _EVIDENCE_TYPES:
+		if lower_name.endswith(extensions) and file_content.startswith(magic):
+			return file_content, content_type
+
+	frappe.throw(_("Evidence file must be a PDF, JPEG, or PNG."), frappe.ValidationError)
+
+
+# 4b ──────────────────────────────────────────────────────────────────────────
+@validate_request(UploadEvidenceSchema)
+@handle_api_errors
+@rate_limit_per_user(limit=5, window=60)
+def upload_evidence(**kwargs):
+	"""Attach the signed form (PDF, JPEG or PNG) to the pending consent request as evidence
+	at the Consent Manager. → client.upload_evidence"""
+	consent_request = kwargs["consent_request"]
+	frappe.has_permission("A2C Consent Request", "write", doc=consent_request, throw=True)
+	cr_doc = _lock_consent_request(consent_request, "Pending OTP")
+	lead_id = _lead_for_consent_request(cr_doc, kwargs.get("lead_id"))
+	if lead_id:
+		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		_refuse_rejected_lead(lead_id)
+
+	file_content, content_type = _decode_evidence(kwargs["filename"], kwargs["content_base64"])
+	evidence = OpenG2PClient().upload_evidence(
+		cr_doc.otp_transaction_id,
+		kwargs["filename"],
+		file_content,
+		content_type,
+		kwargs["kind"],
+	)
+	return success_response(data=evidence, message="Evidence uploaded.")
+
+
 # 5 ───────────────────────────────────────────────────────────────────────────
 @validate_request(SubmitConsentSchema)
 @handle_api_errors
 def submit_consent(**kwargs):
-	"""Fetch the farmer's registry data against the granted consent, save it to the
-	lead / farmer profile, and mark the consent Approved. → client.fetch_beneficiary360"""
+	"""Fetch the farmer's registry data against the approved consent and save it to
+	the lead / farmer profile. → client.fetch_farmer_profile"""
 	lead_id = kwargs.get("lead_id")
 	consent_request = kwargs.get("consent_request")
 	consent_form_filename = kwargs.get("consent_form_filename")
@@ -482,9 +547,11 @@ def submit_consent(**kwargs):
 
 	frappe.has_permission("A2C Consent Request", "write", doc=consent_request, throw=True)
 
-	# 1. Idempotency Check (Pessimistic lock row first to check status safely)
-	status = frappe.db.get_value("A2C Consent Request", consent_request, "status", for_update=True)
-	if not status:
+	# 1. Idempotency Check (Pessimistic lock row first to check state safely)
+	row = frappe.db.get_value(
+		"A2C Consent Request", consent_request, ["name", "data_fetched_at"], for_update=True
+	)
+	if not row:
 		frappe.throw(
 			_("A2C Consent Request '{0}' not found.").format(consent_request), frappe.DoesNotExistError
 		)
@@ -498,22 +565,23 @@ def submit_consent(**kwargs):
 		# Also on the replay path: its response carries the farmer's name.
 		_refuse_rejected_lead(lead_id)
 
-	if status == "Approved":
+	if row[1]:
 		cr_doc = frappe.get_doc("A2C Consent Request", consent_request)
 		return success_response(
 			data={
 				"lead_id": lead_id,
 				"consent_request": cr_doc.name,
-				"status": "Approved",
+				"status": cr_doc.status,
 				"openg2p_consent_id": cr_doc.openg2p_consent_id,
 				"consent_receipt": cr_doc.consent_receipt,
+				"data_fetched_at": cr_doc.data_fetched_at,
 				"farmer_preview": _get_farmer_preview_from_lead(lead_id) if lead_id else {},
 			},
-			message="Consent already submitted and approved.",
+			message="Farmer data was already fetched under this consent.",
 		)
 
-	# 2. Retrieve the locked, OTP-verified request
-	cr_doc = _lock_consent_request(consent_request, "OTP Verified")
+	# 2. Retrieve the locked, approved request
+	cr_doc = _lock_consent_request(consent_request, "Approved")
 	if not cr_doc.openg2p_consent_id:
 		frappe.throw(_("Consent request '{0}' has no granted consent.").format(consent_request))
 
@@ -563,30 +631,13 @@ def submit_consent(**kwargs):
 		cr_doc.consent_type = kwargs.get("consent_type")
 		cr_doc.save(ignore_permissions=False)
 
-		# Aggregation Layer call — the farmer's registry data under the granted consent.
-		record = OpenG2PClient().fetch_beneficiary360(cr_doc.farmer_fayda_id, cr_doc.openg2p_consent_id)
+		# Composite call — the farmer's registry data under the granted consent.
+		record = OpenG2PClient().fetch_farmer_profile(cr_doc.farmer_fayda_id, cr_doc.openg2p_consent_id)
 		profile_fields = extract_profile_fields(record)
-		if not profile_fields.get("first_name"):
-			frappe.throw(
-				_("No farmer registry data was returned for Fayda ID '{0}'.").format(cr_doc.farmer_fayda_id),
-				frappe.DoesNotExistError,
-			)
 		full_name = f"{profile_fields['first_name']} {profile_fields.get('last_name', '')}".strip()
 
-		# A registry that failed or timed out is reported, not fatal: keep what came back.
-		warnings = (record.get("meta") or {}).get("warnings") or []
-		if warnings:
-			frappe.get_doc(
-				{
-					"doctype": "Comment",
-					"comment_type": "Info",
-					"reference_doctype": "A2C Consent Request",
-					"reference_name": consent_request,
-					"content": f"Aggregation Layer warnings: {frappe.as_json(warnings)}",
-				}
-			).insert(ignore_permissions=True)
-
-		frappe.db.set_value("A2C Consent Request", consent_request, "status", "Approved")
+		data_fetched_at = now_datetime()
+		frappe.db.set_value("A2C Consent Request", consent_request, "data_fetched_at", data_fetched_at)
 
 		# Route the data through the same queued path the consent webhook uses, so
 		# process_consent_data stays the single writer of A2C Farmer Profile.
@@ -596,7 +647,7 @@ def submit_consent(**kwargs):
 		# its own transaction only after this one commits, so it sees the committed
 		# status and its rollback/commit can never corrupt this request.
 		consent_payload = {
-			"source": "aggregation_layer",
+			"source": "agri_composite",
 			"event_type": "WEBSUB_INDIVIDUAL_UPDATED",
 			"published_at": to_tz_aware_iso(now_datetime()),
 			"consent": {
@@ -642,8 +693,8 @@ def submit_consent(**kwargs):
 				frappe.logger().warning(f"Could not save farmer fields to lead {lead_id}: {e}")
 
 	except Exception as e:
-		# The consent stays granted upstream and the request stays "OTP Verified",
-		# so calling submit_consent again simply re-fetches the data.
+		# The consent stays granted upstream and the request stays Approved with no
+		# data_fetched_at, so calling submit_consent again simply re-fetches the data.
 		frappe.db.rollback(save_point="before_submit")
 		frappe.log_error(frappe.get_traceback(), f"Consent submission failed: {e!s}")
 		raise e
@@ -655,9 +706,10 @@ def submit_consent(**kwargs):
 			"status": "Approved",
 			"openg2p_consent_id": cr_doc.openg2p_consent_id,
 			"consent_receipt": receipt.get("signature") if receipt else None,
+			"data_fetched_at": data_fetched_at,
 			"farmer_preview": farmer_preview,
 		},
-		message="Consent submitted and approved successfully.",
+		message="Farmer data fetched under the approved consent.",
 	)
 
 
@@ -686,4 +738,89 @@ def get_consent_allowed_fields(**kwargs):
 			for i, (controller, scope) in enumerate(scopes, start=1)
 		],
 		message="Allowed data fields retrieved successfully.",
+	)
+
+
+# ─── Consent request resource ─────────────────────────────────────────────────
+# These routes follow the Consent Manager's own path for a consent request:
+#
+#   POST /v1/consent/requests                      → POST /consent-requests
+#   POST /v1/consent/requests/{id}/verify-otp      → POST /consent-requests/{id}/verify-otp
+#   POST /v1/consent/requests/{id}/resend-otp      → POST /consent-requests/{id}/resend-otp
+#   POST /v1/consent/requests/{id}/farmer-data     → composite farmer-profile query
+#   POST /v1/consent/requests/{id}/evidence        → POST /consent-requests/{id}/evidence
+#   GET  /v1/consent/requests/{id}
+#
+# The older /v1/consent/otp* routes stay as they are and run the same functions.
+
+
+def _from_path(kwargs):
+	"""The path's consent request id, which a body field must not override."""
+	kwargs["consent_request"] = kwargs.pop("consentRequestId", None) or kwargs.get("consent_request")
+	return kwargs
+
+
+@handle_api_errors
+def create_consent_request(**kwargs):
+	"""Open a consent request; the Consent Manager sends the farmer an OTP.
+
+	Before the restructure this route submitted an already-verified request, with
+	`consent_request` in the body and no `fayda_id`. That body still gets the old
+	behaviour, so clients built against it keep working.
+	"""
+	if kwargs.get("consent_request") and not kwargs.get("fayda_id"):
+		return submit_consent(**kwargs)
+	return request_otp(**kwargs)
+
+
+@handle_api_errors
+def verify_consent_otp(**kwargs):
+	return verify_otp(**_from_path(kwargs))
+
+
+@handle_api_errors
+def resend_consent_otp(**kwargs):
+	return resend_otp(**_from_path(kwargs))
+
+
+@handle_api_errors
+def upload_consent_evidence(**kwargs):
+	return upload_evidence(**_from_path(kwargs))
+
+
+@handle_api_errors
+def fetch_consent_farmer_data(**kwargs):
+	return submit_consent(**_from_path(kwargs))
+
+
+@handle_api_errors
+def get_consent_request(**kwargs):
+	"""The consent request's state, so a client can resume the flow at the right step."""
+	consent_request = _from_path(kwargs)["consent_request"]
+	frappe.has_permission("A2C Consent Request", "read", doc=consent_request, throw=True)
+	cr_doc = frappe.get_doc("A2C Consent Request", consent_request)
+
+	if cr_doc.status == "Pending OTP":
+		next_step = "verify_otp"
+	elif cr_doc.status == "Approved" and not cr_doc.data_fetched_at:
+		next_step = "fetch_farmer_data"
+	else:
+		next_step = None
+
+	return success_response(
+		data={
+			"consent_request": cr_doc.name,
+			"status": cr_doc.status,
+			"next_step": next_step,
+			"lead_id": _lead_for_consent_request(cr_doc),
+			"purpose": cr_doc.purpose,
+			"data_scopes": [row.field_value for row in cr_doc.requested_data_fields],
+			"openg2p_consent_id": cr_doc.openg2p_consent_id,
+			"validity_from": cr_doc.validity_from,
+			"validity_to": cr_doc.validity_to,
+			"otp_verified_at": cr_doc.otp_verified_at,
+			"data_fetched_at": cr_doc.data_fetched_at,
+			"consent_receipt": cr_doc.consent_receipt,
+		},
+		message="Consent request retrieved successfully.",
 	)

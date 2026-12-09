@@ -354,7 +354,7 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 			frappe.db.get_value(
 				"A2C Consent Request",
 				consent_id,
-				["status", "otp_verified_at", "farmer_fayda_id"],
+				["status", "otp_verified_at", "data_fetched_at", "farmer_fayda_id"],
 				as_dict=True,
 			)
 			or {}
@@ -363,6 +363,8 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 			"name": consent_id,
 			"status": consent_doc_data.get("status"),
 			"otp_verified": bool(consent_doc_data.get("otp_verified_at")),
+			# Approved means granted; this says whether the farmer's data was also fetched.
+			"data_fetched": bool(consent_doc_data.get("data_fetched_at")),
 			"farmer_fayda_id": consent_doc_data.get("farmer_fayda_id"),
 		}
 		if include_consent_data:

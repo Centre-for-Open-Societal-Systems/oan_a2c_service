@@ -64,7 +64,6 @@ CONSENT_OUTCOME = {
 	"Approved": APPROVED,
 	"Draft": PENDING,
 	"Pending OTP": PENDING,
-	"OTP Verified": PENDING,
 	"Rejected": DECLINED,
 	"Failed": DECLINED,
 }

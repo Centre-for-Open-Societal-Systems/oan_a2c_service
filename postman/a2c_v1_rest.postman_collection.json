@@ -4187,7 +4187,7 @@
                   "listen": "test",
                   "script": {
                     "exec": [
-                      "// Envelope data: { lead_id, consent_request, transaction_id, status: 'OTP Verified' }",
+                      "// Envelope data: { lead_id, consent_request, transaction_id, openg2p_consent_id, status: 'Approved' }",
                       "var resp = pm.response.json();",
                       "var env = (resp && typeof resp.message === 'object' && resp.message !== null) ? resp.message : resp;",
                       "var data = env.data || {};",

@@ -3105,7 +3105,7 @@ Creates an `A2C Consent Request` in `Pending OTP` status and requests OpenG2P / 
 
 **POST** `/v1/consent/otp/verify`
 
-Verifies the one-time password provided by the farmer against OpenG2P and transitions the consent request to `OTP Verified`.
+Verifies the one-time password provided by the farmer against OpenG2P and approves the consent request (`Approved`): the Consent Manager grants the consent at this point. The farmer data is fetched in the next step.
 
 #### Expected Request Body
 
@@ -3135,7 +3135,7 @@ Verifies the one-time password provided by the farmer against OpenG2P and transi
     "lead_id": "LEAD-2026-0001",
     "consent_request": "CONREQ-2026-0001",
     "transaction_id": "TXN-ABC-123",
-    "status": "OTP Verified"
+    "status": "Approved"
   }
 }
 ```
