@@ -1,9 +1,9 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 import frappe
 from frappe import _
 from oan_auth_service.api.utils import rate_limit_per_user, validate_mobile
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
 from oan_a2c.a2c_marketplace.farmer_identity import get_own_fayda_id
 from oan_a2c.a2c_marketplace.roles import (
@@ -27,14 +27,29 @@ from oan_a2c.api.utils import (
 me_route = prefixed("/api/v1/me")
 
 
+def _blank_gender_is_required(value):
+	# A blank gender used to fail the Literal check with "Input should be 'Male', ...".
+	if isinstance(value, str):
+		value = value.strip()
+		if not value:
+			raise ValueError("Gender is required")
+	return value
+
+
 class UpdateProfileSchema(BaseModel):
+	"""PATCH body. A field left out means "unchanged".
+
+	Sending a field empty is refused for full_name and gender (everyone) and for
+	phone_number and language (everyone but farmers, see update_profile).
+	"""
+
 	# Checked only when sent. The UI sends it on every save, so a stored name that
 	# breaks the rule has to be fixed before anything else on the profile is saved.
 	full_name: PersonName | None = Field(default=None)
 	phone_number: str | None = Field(default=None)
 	language: str | None = Field(default=None)
 	user_image: str | None = Field(default=None)
-	gender: (
+	gender: Annotated[
 		Literal[
 			"Male",
 			"Female",
@@ -44,8 +59,9 @@ class UpdateProfileSchema(BaseModel):
 			"Non-Conforming",
 			"Prefer not to say",
 		]
-		| None
-	) = Field(default=None)
+		| None,
+		BeforeValidator(_blank_gender_is_required),
+	] = Field(default=None)
 
 
 class ChangePasswordSchema(BaseModel):
@@ -309,6 +325,33 @@ def _resolve_phone_number(value: str, user) -> str:
 	return phone_number
 
 
+# Marked * on the Settings & Profile form. Full Name and Gender are refused blank by
+# UpdateProfileSchema for everyone.
+_REQUIRED_PROFILE_FIELDS = {
+	"phone_number": "Phone Number is required",
+	"language": "Language is required",
+}
+
+
+def _refuse_clearing_required_fields(user, **values) -> None:
+	"""Refuse a required profile field sent empty (A2C-567: blank "*" fields were saved).
+
+	Only a field that is sent is checked: one left out stays unchanged, so an avatar-only
+	update from a user with no stored phone still works. Farmers are exempt: their
+	details come from the farmer registry, can be legitimately blank, and the UI shows
+	their profile read-only.
+	"""
+	if _classify_user_type(frappe.get_roles(user.name)) == "farmer":
+		return
+	errors = {
+		field: _(_REQUIRED_PROFILE_FIELDS[field])
+		for field, value in values.items()
+		if value is not None and not value.strip()
+	}
+	if errors:
+		raise FieldValidationError(errors=errors)
+
+
 def _user_owned_file(file_url: str | None, user: str) -> str | None:
 	"""File name if `user` uploaded it, else None.
 
@@ -350,6 +393,7 @@ def update_profile(
 		frappe.throw(_("Not permitted"), frappe.AuthenticationError)
 
 	user = frappe.get_doc("User", frappe.session.user)
+	_refuse_clearing_required_fields(user, phone_number=phone_number, language=language)
 
 	if full_name is not None:
 		# Already trimmed and checked by UpdateProfileSchema (validate_person_name).
