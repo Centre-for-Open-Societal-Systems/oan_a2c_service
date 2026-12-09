@@ -298,9 +298,11 @@ before_request = ["oan_a2c.api.router.ensure_routes_registered"]
 
 # JWT validation, login, refresh and password flows live in oan_auth_service.
 # Adds user type and bank binding to its GET /api/v1/auth/me response, and the
-# user type to every access token.
+# user type to every access token, and refuses a password login (BANK_NOT_ACTIVE)
+# by the staff of a Suspended bank.
 on_user_profile = ["oan_a2c.api.auth.on_user_profile"]
 on_access_token_claims = ["oan_a2c.api.auth.access_token_claims"]
+oan_auth_on_password_login = ["oan_a2c.api.auth.refuse_suspended_bank_login"]
 
 # Scopes oan_auth_service's /v1/admin/* endpoints (users, roles, permissions) to the roles and
 # doctypes named "A2C" or "A2C <...>". Without it those endpoints answer 400.
