@@ -23,7 +23,13 @@ from oan_a2c.a2c_marketplace.permissions import (
 	role_grants,
 )
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_AGENT_ROLE, BANK_APPLICANT_ROLE
-from oan_a2c.api.auth import _phone_in_use, _resolve_gender, _resolve_language
+from oan_a2c.api.auth import (
+	_phone_in_use,
+	_resolve_gender,
+	_resolve_language,
+	account_email,
+	account_phone,
+)
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
 	FieldValidationError,
@@ -132,8 +138,43 @@ _WEBSITE = _org_text(
 	required=False,
 	min_length=None,
 	pattern=WEBSITE_REGEX,
-	pattern_message="Website must be a valid URL, e.g. https://www.example.com.",
+	# Same text as the registration form shows before submitting (A2C-596).
+	pattern_message="Enter a valid website, e.g. https://www.example.com.",
 )
+
+# "4-6" with an en dash, as the form shows it. chr() keeps the character out of the
+# source, where ruff (RUF001) would flag it.
+POSTAL_CODE_MESSAGE = (
+	f"Postal code must be {POSTAL_CODE_MIN_LENGTH}{chr(0x2013)}{POSTAL_CODE_MAX_LENGTH} digits."
+)
+
+
+def _postal_code(*, allow_none: bool) -> BeforeValidator:
+	"""Postal code rule with a plain message (A2C-596): ASCII digits only, 4 to 6 of them.
+
+	Replaces the Field pattern/length checks, whose message was pydantic's own
+	("String should match pattern '^\\d{4,6}$'"). Surrounding spaces are trimmed and
+	the trimmed value is saved. Missing, null or blank is "Postal code is required.",
+	except that on the profile update None means "not sent, unchanged".
+	"""
+
+	def check(value):
+		if value is None:
+			if allow_none:
+				return None
+			raise ValueError("Postal code is required.")
+		if not isinstance(value, str):
+			raise ValueError(POSTAL_CODE_MESSAGE)
+		text = value.strip()
+		if not text:
+			raise ValueError("Postal code is required.")
+		# ASCII: \d alone would also take other scripts' digits.
+		if not re.fullmatch(POSTAL_CODE_REGEX, text, flags=re.ASCII):
+			raise ValueError(POSTAL_CODE_MESSAGE)
+		return text
+
+	return BeforeValidator(check)
+
 
 # Registration: the required fields refuse missing/null. Profile update: None means
 # "not sent, unchanged", so every field lets it through.
@@ -158,12 +199,9 @@ class RegisterBankSchema(BaseModel):
 	registered_zone: str | None = Field(None, max_length=140)
 	registered_region: str = Field(..., min_length=2, max_length=140)
 	registered_country: str = Field(..., min_length=2, max_length=140)
-	registered_postal_code: str = Field(
-		...,
-		min_length=POSTAL_CODE_MIN_LENGTH,
-		max_length=POSTAL_CODE_MAX_LENGTH,
-		pattern=POSTAL_CODE_REGEX,
-	)
+	registered_postal_code: Annotated[str, _postal_code(allow_none=False)] = _required_on_register()
+	# Work email and phone: register_bank requires them to equal the caller's account
+	# email and mobile number (A2C-596).
 	registered_email: SafeEmail
 	registered_phone: RequiredPhone
 	website: Annotated[str | None, _WEBSITE_INPUT, _WEBSITE] = None
@@ -182,12 +220,7 @@ class UpdateBankProfileSchema(BaseModel):
 	registered_zone: str | None = Field(None, max_length=140)
 	registered_region: str | None = Field(None, max_length=140)
 	registered_country: str | None = Field(None, max_length=140)
-	registered_postal_code: str | None = Field(
-		None,
-		min_length=POSTAL_CODE_MIN_LENGTH,
-		max_length=POSTAL_CODE_MAX_LENGTH,
-		pattern=POSTAL_CODE_REGEX,
-	)
+	registered_postal_code: Annotated[str | None, _postal_code(allow_none=True)] = None
 	registered_email: SafeEmail | None = None
 	registered_phone: RequiredPhone | None = None
 	logo: str | None = Field(None, max_length=255)
@@ -355,6 +388,36 @@ def normalize_tin(tin: str) -> str:
 	return re.sub(r"[^A-Z0-9]", "", str(tin).upper())
 
 
+WORK_EMAIL_MISMATCH_MESSAGE = "Work email must match your account email."
+PHONE_MISMATCH_MESSAGE = "Phone number must match your account phone number."
+
+
+def _contact_from_account(user: str, email: str | None, phone: str) -> tuple[str | None, str]:
+	"""Work email and phone for the bank, checked against the caller's account (A2C-596).
+
+	The registration form fills both in from the account and does not let the Bank
+	Admin change them, so a different value means the request did not come from that
+	form: it is refused with a field error rather than saved. The account's values are
+	returned, so the bank keeps them in the account's form (lower-case email, E.164).
+
+	A value the account does not have (a user who signed up with only a phone number,
+	or only an email) cannot be compared, so the submitted one is kept.
+	"""
+	user_doc = frappe.get_doc("User", user)
+	own_email = account_email(user_doc)
+	own_phone = account_phone(user_doc)
+
+	errors = {}
+	if own_email and (email or "").strip().lower() != own_email:
+		errors["registered_email"] = WORK_EMAIL_MISMATCH_MESSAGE
+	if own_phone and phone != own_phone:
+		errors["registered_phone"] = PHONE_MISMATCH_MESSAGE
+	if errors:
+		raise FieldValidationError(errors=errors)
+
+	return own_email or email, own_phone or phone
+
+
 @validate_request(RegisterBankSchema)
 @handle_api_errors
 @require_permission("A2C Participating Bank", "create")
@@ -371,6 +434,10 @@ def register_bank(**kwargs):
 
 	if frappe.db.exists("User Permission", {"user": user, "allow": "A2C Participating Bank"}):
 		frappe.throw(_("User is already associated with an organization."))
+
+	registered_email, registered_phone = _contact_from_account(
+		user, kwargs.get("registered_email"), kwargs.get("registered_phone")
+	)
 
 	bank_code = normalize_tin(kwargs.get("bank_code"))
 
@@ -412,8 +479,8 @@ def register_bank(**kwargs):
 				"registered_region": kwargs.get("registered_region"),
 				"registered_country": kwargs.get("registered_country"),
 				"registered_postal_code": kwargs.get("registered_postal_code"),
-				"registered_email": kwargs.get("registered_email"),
-				"registered_phone": kwargs.get("registered_phone"),
+				"registered_email": registered_email,
+				"registered_phone": registered_phone,
 				"website": kwargs.get("website"),
 				"status": "In Review",
 			}
