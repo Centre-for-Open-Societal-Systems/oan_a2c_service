@@ -1,11 +1,14 @@
 import re
+from typing import Annotated
 
 import frappe
 from frappe import _
 from oan_auth_service.api.utils import rate_limit_per_user, require_permission
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, field_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import (
+	ORG_TEXT_MAX_LENGTH,
+	ORG_TEXT_MIN_LENGTH,
 	POSTAL_CODE_MAX_LENGTH,
 	POSTAL_CODE_MIN_LENGTH,
 	POSTAL_CODE_REGEX,
@@ -58,11 +61,98 @@ def assert_can_assign(role: str) -> str:
 	return role
 
 
+def _org_text(
+	label: str,
+	*,
+	required: bool,
+	min_length: int | None = ORG_TEXT_MIN_LENGTH,
+	pattern: str | None = None,
+	pattern_message: str | None = None,
+) -> AfterValidator:
+	"""Length rule for the bank's organisation text fields (A2C-595).
+
+	The value is trimmed first and the trimmed value is what gets saved, so a value
+	made only of spaces counts as empty. Empty is refused for a required field
+	("is required") and kept as "" for an optional one, which on the profile update
+	clears the field. None is left alone: on the profile update it means the field
+	was not sent and stays unchanged.
+	"""
+
+	def check(value: str | None) -> str | None:
+		if value is None:
+			return None
+		text = value.strip()
+		if not text:
+			if required:
+				raise ValueError(f"{label} is required.")
+			return ""
+		if min_length and not min_length <= len(text) <= ORG_TEXT_MAX_LENGTH:
+			raise ValueError(f"{label} must be {min_length}-{ORG_TEXT_MAX_LENGTH} characters.")
+		if len(text) > ORG_TEXT_MAX_LENGTH:
+			raise ValueError(f"{label} must be at most {ORG_TEXT_MAX_LENGTH} characters.")
+		if pattern and not re.fullmatch(pattern, text):
+			raise ValueError(pattern_message)
+		return text
+
+	return AfterValidator(check)
+
+
+def _org_text_input(label: str, *, allow_none: bool) -> BeforeValidator:
+	"""Type check for the same fields, run before pydantic's own, so a missing, null
+	or non-text value gets "{label} is required." / "{label} must be text." rather
+	than pydantic's "Field required" / "Input should be a valid string".
+
+	For a missing field to reach this, the field needs a None default validated
+	with validate_default=True (see _required_on_register).
+	"""
+
+	def check(value):
+		if value is None:
+			if allow_none:
+				return None
+			raise ValueError(f"{label} is required.")
+		if not isinstance(value, str):
+			raise ValueError(f"{label} must be text.")
+		return value
+
+	return BeforeValidator(check)
+
+
+def _required_on_register():
+	# Missing is validated like null, so it gets the field's own "is required."
+	return Field(None, validate_default=True)
+
+
+_LEGAL_ENTITY_NAME = _org_text("Legal entity name", required=True)
+_BRAND_NAME = _org_text("Brand name", required=False)
+_ENTITY_TYPE = _org_text("Entity type", required=True)
+_STREET_ADDRESS = _org_text("Street address", required=True)
+_WEBSITE = _org_text(
+	"Website",
+	required=False,
+	min_length=None,
+	pattern=WEBSITE_REGEX,
+	pattern_message="Website must be a valid URL, e.g. https://www.example.com.",
+)
+
+# Registration: the required fields refuse missing/null. Profile update: None means
+# "not sent, unchanged", so every field lets it through.
+_LEGAL_ENTITY_NAME_REQUIRED = _org_text_input("Legal entity name", allow_none=False)
+_ENTITY_TYPE_REQUIRED = _org_text_input("Entity type", allow_none=False)
+_STREET_ADDRESS_REQUIRED = _org_text_input("Street address", allow_none=False)
+_LEGAL_ENTITY_NAME_INPUT = _org_text_input("Legal entity name", allow_none=True)
+_BRAND_NAME_INPUT = _org_text_input("Brand name", allow_none=True)
+_ENTITY_TYPE_INPUT = _org_text_input("Entity type", allow_none=True)
+_STREET_ADDRESS_INPUT = _org_text_input("Street address", allow_none=True)
+_WEBSITE_INPUT = _org_text_input("Website", allow_none=True)
+
+
 class RegisterBankSchema(BaseModel):
-	bank_name: str = Field(..., min_length=2, max_length=140)
+	bank_name: Annotated[str, _LEGAL_ENTITY_NAME_REQUIRED, _LEGAL_ENTITY_NAME] = _required_on_register()
+	brand_name: Annotated[str | None, _BRAND_NAME_INPUT, _BRAND_NAME] = None
 	bank_code: str = Field(..., min_length=2, max_length=140)
-	entity_type: str = Field(..., min_length=2, max_length=140)
-	registered_street: str = Field(..., min_length=2, max_length=255)
+	entity_type: Annotated[str, _ENTITY_TYPE_REQUIRED, _ENTITY_TYPE] = _required_on_register()
+	registered_street: Annotated[str, _STREET_ADDRESS_REQUIRED, _STREET_ADDRESS] = _required_on_register()
 	registered_kebele_village: str | None = Field(None, max_length=140)
 	registered_woreda_district: str | None = Field(None, max_length=140)
 	registered_zone: str | None = Field(None, max_length=140)
@@ -76,23 +166,17 @@ class RegisterBankSchema(BaseModel):
 	)
 	registered_email: SafeEmail
 	registered_phone: RequiredPhone
-	website: str | None = Field(
-		None,
-		max_length=255,
-		pattern=WEBSITE_REGEX,
-	)
+	website: Annotated[str | None, _WEBSITE_INPUT, _WEBSITE] = None
 
 
 class UpdateBankProfileSchema(BaseModel):
-	bank_name: str | None = Field(None, max_length=140)
+	# A field left out (None) stays unchanged; a required one sent blank is refused.
+	bank_name: Annotated[str | None, _LEGAL_ENTITY_NAME_INPUT, _LEGAL_ENTITY_NAME] = None
 	bank_code: str | None = Field(None, max_length=140)
-	brand_name: str | None = Field(None, max_length=140)
-	website: str | None = Field(
-		None,
-		max_length=255,
-		pattern=WEBSITE_REGEX,
-	)
-	registered_street: str | None = Field(None, max_length=255)
+	brand_name: Annotated[str | None, _BRAND_NAME_INPUT, _BRAND_NAME] = None
+	entity_type: Annotated[str | None, _ENTITY_TYPE_INPUT, _ENTITY_TYPE] = None
+	website: Annotated[str | None, _WEBSITE_INPUT, _WEBSITE] = None
+	registered_street: Annotated[str | None, _STREET_ADDRESS_INPUT, _STREET_ADDRESS] = None
 	registered_kebele_village: str | None = Field(None, max_length=140)
 	registered_woreda_district: str | None = Field(None, max_length=140)
 	registered_zone: str | None = Field(None, max_length=140)
@@ -319,6 +403,7 @@ def register_bank(**kwargs):
 				"registered_city": "Test City",
 				"bank_code": bank_code,
 				"bank_name": kwargs.get("bank_name"),
+				"brand_name": kwargs.get("brand_name"),
 				"entity_type": kwargs.get("entity_type"),
 				"registered_street": kwargs.get("registered_street"),
 				"registered_kebele_village": kwargs.get("registered_kebele_village"),
@@ -654,6 +739,7 @@ def update_bank_profile(**kwargs):
 	editable_fields = [
 		"bank_name",
 		"brand_name",
+		"entity_type",
 		"website",
 		"registered_street",
 		"registered_kebele_village",
