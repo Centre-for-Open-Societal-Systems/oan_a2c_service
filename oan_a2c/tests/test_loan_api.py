@@ -520,27 +520,14 @@ class TestLoansV1API(ApiTestCase):
 		self.assertEqual(res["data"][0]["name"], file_id)
 
 		# 1.5 Download supporting document
-		download_supporting_document(file_id=file_id)
-		self.assertEqual(frappe.local.response.filename, "test_doc.png")
-
-		file_content = frappe.local.response.filecontent
-		if isinstance(file_content, bytes):
-			file_content = file_content.decode("utf-8")
-		self.assertEqual(file_content, "dummy content")
-
-		self.assertEqual(frappe.local.response.type, "download")
-		self.assertIsNone(frappe.local.response.get("display_content_as"))
+		response = download_supporting_document(file_id=file_id)
+		self.assertEqual(response.get_data(), b"dummy content")
+		self.assertEqual(response.headers["Content-Disposition"], "attachment; filename*=UTF-8''test_doc.png")
+		self.assertEqual(response.content_type, "image/png")
 
 		# Test downloading with view=1 (inline)
-		download_supporting_document(file_id=file_id, view=1)
-		self.assertEqual(frappe.local.response.display_content_as, "inline")
-
-		# Reset response state to avoid test pollution
-		if getattr(frappe.local, "response", None):
-			frappe.local.response.type = None
-			frappe.local.response.filename = None
-			frappe.local.response.filecontent = None
-			frappe.local.response.display_content_as = None
+		response = download_supporting_document(file_id=file_id, view=1)
+		self.assertTrue(response.headers["Content-Disposition"].startswith("inline;"))
 
 		# 2. Delete supporting document
 		res_del = delete_supporting_document(application_id=self.app_id, file_id=file_id)
