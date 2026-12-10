@@ -16,7 +16,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	refuse_not_own_fayda_id,
 )
 from oan_a2c.a2c_marketplace.roles import FARMER_ROLE
-from oan_a2c.api.utils import handle_api_errors, success_response, to_tz_aware_iso, validate_request
+from oan_a2c.api.utils import api_doc, handle_api_errors, success_response, to_tz_aware_iso, validate_request
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_lead.a2c_lead import A2CLead
 
@@ -177,6 +177,7 @@ def _lookup_own_record(fayda_id) -> dict:
 
 # 1 ───────────────────────────────────────────────────────────────────────────
 @validate_request(SearchFarmerSchema)
+@api_doc(summary="Look up farmer by Fayda ID", tags=["Consent Management"])
 @handle_api_errors
 @rate_limit_per_user(limit=20, window=60)
 def search_farmer(**kwargs):
@@ -220,6 +221,7 @@ def search_farmer(**kwargs):
 
 
 # 2 ───────────────────────────────────────────────────────────────────────────
+@api_doc(summary="List partner allowed data field IDs", tags=["Consent Management"])
 @handle_api_errors
 def get_partner_allowed_data_field_ids():
 	"""IDs of the data scopes the partner may request (positions in
@@ -233,6 +235,7 @@ def get_partner_allowed_data_field_ids():
 
 # 3 ───────────────────────────────────────────────────────────────────────────
 @validate_request(RequestOTPSchema)
+@api_doc(summary="Request OTP for farmer consent", tags=["Consent Management"])
 @handle_api_errors
 @rate_limit_per_user(limit=5, window=60)
 def request_otp(**kwargs):
@@ -403,6 +406,7 @@ def request_otp(**kwargs):
 
 # 4 ───────────────────────────────────────────────────────────────────────────
 @validate_request(VerifyOTPSchema)
+@api_doc(summary="Verify OTP and grant consent", tags=["Consent Management"])
 @handle_api_errors
 def verify_otp(**kwargs):
 	"""Verify the farmer's OTP; a correct code grants the consent in the Consent
@@ -461,6 +465,7 @@ def verify_otp(**kwargs):
 
 # 4b ──────────────────────────────────────────────────────────────────────────
 @validate_request(ResendOTPSchema)
+@api_doc(summary="Resend consent OTP", tags=["Consent Management"])
 @handle_api_errors
 @rate_limit_per_user(limit=5, window=60)
 def resend_otp(**kwargs):
@@ -515,6 +520,7 @@ def _decode_evidence(filename: str, content_base64: str) -> tuple[bytes, str]:
 
 # 4b ──────────────────────────────────────────────────────────────────────────
 @validate_request(UploadEvidenceSchema)
+@api_doc(summary="Upload signed consent evidence", tags=["Consent Management"])
 @handle_api_errors
 @rate_limit_per_user(limit=5, window=60)
 def upload_evidence(**kwargs):
@@ -541,6 +547,7 @@ def upload_evidence(**kwargs):
 
 # 5 ───────────────────────────────────────────────────────────────────────────
 @validate_request(SubmitConsentSchema)
+@api_doc(summary="Fetch farmer data under approved consent", tags=["Consent Management"])
 @handle_api_errors
 def submit_consent(**kwargs):
 	"""Fetch the farmer's registry data against the approved consent and save it to
@@ -719,6 +726,7 @@ def submit_consent(**kwargs):
 
 
 # 6 ───────────────────────────────────────────────────────────────────────────
+@api_doc(summary="List consent reasons", tags=["Consent Management"])
 @handle_api_errors
 def get_consent_reasons():
 	"""Purposes the partner may raise consent for. → Consent Manager bindings"""
@@ -731,6 +739,7 @@ def get_consent_reasons():
 
 # 7 ───────────────────────────────────────────────────────────────────────────
 @validate_request(GetConsentAllowedFieldsSchema)
+@api_doc(summary="List allowed consent data fields", tags=["Consent Management"])
 @handle_api_errors
 def get_consent_allowed_fields(**kwargs):
 	"""Data scopes the partner may request, per data controller. → Consent Manager bindings"""
@@ -765,6 +774,7 @@ def _from_path(kwargs):
 	return kwargs
 
 
+@api_doc(summary="Open a consent request and send OTP", tags=["Consent Management"])
 @handle_api_errors
 def create_consent_request(**kwargs):
 	"""Open a consent request; the Consent Manager sends the farmer an OTP.
@@ -778,26 +788,31 @@ def create_consent_request(**kwargs):
 	return request_otp(**kwargs)
 
 
+@api_doc(summary="Verify consent OTP", tags=["Consent Management"])
 @handle_api_errors
 def verify_consent_otp(**kwargs):
 	return verify_otp(**_from_path(kwargs))
 
 
+@api_doc(summary="Resend consent OTP", tags=["Consent Management"])
 @handle_api_errors
 def resend_consent_otp(**kwargs):
 	return resend_otp(**_from_path(kwargs))
 
 
+@api_doc(summary="Upload consent evidence", tags=["Consent Management"])
 @handle_api_errors
 def upload_consent_evidence(**kwargs):
 	return upload_evidence(**_from_path(kwargs))
 
 
+@api_doc(summary="Fetch farmer data for an approved consent", tags=["Consent Management"])
 @handle_api_errors
 def fetch_consent_farmer_data(**kwargs):
 	return submit_consent(**_from_path(kwargs))
 
 
+@api_doc(summary="Get consent request state", tags=["Consent Management"])
 @handle_api_errors
 def get_consent_request(**kwargs):
 	"""The consent request's state, so a client can resume the flow at the right step."""

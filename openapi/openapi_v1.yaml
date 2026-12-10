@@ -1327,11 +1327,41 @@ paths:
       operationId: get_v1_administrative_areas
       x-legacy-rpc-method: oan_a2c.api.v1.administrative_areas.get_areas
       parameters:
-      - {name: parent, in: query, required: false, schema: {type: string, nullable: true}, description: "Parent area name, path_code or comma-separated list; omit for top-level regions."}
-      - {name: level_name, in: query, required: false, schema: {type: string, nullable: true}, description: "Tier to return: Region, Zone, Woreda or Kebele."}
-      - {name: search, in: query, required: false, schema: {type: string, nullable: true}, description: "Match on area name."}
-      - {name: ancestors_of, in: query, required: false, schema: {type: string, nullable: true}, description: "Return the breadcrumb chain down to this area instead."}
-      - {name: limit, in: query, required: false, schema: {type: integer, nullable: true}, description: "Maximum rows (default 100, max 500)."}
+      - name: parent
+        in: query
+        required: false
+        schema:
+          type: string
+          nullable: true
+        description: Parent area name, path_code or comma-separated list; omit for top-level regions.
+      - name: level_name
+        in: query
+        required: false
+        schema:
+          type: string
+          nullable: true
+        description: 'Tier to return: Region, Zone, Woreda or Kebele.'
+      - name: search
+        in: query
+        required: false
+        schema:
+          type: string
+          nullable: true
+        description: Match on area name.
+      - name: ancestors_of
+        in: query
+        required: false
+        schema:
+          type: string
+          nullable: true
+        description: Return the breadcrumb chain down to this area instead.
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          nullable: true
+        description: Maximum rows (default 100, max 500).
       responses:
         '200':
           description: Successful operation.
@@ -3535,7 +3565,7 @@ paths:
       - BearerAuth: []
   /v1/consent/farmers:
     get:
-      summary: Search for a farmer by national ID
+      summary: Look up farmer by Fayda ID
       tags:
       - Consent Management
       operationId: get_v1_consent_farmers
@@ -3569,7 +3599,7 @@ paths:
       - BearerAuth: []
   /v1/consent/reasons:
     get:
-      summary: List approved consent reasons
+      summary: List consent reasons
       tags:
       - Consent Management
       operationId: get_v1_consent_reasons
@@ -3596,7 +3626,7 @@ paths:
       - BearerAuth: []
   /v1/consent/allowed-fields:
     get:
-      summary: List the partner's allowed data fields
+      summary: List allowed consent data fields
       tags:
       - Consent Management
       operationId: get_v1_consent_allowed-fields
@@ -3623,7 +3653,7 @@ paths:
       - BearerAuth: []
   /v1/consent/partners/me/allowed-field-ids:
     get:
-      summary: Get allowed field ids
+      summary: List partner allowed data field IDs
       tags:
       - Consent Management
       operationId: get_v1_consent_partners_me_allowed-field-ids
@@ -3650,7 +3680,7 @@ paths:
       - BearerAuth: []
   /v1/consent/otp:
     post:
-      summary: Request a verification code
+      summary: Request OTP for farmer consent
       tags:
       - Consent Management
       operationId: post_v1_consent_otp
@@ -3683,7 +3713,7 @@ paths:
               $ref: '#/components/schemas/RequestOtpRequest'
   /v1/consent/otp/verify:
     post:
-      summary: Verify a one-time code
+      summary: Verify OTP and grant consent
       tags:
       - Consent Management
       operationId: post_v1_consent_otp_verify
@@ -3716,7 +3746,7 @@ paths:
               $ref: '#/components/schemas/VerifyOtpRequest'
   /v1/consent/otp/resend:
     post:
-      summary: Resend the one-time code
+      summary: Resend consent OTP
       tags:
       - Consent Management
       operationId: post_v1_consent_otp_resend
@@ -3749,8 +3779,10 @@ paths:
               $ref: '#/components/schemas/ResendOtpRequest'
   /v1/consent/requests:
     post:
-      summary: Open a consent request (the farmer is sent an OTP)
-      description: Mirrors the Consent Manager's POST /consent-requests. A body with `consent_request` and no `fayda_id` is the older submit call and still fetches the farmer's data; new clients use POST /v1/consent/requests/{consentRequestId}/farmer-data.
+      summary: Open a consent request and send OTP
+      description: Mirrors the Consent Manager's POST /consent-requests. A body with `consent_request`
+        and no `fayda_id` is the older submit call and still fetches the farmer's data; new clients use
+        POST /v1/consent/requests/{consentRequestId}/farmer-data.
       tags:
       - Consent Management
       operationId: post_v1_consent_requests
@@ -3783,7 +3815,7 @@ paths:
               $ref: '#/components/schemas/CreateConsentRequest'
   /v1/consent/requests/{consentRequestId}:
     get:
-      summary: Get a consent request and its next step
+      summary: Get consent request state
       tags:
       - Consent Management
       operationId: get_v1_consent_requests_consentRequestId
@@ -3817,7 +3849,7 @@ paths:
       - BearerAuth: []
   /v1/consent/requests/{consentRequestId}/verify-otp:
     post:
-      summary: Verify the farmer's OTP, which approves the consent
+      summary: Verify consent OTP
       description: Mirrors the Consent Manager's POST /consent-requests/{id}/verify-otp.
       tags:
       - Consent Management
@@ -3858,7 +3890,7 @@ paths:
               $ref: '#/components/schemas/ConsentOtpVerifyRequest'
   /v1/consent/requests/{consentRequestId}/resend-otp:
     post:
-      summary: Resend the farmer's OTP
+      summary: Resend consent OTP
       description: Mirrors the Consent Manager's POST /consent-requests/{id}/resend-otp.
       tags:
       - Consent Management
@@ -3899,8 +3931,9 @@ paths:
               $ref: '#/components/schemas/ConsentOtpResendRequest'
   /v1/consent/requests/{consentRequestId}/farmer-data:
     post:
-      summary: Fetch the farmer's registry data under the approved consent
-      description: Calls the Aggregation Layer beneficiary360 fetch with the granted consent and stores the data on the lead and farmer profile. Calling it again returns the stored result.
+      summary: Fetch farmer data for an approved consent
+      description: Calls the Aggregation Layer beneficiary360 fetch with the granted consent and stores
+        the data on the lead and farmer profile. Calling it again returns the stored result.
       tags:
       - Consent Management
       operationId: post_v1_consent_requests_consentRequestId_farmer_data
@@ -3940,7 +3973,7 @@ paths:
               $ref: '#/components/schemas/FetchConsentFarmerDataRequest'
   /v1/consent/requests/{consentRequestId}/evidence:
     post:
-      summary: Upload signed evidence for a pending consent request
+      summary: Upload consent evidence
       description: Mirrors the Consent Manager's POST /consent-requests/{id}/evidence.
       tags:
       - Consent Management
@@ -4343,9 +4376,9 @@ components:
       type: apiKey
       in: header
       name: apikey
-      description: API key of the OAN dashboards (gateway consumer `a2c-oan-dashboards`).
-        Checked and stripped by the gateway; the platform itself treats the route as public, so today,
-        before the gateway enforces keys, the header is simply ignored.
+      description: API key of the OAN dashboards (gateway consumer `a2c-oan-dashboards`). Checked and
+        stripped by the gateway; the platform itself treats the route as public, so today, before the
+        gateway enforces keys, the header is simply ignored.
   schemas:
     StandardSuccessResponse:
       type: object
@@ -4613,9 +4646,8 @@ components:
           minLength: 2
           type: string
           nullable: true
-          description: "Person's name (A2C-566): letters from any script, spaces, hyphens,
-            apostrophes (' and ’) and full stops; must start with a letter; 2-100 characters
-            after trimming."
+          description: 'Person''s name (A2C-566): letters from any script, spaces, hyphens, apostrophes
+            ('' and ’) and full stops; must start with a letter; 2-100 characters after trimming.'
         phone_number:
           type: string
           nullable: true
@@ -4640,15 +4672,13 @@ components:
       type: object
       properties:
         bank_name:
-          description: Legal entity name. Trimmed before the length check; the trimmed
-            value is saved.
+          description: Legal entity name. Trimmed before the length check; the trimmed value is saved.
           maxLength: 140
           minLength: 2
           title: Bank Name
           type: string
         brand_name:
-          description: Brand / display name. Trimmed before the length check; blank
-            is saved as empty.
+          description: Brand / display name. Trimmed before the length check; blank is saved as empty.
           maxLength: 140
           minLength: 2
           type: string
@@ -4724,36 +4754,32 @@ components:
       type: object
       properties:
         bank_name:
-          description: Legal entity name. Left out means unchanged; blank is refused.
-            Trimmed before the length check.
+          description: Legal entity name. Left out means unchanged; blank is refused. Trimmed before the
+            length check.
           maxLength: 140
           minLength: 2
           type: string
           nullable: true
         brand_name:
-          description: Trimmed before the length check; the trimmed value is saved.
-            Blank clears the field.
+          description: Trimmed before the length check; the trimmed value is saved. Blank clears the field.
           maxLength: 140
           minLength: 2
           type: string
           nullable: true
         entity_type:
-          description: Left out means unchanged; blank is refused. Trimmed before the
-            length check.
+          description: Left out means unchanged; blank is refused. Trimmed before the length check.
           maxLength: 140
           minLength: 2
           type: string
           nullable: true
         website:
-          description: Trimmed before the length check; the trimmed value is saved.
-            Blank clears the field.
+          description: Trimmed before the length check; the trimmed value is saved. Blank clears the field.
           maxLength: 140
           pattern: ^(https?:\/\/)?(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{2,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)$
           type: string
           nullable: true
         registered_street:
-          description: Left out means unchanged; blank is refused. Trimmed before the
-            length check.
+          description: Left out means unchanged; blank is refused. Trimmed before the length check.
           maxLength: 140
           minLength: 2
           type: string
@@ -4813,9 +4839,8 @@ components:
           title: Filename
           type: string
         filedata:
-          description: Base64 of the PDF. The PDF may be at most 10 MB (10485760 bytes);
-            a larger one is refused with 400 "The file is too large. Please upload a PDF
-            smaller than 10 MB."
+          description: Base64 of the PDF. The PDF may be at most 10 MB (10485760 bytes); a larger one
+            is refused with 400 "The file is too large. Please upload a PDF smaller than 10 MB."
           minLength: 10
           title: Filedata
           type: string
@@ -4874,9 +4899,8 @@ components:
           minLength: 2
           title: Full Name
           type: string
-          description: "Person's name (A2C-566): letters from any script, spaces, hyphens,
-            apostrophes (' and ’) and full stops; must start with a letter; 2-100 characters
-            after trimming."
+          description: 'Person''s name (A2C-566): letters from any script, spaces, hyphens, apostrophes
+            ('' and ’) and full stops; must start with a letter; 2-100 characters after trimming.'
         role:
           default: A2C Bank Agent
           maxLength: 140
@@ -4890,8 +4914,8 @@ components:
           type: string
         phone_number:
           type: string
-          description: Mobile number with dial code, e.g. +251911000000 (A2C-565). Must
-            not belong to another account.
+          description: Mobile number with dial code, e.g. +251911000000 (A2C-565). Must not belong to
+            another account.
         gender:
           enum:
           - Male
@@ -4904,8 +4928,7 @@ components:
           type: string
         language:
           type: string
-          description: Language code (e.g. en, am), native name or English name, as on
-            the profile update.
+          description: Language code (e.g. en, am), native name or English name, as on the profile update.
       required:
       - email
       - full_name
@@ -4921,9 +4944,8 @@ components:
           minLength: 2
           type: string
           nullable: true
-          description: "Person's name (A2C-566): letters from any script, spaces, hyphens,
-            apostrophes (' and ’) and full stops; must start with a letter; 2-100 characters
-            after trimming."
+          description: 'Person''s name (A2C-566): letters from any script, spaces, hyphens, apostrophes
+            ('' and ’) and full stops; must start with a letter; 2-100 characters after trimming.'
         role:
           maxLength: 140
           type: string
@@ -5495,52 +5517,53 @@ components:
       required:
       - files
     RequestOtpRequest:
-      type: object
       properties:
         fayda_id:
           minLength: 1
-          title: Fayda Id
           type: string
         lead_id:
           type: string
+          default: null
           nullable: true
         idempotency_key:
           type: string
+          default: null
           nullable: true
       required:
       - fayda_id
-    VerifyOtpRequest:
       type: object
+    VerifyOtpRequest:
       properties:
         lead_id:
           type: string
+          default: null
           nullable: true
         otp_code:
           minLength: 1
-          title: Otp Code
           type: string
         transaction_id:
           type: string
+          default: null
           nullable: true
         consent_request:
           minLength: 1
-          title: Consent Request
           type: string
       required:
       - otp_code
       - consent_request
-    ResendOtpRequest:
       type: object
+    ResendOtpRequest:
       properties:
         lead_id:
           type: string
+          default: null
           nullable: true
         consent_request:
           minLength: 1
-          title: Consent Request
           type: string
       required:
       - consent_request
+      type: object
     SubmitConsentRequest:
       type: object
       properties:
@@ -5579,8 +5602,8 @@ components:
       oneOf:
       - $ref: '#/components/schemas/RequestOtpRequest'
       - $ref: '#/components/schemas/SubmitConsentRequest'
-      description: '`fayda_id` opens a consent request. `consent_request` without `fayda_id`
-        is the older submit call, kept for existing clients.'
+      description: '`fayda_id` opens a consent request. `consent_request` without `fayda_id` is the older
+        submit call, kept for existing clients.'
     ConsentOtpVerifyRequest:
       type: object
       properties:
@@ -6259,9 +6282,21 @@ components:
           type: array
           items:
             type: object
-            properties: {area_id: {type: string}, area_name: {type: string}, code: {type: string}, path_code: {type: string}, level_name: {type: string}}
-        count: {type: integer}
-      required: [areas]
+            properties:
+              area_id:
+                type: string
+              area_name:
+                type: string
+              code:
+                type: string
+              path_code:
+                type: string
+              level_name:
+                type: string
+        count:
+          type: integer
+      required:
+      - areas
     TagListData:
       type: object
       properties:

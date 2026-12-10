@@ -27,17 +27,181 @@ distinction survives in the generated file, not just in this script.
 """
 
 import copy
+import importlib
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import yaml
+from oan_auth_service.openapi_generator import api_doc_of, oas30
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
 ORIGINAL_SPEC_PATH = REPO_ROOT / "docs" / "openapi.json"
 INTERNAL_SPEC_OUTPUT = SCRIPT_DIR / "openapi_v1.yaml"
 PUBLIC_SPEC_OUTPUT = SCRIPT_DIR / "openapi_v1.public.yaml"
+
+STRIP_KEYS = {"x-legacy-rpc-method", "x-schema-confidence"}
+
+
+def strip_extensions(o: Any) -> Any:
+	if isinstance(o, dict):
+		return {k: strip_extensions(v) for k, v in o.items() if k not in STRIP_KEYS}
+	if isinstance(o, list):
+		return [strip_extensions(v) for v in o]
+	return o
+
+
+def _request_schema_of(fn: Any) -> Any:
+	curr = fn
+	while curr is not None:
+		schema = getattr(curr, "_request_schema", None)
+		if schema is not None:
+			return schema
+		curr = getattr(curr, "__wrapped__", None)
+	return None
+
+
+def _resolve_endpoint(dotted: str) -> Any:
+	module_path, _, attr = dotted.rpartition(".")
+	if not module_path or not attr:
+		return None
+	try:
+		mod = importlib.import_module(module_path)
+	except Exception as exc:
+		print(f"Warning: skipping @api_doc overlay for {dotted}: {exc}", file=sys.stderr)
+		return None
+	return getattr(mod, attr, None)
+
+
+def _apply_api_doc_overlays(doc: dict[str, Any]) -> None:
+	"""Overlay @api_doc and @validate_request metadata onto `doc` for migrated endpoints."""
+	schemas = doc.setdefault("components", {}).setdefault("schemas", {})
+	for _path, path_item in (doc.get("paths") or {}).items():
+		if not isinstance(path_item, dict):
+			continue
+		path_param_names = {
+			p["name"]
+			for p in path_item.get("parameters") or []
+			if isinstance(p, dict) and p.get("in") == "path"
+		}
+		for method, op in path_item.items():
+			if method not in {"get", "post", "put", "patch", "delete"} or not isinstance(op, dict):
+				continue
+			legacy = op.get("x-legacy-rpc-method")
+			if not isinstance(legacy, str) or not legacy.startswith("oan_a2c."):
+				continue
+			fn = _resolve_endpoint(legacy)
+			if fn is None:
+				continue
+			meta = api_doc_of(fn)
+			if not meta:
+				continue
+			if meta.get("summary"):
+				op["summary"] = meta["summary"]
+			if meta.get("description"):
+				op["description"] = meta["description"]
+			if meta.get("tags"):
+				op["tags"] = meta["tags"]
+			if meta.get("deprecated"):
+				op["deprecated"] = True
+
+			req_schema = _request_schema_of(fn)
+			req_ref = (
+				(op.get("requestBody") or {})
+				.get("content", {})
+				.get("application/json", {})
+				.get("schema", {})
+				.get("$ref")
+			)
+			if (
+				req_schema is not None
+				and isinstance(req_ref, str)
+				and req_ref.startswith("#/components/schemas/")
+			):
+				schema_name = req_ref.removeprefix("#/components/schemas/")
+				generated = oas30(req_schema.model_json_schema(ref_template="#/components/schemas/{model}"))
+				for sub_name, sub_schema in generated.pop("$defs", {}).items():
+					schemas.setdefault(sub_name, oas30(sub_schema))
+				# Path parameters (e.g. consent_request via consentRequestId) stay in the URL, not body.
+				props = generated.get("properties") or {}
+				for pname in list(props):
+					if pname in path_param_names or (
+						pname == "consent_request" and "consentRequestId" in path_param_names
+					):
+						props.pop(pname, None)
+						if "required" in generated and pname in generated["required"]:
+							generated["required"] = [r for r in generated["required"] if r != pname]
+				if not generated.get("required"):
+					generated.pop("required", None)
+				generated.pop("title", None)
+				schemas[schema_name] = generated
+
+			resp_model = meta.get("response_model")
+			if resp_model is not None:
+				resp_schema = oas30(resp_model.model_json_schema(ref_template="#/components/schemas/{model}"))
+				for sub_name, sub_schema in resp_schema.pop("$defs", {}).items():
+					schemas.setdefault(sub_name, oas30(sub_schema))
+				resp_schema.pop("title", None)
+				schemas[resp_model.__name__] = resp_schema
+
+
+def _write_specs(doc: dict[str, Any]) -> None:
+	_apply_api_doc_overlays(doc)
+	paths = doc.get("paths") or {}
+	components_schemas = (doc.get("components") or {}).get("schemas") or {}
+	with open(INTERNAL_SPEC_OUTPUT, "w") as f:  # nosemgrep: frappe-security-file-traversal
+		f.write("# A2C API -- OpenAPI 3.0.3 (INTERNAL / engineering build artifact)\n")
+		f.write("# Carries x-legacy-rpc-method + x-schema-confidence for the gateway/BFF build-out.\n")
+		f.write(
+			"# Generated from generate_openapi_spec.py -- do not hand-edit; change the generator and re-run.\n"
+		)
+		yaml.safe_dump(doc, f, sort_keys=False, default_flow_style=False, width=100, allow_unicode=True)
+
+	n_paths = len(paths)
+	n_ops = sum(len(v) for v in paths.values())
+	print(
+		f"wrote {INTERNAL_SPEC_OUTPUT.name}: {n_paths} paths, {n_ops} operations, {len(components_schemas)} schemas",
+		file=sys.stderr,
+	)
+
+	public_doc = strip_extensions(doc)
+	public_doc["info"]["description"] = (
+		"REST API for the OpenAgriNet Access to Credit platform, covering bank onboarding, loan "
+		"product cataloging, the farmer-facing marketplace, loan underwriting, Fayda national ID "
+		"consent capture, and platform notifications.\n\n"
+		"This document supersedes the team's original RPC-bridge specification "
+		"(`POST /api/method/<dotted.path>` for every operation). Routes, verbs, and per-operation "
+		"response schemas here reflect the REST facade design in `A2C_API_REST_Routing_Map.md`.\n\n"
+		"Response schemas are typed per operation from the platform's documented request/response "
+		"examples; a small number of endpoints without a documented example carry a schema inferred "
+		"from the corresponding request shape -- see each schema's own `description` field for a note "
+		"where that applies."
+	)
+
+	with open(PUBLIC_SPEC_OUTPUT, "w") as f:  # nosemgrep: frappe-security-file-traversal
+		f.write("# A2C API -- OpenAPI 3.0.3 (PUBLIC / partner-facing contract)\n")
+		f.write("# Same 101 routes and schemas as openapi_v1.yaml, with internal-only vendor extensions\n")
+		f.write(
+			"# (x-legacy-rpc-method, x-schema-confidence) removed. Generated from generate_openapi_spec.py.\n"
+		)
+		yaml.safe_dump(
+			public_doc, f, sort_keys=False, default_flow_style=False, width=100, allow_unicode=True
+		)
+
+	print(
+		f"wrote {PUBLIC_SPEC_OUTPUT.name}: {n_paths} paths, {n_ops} operations, {len(components_schemas)} schemas (extensions stripped)",
+		file=sys.stderr,
+	)
+
+
+if not ORIGINAL_SPEC_PATH.exists():
+	with open(INTERNAL_SPEC_OUTPUT, encoding="utf-8") as f:  # nosemgrep: frappe-security-file-traversal
+		_baseline_doc = yaml.safe_load(f)
+	if __name__ == "__main__":
+		_write_specs(_baseline_doc)
+	raise SystemExit(0)
 
 with open(ORIGINAL_SPEC_PATH) as f:  # nosemgrep: frappe-security-file-traversal
 	ORIGINAL = json.load(f)
@@ -2930,62 +3094,4 @@ doc = {
 	},
 }
 
-with open(INTERNAL_SPEC_OUTPUT, "w") as f:  # nosemgrep: frappe-security-file-traversal
-	f.write("# A2C API -- OpenAPI 3.0.3 (INTERNAL / engineering build artifact)\n")
-	f.write("# Carries x-legacy-rpc-method + x-schema-confidence for the gateway/BFF build-out.\n")
-	f.write(
-		"# Generated from generate_openapi_spec.py -- do not hand-edit; change the generator and re-run.\n"
-	)
-	yaml.safe_dump(doc, f, sort_keys=False, default_flow_style=False, width=100, allow_unicode=True)
-
-n_paths = len(paths)
-n_ops = sum(len(v) for v in paths.values())
-print(
-	f"wrote {INTERNAL_SPEC_OUTPUT.name}: {n_paths} paths, {n_ops} operations, {len(components_schemas)} schemas",
-	file=sys.stderr,
-)
-
-# ---------------------------------------------------------------------------
-# Public variant: same 101 routes, same schemas -- with the two internal-only
-# vendor extensions (x-legacy-rpc-method, x-schema-confidence) stripped, since
-# they leak Frappe implementation details a third-party partner has no need
-# of. Everything else (paths, verbs, request/response shapes, security,
-# descriptions) is identical to the internal spec above.
-# ---------------------------------------------------------------------------
-STRIP_KEYS = {"x-legacy-rpc-method", "x-schema-confidence"}
-
-
-def strip_extensions(o):
-	if isinstance(o, dict):
-		return {k: strip_extensions(v) for k, v in o.items() if k not in STRIP_KEYS}
-	if isinstance(o, list):
-		return [strip_extensions(v) for v in o]
-	return o
-
-
-public_doc = strip_extensions(doc)
-public_doc["info"]["description"] = (
-	"REST API for the OpenAgriNet Access to Credit platform, covering bank onboarding, loan "
-	"product cataloging, the farmer-facing marketplace, loan underwriting, Fayda national ID "
-	"consent capture, and platform notifications.\n\n"
-	"This document supersedes the team's original RPC-bridge specification "
-	"(`POST /api/method/<dotted.path>` for every operation). Routes, verbs, and per-operation "
-	"response schemas here reflect the REST facade design in `A2C_API_REST_Routing_Map.md`.\n\n"
-	"Response schemas are typed per operation from the platform's documented request/response "
-	"examples; a small number of endpoints without a documented example carry a schema inferred "
-	"from the corresponding request shape -- see each schema's own `description` field for a note "
-	"where that applies."
-)
-
-with open(PUBLIC_SPEC_OUTPUT, "w") as f:  # nosemgrep: frappe-security-file-traversal
-	f.write("# A2C API -- OpenAPI 3.0.3 (PUBLIC / partner-facing contract)\n")
-	f.write("# Same 101 routes and schemas as openapi_v1.yaml, with internal-only vendor extensions\n")
-	f.write(
-		"# (x-legacy-rpc-method, x-schema-confidence) removed. Generated from generate_openapi_spec.py.\n"
-	)
-	yaml.safe_dump(public_doc, f, sort_keys=False, default_flow_style=False, width=100, allow_unicode=True)
-
-print(
-	f"wrote {PUBLIC_SPEC_OUTPUT.name}: {n_paths} paths, {n_ops} operations, {len(components_schemas)} schemas (extensions stripped)",
-	file=sys.stderr,
-)
+_write_specs(doc)
