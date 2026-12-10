@@ -1,4 +1,4 @@
-from typing import Annotated, Literal
+from typing import Annotated
 
 import frappe
 from frappe import _
@@ -18,6 +18,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
 	FieldValidationError,
+	GenderValue,
 	PersonName,
 	handle_api_errors,
 	success_response,
@@ -51,16 +52,7 @@ class UpdateProfileSchema(BaseModel):
 	language: str | None = Field(default=None)
 	user_image: str | None = Field(default=None)
 	gender: Annotated[
-		Literal[
-			"Male",
-			"Female",
-			"Other",
-			"Transgender",
-			"Genderqueer",
-			"Non-Conforming",
-			"Prefer not to say",
-		]
-		| None,
+		GenderValue | None,
 		BeforeValidator(_blank_gender_is_required),
 	] = Field(default=None)
 
@@ -252,7 +244,7 @@ def get_user_profile():
 				"email_address": user.email,
 				"gender": getattr(user, "gender", None),
 				"phone_number": getattr(user, "mobile_no", None) or getattr(user, "phone", None),
-				"language": getattr(user, "language", None) or "English",
+				"language": _language_display_name(getattr(user, "language", None)),
 			},
 			"account_information": {
 				"user_role": user_role_label,
@@ -278,6 +270,38 @@ _LANGUAGE_ALIASES = {
 	"tigrinya": "ti",
 	"tigrigna": "ti",
 }
+
+
+# The reverse direction, for reading the profile back: the Settings & Profile and
+# Invite Team Member dropdowns use these English names as their values, so returning
+# the stored code ("en") would leave the dropdown with nothing selected.
+_LANGUAGE_DISPLAY_NAMES = {
+	"en": "English",
+	"am": "Amharic",
+	"sw": "Swahili",
+	"om": "Oromo",
+	"ti": "Tigrinya",
+}
+
+
+def _language_display_name(code: str | None) -> str:
+	"""The name clients show for a stored Language code; "English" when none is set."""
+	if not code:
+		return "English"
+	return _LANGUAGE_DISPLAY_NAMES.get(code) or frappe.db.get_value("Language", code, "language_name") or code
+
+
+def _resolve_gender(value: str) -> str:
+	"""Return `value` if it names a Gender record, else raise a field error.
+
+	User.gender is a Link to Gender. The schemas only check the value against the
+	profile's list; a site without that Gender record would otherwise fail at save
+	with a LinkValidationError ("Could not find Gender: ...") instead of a 400 that
+	names the field.
+	"""
+	if not frappe.db.exists("Gender", value):
+		raise FieldValidationError(_("Unsupported gender '{0}'.").format(value), field="gender")
+	return value
 
 
 def _resolve_language(value):
@@ -420,7 +444,7 @@ def update_profile(
 	if language is not None:
 		user.language = _resolve_language(language)
 	if gender is not None:
-		user.gender = gender.strip()
+		user.gender = _resolve_gender(gender.strip())
 	if user_image is not None:
 		user_image = user_image.strip()
 		# An empty string clears the avatar; any other value must name a file this user

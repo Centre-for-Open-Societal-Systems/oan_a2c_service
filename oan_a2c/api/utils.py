@@ -1,7 +1,7 @@
 import inspect
 import unicodedata
 from functools import wraps
-from typing import Annotated
+from typing import Annotated, Literal
 
 import frappe  # pyright: ignore[reportMissingImports]
 from frappe import _  # pyright: ignore[reportMissingImports]
@@ -576,6 +576,19 @@ def validate_required_phone_string(v):
 	if v is None or str(v).strip() == "":
 		raise ValueError("Phone number is required.")
 	return validate_phone_string(v)
+
+
+# The values the profile screen's gender list offers. Shared by the profile update and
+# the team invite (A2C-565) so the two accept the same set.
+GenderValue = Literal[
+	"Male",
+	"Female",
+	"Other",
+	"Transgender",
+	"Genderqueer",
+	"Non-Conforming",
+	"Prefer not to say",
+]
 
 
 SafeDate = Annotated[str | None, BeforeValidator(validate_date_string)]

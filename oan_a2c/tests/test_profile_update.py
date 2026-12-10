@@ -10,7 +10,8 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from oan_a2c.a2c_marketplace.roles import BANK_AGENT_ROLE, FARMER_ROLE
-from oan_a2c.api.auth import update_profile
+from oan_a2c.api.auth import get_user_profile, update_profile
+from oan_a2c.tests.test_users_api import _without_gender_record
 
 AGENT = "a2c569-agent@example.com"
 OTHER = "a2c569-other@example.com"
@@ -81,7 +82,25 @@ class TestUpdateProfile(IntegrationTestCase):
 		info = res["data"]["personal_information"]
 		self.assertEqual(info["gender"], "Female")
 		self.assertEqual(info["phone_number"], "+251911569002")
-		self.assertEqual(info["language"], "am")
+		# Stored as the Language code, returned as the name the dropdown uses (A2C-565).
+		self.assertEqual(frappe.db.get_value("User", self.agent, "language"), "am")
+		self.assertEqual(info["language"], "Amharic")
+
+	def test_profile_returns_the_language_name_not_the_code(self):
+		for code, name in (("en", "English"), ("sw", "Swahili"), ("am", "Amharic")):
+			with self.subTest(code=code):
+				frappe.db.set_value("User", self.agent, "language", code, update_modified=False)
+
+				info = get_user_profile()["data"]["personal_information"]
+
+				self.assertEqual(info["language"], name)
+
+	def test_gender_missing_from_the_site_is_a_field_error(self):
+		_without_gender_record(self, "Genderqueer")
+
+		res = self._patch(gender="Genderqueer")
+
+		self._assert_field_error(res, "gender", "Unsupported gender 'Genderqueer'")
 
 	def test_phone_held_by_another_account_is_a_field_error(self):
 		res = self._patch(gender="Male", phone_number=OTHER_PHONE, language="English")
