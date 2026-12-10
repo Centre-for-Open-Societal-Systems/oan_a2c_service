@@ -961,7 +961,7 @@ def assign_lead(**kwargs):
 	audit_event.event_type = "Assigned"
 	audit_event.event_title = "Assigned to Owner"
 	audit_event.event_description = _("Assigned to {0}").format(assignee_name)
-	audit_event.insert()
+	audit_event.insert(ignore_permissions=True)
 
 	return success_response(
 		data={"lead_id": lead_id, "assigned_to": assigned_to, "assigned_date": now_date},
