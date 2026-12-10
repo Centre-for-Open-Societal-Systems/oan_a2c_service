@@ -787,12 +787,25 @@ def get_consent_reasons():
 def get_consent_allowed_fields(**kwargs):
 	"""Data scopes the partner may request, per data controller. → Consent Manager bindings"""
 	scopes = [
-		(b["data_controller"], s) for b in OpenG2PClient().get_bindings() for s in b["allowed_data_scopes"]
+		(
+			b["data_controller"],
+			s,
+			b.get("allowed_purposes") or [],
+			b.get("max_validity_duration"),
+		)
+		for b in OpenG2PClient().get_bindings()
+		for s in b["allowed_data_scopes"]
 	]
 	return success_response(
 		data=[
-			{"id": i, "name": scope, "data_controller": controller}
-			for i, (controller, scope) in enumerate(scopes, start=1)
+			{
+				"id": i,
+				"name": scope,
+				"data_controller": controller,
+				"allowed_purposes": allowed_purposes,
+				"max_validity_duration": max_validity_duration,
+			}
+			for i, (controller, scope, allowed_purposes, max_validity_duration) in enumerate(scopes, start=1)
 		],
 		message="Allowed data fields retrieved successfully.",
 	)

@@ -6,6 +6,7 @@ import frappe
 
 from oan_a2c.api.v1.consent.consent import (
 	LEAD_REJECTED_MESSAGE,
+	get_consent_allowed_fields,
 	request_otp,
 	resend_otp,
 	search_farmer,
@@ -187,6 +188,31 @@ class TestConsentAPI(unittest.TestCase):
 		self.assertEqual(res.get("status"), "error")
 		self.assertEqual(res.get("code"), "VALIDATION_ERROR")
 		mock_instance.create_otp_request.assert_not_called()
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_get_consent_allowed_fields_includes_purposes_and_max_validity(self, MockClient):
+		MockClient.return_value.get_bindings.return_value = [
+			{
+				"data_controller": "farmer-reg",
+				"allowed_purposes": ["loan_origination"],
+				"allowed_data_scopes": ["first_name"],
+				"max_validity_duration": "P180D",
+			}
+		]
+		res = get_consent_allowed_fields()
+		self.assertEqual(res.get("status"), "success")
+		self.assertEqual(
+			res.get("data"),
+			[
+				{
+					"id": 1,
+					"name": "first_name",
+					"data_controller": "farmer-reg",
+					"allowed_purposes": ["loan_origination"],
+					"max_validity_duration": "P180D",
+				}
+			],
+		)
 
 	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
 	def test_request_otp_rejected_once_lead_verified(self, MockClient):
