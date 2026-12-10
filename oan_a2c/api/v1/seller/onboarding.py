@@ -2,7 +2,7 @@ import re
 
 import frappe
 from frappe import _
-from oan_auth_service.api.utils import rate_limit_per_user
+from oan_auth_service.api.utils import rate_limit_per_user, require_permission
 from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import (
@@ -11,14 +11,15 @@ from oan_a2c.a2c_marketplace.doctype_schemas import (
 	POSTAL_CODE_REGEX,
 	WEBSITE_REGEX,
 )
-from oan_a2c.a2c_marketplace.permissions import assert_bank_active, require_bank_role
-from oan_a2c.a2c_marketplace.roles import (
-	ADMIN_ROLE,
-	BANK_ADMIN_ROLE,
-	BANK_AGENT_ROLE,
-	DEVELOPMENT_AGENT_ROLE,
-	FARMER_ROLE,
+from oan_a2c.a2c_marketplace.permissions import (
+	assert_bank_active,
+	bank_staff_roles,
+	grants_of,
+	holds,
+	is_platform_admin,
+	role_grants,
 )
+from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_AGENT_ROLE, BANK_APPLICANT_ROLE
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
 	PersonName,
@@ -36,33 +37,21 @@ bank_route = prefixed("/api/v1/banks")
 # (bank logos and user avatars both go through it), so it sits at /v1/images.
 api_route = prefixed("/api/v1")
 
-ROLE_LEVELS: dict[str, int] = {
-	ADMIN_ROLE: 1,
-	"System Manager": 1,
-	BANK_ADMIN_ROLE: 2,
-	BANK_AGENT_ROLE: 3,
-	DEVELOPMENT_AGENT_ROLE: 3,
-	FARMER_ROLE: 4,
-}
-_ALL_A2C_ROLES = frozenset(ROLE_LEVELS)
 
+def assert_can_assign(role: str) -> str:
+	"""Validate a client-supplied role against what the caller may grant, or reject it.
 
-def _get_user_level(user: str) -> int:
-	levels = [ROLE_LEVELS[r] for r in frappe.get_roles(user) if r in ROLE_LEVELS]
-	return min(levels) if levels else 99
-
-
-def resolve_assignable_role(role: str, allowed: set[str]) -> str:
-	"""Validate a client-supplied role against an allowlist, or reject it.
-
-	Canonical `Role` names only (from a2c_marketplace.roles). This is the ONLY
-	gate on the client-supplied `role` in invite_team_member — never append a raw client
-	string to User.roles, or a caller can hand themselves System Manager /
-	A2C Administrator, or resurrect a retired plain-named role. (update_user does
-	its own level-based role check; see ROLE_LEVELS.)
+	A role is assignable when it is one of this app's roles and grants strictly less than
+	the caller holds: nobody can hand out their own rights or more, so a Bank Admin can
+	grant Bank Agent but not Bank Admin, a platform role or the Administrator. This is the
+	ONLY gate on a client-supplied `role` -- never append a raw client string to
+	User.roles.
 	"""
-	if role not in allowed:
+	table = role_grants()
+	if role not in table:
 		frappe.throw(_("Invalid role."), frappe.ValidationError)
+	if not table[role] < grants_of(frappe.get_roles(frappe.session.user)):
+		frappe.throw(_("You can only assign roles that grant less than your own."), frappe.PermissionError)
 	return role
 
 
@@ -265,10 +254,17 @@ def normalize_tin(tin: str) -> str:
 
 @validate_request(RegisterBankSchema)
 @handle_api_errors
+@require_permission("A2C Participating Bank", "create")
 def register_bank(**kwargs):
+	"""Register the caller's bank and make the caller its Bank Admin.
+
+	Open to whoever may create a bank: an applicant who signed up for it. The Bank Admin
+	role is granted here, with the binding, and never before: bank permissions without a
+	binding would mean seeing every bank.
+	"""
 	user = frappe.session.user
-	if user == "Guest":
-		frappe.throw(_("Authentication required"), frappe.AuthenticationError)
+	if is_platform_admin(user):
+		frappe.throw(_("Platform administrators do not register banks of their own."), frappe.PermissionError)
 
 	if frappe.db.exists("User Permission", {"user": user, "allow": "A2C Participating Bank"}):
 		frappe.throw(_("User is already associated with an organization."))
@@ -295,7 +291,7 @@ def register_bank(**kwargs):
 			}
 		)
 
-	# Create Bank, Role Profile, and User Permission in one transaction
+	# Create Bank, User Permission and the Bank Admin role in one transaction
 	try:
 		# 1. Create Bank
 		bank = frappe.get_doc(
@@ -331,6 +327,12 @@ def register_bank(**kwargs):
 			}
 		)
 		perm.insert(ignore_permissions=True)
+
+		# 3. Applicant becomes the bank's admin
+		user_doc = frappe.get_doc("User", user)
+		user_doc.roles = [r for r in user_doc.roles if r.role != BANK_APPLICANT_ROLE]
+		user_doc.append_roles(BANK_ADMIN_ROLE)
+		user_doc.save(ignore_permissions=True)
 	except Exception as e:
 		frappe.db.rollback()
 		frappe.throw(_("Failed to register bank: {0}").format(str(e)))
@@ -377,7 +379,7 @@ def save_org_contacts(**kwargs):
 @bank_route("/me/kyc-documents", methods=("POST",), summary="Upload KYC document")
 @validate_request(UploadKycSchema)
 @handle_api_errors
-@require_bank_role(BANK_ADMIN_ROLE)
+@require_permission("A2C Participating Bank", "write")
 def upload_kyc_document(**kwargs):
 	user = frappe.session.user
 	bank = frappe.db.get_value(
@@ -440,7 +442,7 @@ def upload_kyc_document(**kwargs):
 @bank_route("/me/kyc-documents", methods=("GET",), summary="Download KYC document")
 @validate_request(DownloadKycSchema)
 @handle_api_errors
-@require_bank_role(BANK_ADMIN_ROLE)
+@require_permission("A2C Participating Bank", "write")
 def download_kyc_document(**kwargs):
 	"""
 	Streams the bank's stored KYC document back to the caller.
@@ -499,7 +501,7 @@ def upload_image(**kwargs):
 	"""Store a public image and return its URL. Attaching it to a record is the
 	caller's next step (bank logo via update_bank_profile, avatar via update_profile).
 
-	Deliberately has no @require_bank_role, unlike its neighbours in this module:
+	Deliberately has no @require_permission, unlike its neighbours in this module:
 	farmers and development agents upload avatars through it too. It only creates an
 	unattached public File, so authentication is the appropriate bar.
 	"""
@@ -572,8 +574,7 @@ def get_bank_profile():
 
 	# KYC (compliance) and GRO/ops contacts are Bank Admin only.
 	# Agents get the basic bank profile without them.
-	user_doc = frappe.get_doc("User", user)
-	if any(d.role == BANK_ADMIN_ROLE for d in user_doc.roles):
+	if frappe.has_permission("A2C Participating Bank", "write"):
 		data.update(
 			{
 				"gro_name": doc.gro_name,
@@ -616,8 +617,7 @@ def update_bank_profile(**kwargs):
 	if not bank:
 		frappe.throw(_("No bank associated with the current user."))
 
-	user_doc = frappe.get_doc("User", user)
-	if not any(d.role == BANK_ADMIN_ROLE for d in user_doc.roles):
+	if not frappe.has_permission("A2C Participating Bank", "write"):
 		frappe.throw(_("Only Bank Admins can update the organization profile."), frappe.PermissionError)
 
 	doc = frappe.get_doc("A2C Participating Bank", bank)
@@ -686,14 +686,14 @@ def update_bank_status(**kwargs):
 	  *operator*; it has no authority over any bank's standing.
 
 	So the gate is a single tier: only a platform admin -- A2C Administrator or
-	System Manager (ROLE_LEVELS level 1) -- may call this. Bank Admins (level 2),
-	Bank Agents and Development Agents (level 3) are all denied. The transition
+	System Manager -- may call this. Bank Admins, Bank Agents and Development Agents
+	are all denied. The transition
 	itself is then validated against the bank's lifecycle state machine.
 	"""
 	bank_code = kwargs["bank_code"]
 	new_status = kwargs["new_status"]
 
-	if _get_user_level(frappe.session.user) != 1:
+	if not is_platform_admin(frappe.session.user):
 		frappe.throw(
 			_("Only platform administrators can change a bank's status."),
 			frappe.PermissionError,
@@ -726,7 +726,7 @@ def update_bank_status(**kwargs):
 @bank_route("/me/team", methods=("POST",), summary="Invite team member")
 @validate_request(InviteTeamMemberSchema)
 @handle_api_errors
-@require_bank_role(BANK_ADMIN_ROLE)
+@require_permission("A2C Participating Bank", "write")
 def invite_team_member(email: str, full_name: str, password: str, role: str = BANK_AGENT_ROLE):
 	"""Add a Bank Agent to the caller's bank with a temporary password.
 
@@ -737,7 +737,7 @@ def invite_team_member(email: str, full_name: str, password: str, role: str = BA
 	The password is admin-chosen, so it is flagged must-change — the agent cannot
 	open a session with it, only rotate it (oan_auth_service's POST /api/v1/auth/password/initial).
 	"""
-	role = resolve_assignable_role(role, {BANK_AGENT_ROLE})
+	role = assert_can_assign(role)
 
 	user = frappe.session.user
 	bank = frappe.db.get_value(
@@ -769,17 +769,17 @@ def invite_team_member(email: str, full_name: str, password: str, role: str = BA
 		# "created", and for users with no bank yet it granted the Bank Agent role and
 		# joined them to this bank. An invitation only ever creates a new account.
 		frappe.throw(_("Email already in use"), frappe.ValidationError)
-	else:
-		create_user_account(
-			email=email,
-			full_name=full_name,
-			password=password,
-			phone_number="",
-			role=role,
-			must_change_password=True,
-		)
-
 	try:
+		if is_new_user:
+			create_user_account(
+				email=email,
+				full_name=full_name,
+				password=password,
+				phone_number="",
+				role=role,
+				must_change_password=True,
+			)
+
 		user_doc = frappe.get_doc("User", email)
 		if not any(d.role == role for d in user_doc.roles):
 			user_doc.append("roles", {"role": role})
@@ -831,7 +831,7 @@ def invite_team_member(email: str, full_name: str, password: str, role: str = BA
 # -----------------
 @bank_route("/me/team", methods=("GET",), summary="List team members")
 @handle_api_errors
-@require_bank_role(BANK_ADMIN_ROLE)
+@require_permission("A2C Participating Bank", "write")
 def list_users():
 	user = frappe.session.user
 	bank = frappe.db.get_value(
@@ -855,7 +855,7 @@ def list_users():
 
 	roles = frappe.get_all(
 		"Has Role",
-		filters={"parent": ("in", bank_users), "role": ("in", (BANK_ADMIN_ROLE, BANK_AGENT_ROLE))},
+		filters={"parent": ("in", bank_users), "role": ("in", bank_staff_roles())},
 		fields=["parent", "role"],
 	)
 
@@ -880,11 +880,11 @@ class UpdateUserSchema(BaseModel):
 	enabled: bool | None = None
 
 
-def _assert_can_manage_member(email: str) -> tuple[int, bool, bool]:
+def _assert_can_manage_member(email: str) -> tuple[bool, bool]:
 	"""Authorization gate for acting on another user's account. Fails closed.
 
-	Returns (caller_level, is_platform_admin, is_bank_admin) so callers can layer
-	on their own action-specific rules.
+	Returns (is_platform_admin, is_bank_admin) so callers can layer on their own
+	action-specific rules.
 
 	Shared by update_user and reset_member_password: both hand one user power
 	over another's account, so they have to agree on exactly who may reach whom.
@@ -892,15 +892,13 @@ def _assert_can_manage_member(email: str) -> tuple[int, bool, bool]:
 	leaving a cross-bank hole in the other.
 	"""
 	caller = frappe.session.user
-	caller_roles = set(frappe.get_roles(caller))
-	caller_level = _get_user_level(caller)
 
-	# Only two tiers may manage users at all. Platform admins (level 1) act
-	# across banks; Bank Admins act only within their own bank. Everyone else
-	# (Bank Agent, Dev Agent, Farmer) is denied even toward a lower level.
-	is_platform_admin = caller_level == 1
-	is_bank_admin = BANK_ADMIN_ROLE in caller_roles
-	if not (is_platform_admin or is_bank_admin):
+	# Only two tiers may manage users at all. Platform admins act across banks; Bank
+	# Admins (bank staff that may change their bank) act only within their own bank.
+	# Everyone else is denied even toward a lower tier.
+	platform_admin = is_platform_admin(caller)
+	bank_admin = not platform_admin and holds(caller, "A2C Participating Bank", "write")
+	if not (platform_admin or bank_admin):
 		frappe.throw(_("You do not have permission to manage users."), frappe.PermissionError)
 
 	if email == caller:
@@ -909,22 +907,17 @@ def _assert_can_manage_member(email: str) -> tuple[int, bool, bool]:
 	if not frappe.db.exists("User", email):
 		frappe.throw(_("User not found."), frappe.DoesNotExistError)
 
-	target_roles = set(frappe.get_roles(email))
-	target_level = _get_user_level(email)
-
-	# Guard against reaching a peer or a superior (strictly-lower rule).
-	if caller_level >= target_level:
+	# Guard against reaching a peer or a superior: the target must hold strictly less.
+	if not grants_of(frappe.get_roles(email)) < grants_of(frappe.get_roles(caller)):
 		frappe.throw(
-			_("You can only manage users with a lower privilege level than your own."),
+			_("You can only manage users who hold less than you do."),
 			frappe.PermissionError,
 		)
 
-	# Bank Admins (when not also a platform admin) may only manage Bank Agents,
-	# and only within their own bank. Farmers / Dev Agents are platform-managed.
-	if is_bank_admin and not is_platform_admin:
-		if BANK_AGENT_ROLE not in target_roles:
-			frappe.throw(_("Bank Admins can only manage Bank Agents."), frappe.PermissionError)
-
+	# Bank Admins (when not also a platform admin) may only manage users of their own
+	# bank. Farmers / Dev Agents hold rights a Bank Admin does not, so they are out of
+	# reach above.
+	if bank_admin and not platform_admin:
 		caller_bank = frappe.db.get_value(
 			"User Permission", {"user": caller, "allow": "A2C Participating Bank"}, "for_value"
 		)
@@ -936,7 +929,7 @@ def _assert_can_manage_member(email: str) -> tuple[int, bool, bool]:
 		if target_bank != caller_bank:
 			frappe.throw(_("Not permitted to manage a user from another bank."), frappe.PermissionError)
 
-	return caller_level, is_platform_admin, is_bank_admin
+	return platform_admin, bank_admin
 
 
 @bank_route("/me/team/<user_id>", methods=("PATCH",), summary="Update team member")
@@ -945,20 +938,17 @@ def _assert_can_manage_member(email: str) -> tuple[int, bool, bool]:
 def update_user(
 	email: str, full_name: str | None = None, role: str | None = None, enabled: bool | None = None
 ):
-	caller_level, is_platform_admin, is_bank_admin = _assert_can_manage_member(email)
+	_assert_can_manage_member(email)
 
 	if role is not None:
-		if role not in ROLE_LEVELS:
-			frappe.throw(_("Invalid role."), frappe.ValidationError)
-		if ROLE_LEVELS[role] <= caller_level:
+		assert_can_assign(role)
+		if role in bank_staff_roles() and not frappe.db.exists(
+			"User Permission", {"user": email, "allow": "A2C Participating Bank"}
+		):
 			frappe.throw(
-				_("You can only assign roles with a lower privilege level than your own."),
-				frappe.PermissionError,
+				_("Cannot assign a bank role to a user who has no bank binding."),
+				frappe.ValidationError,
 			)
-		# A Bank Admin's only assignable role is Bank Agent — never move a user
-		# into a platform role (Dev Agent / Farmer) from the bank console.
-		if is_bank_admin and not is_platform_admin and role != BANK_AGENT_ROLE:
-			frappe.throw(_("Bank Admins can only assign the Bank Agent role."), frappe.PermissionError)
 
 	target_user = frappe.get_doc("User", email)
 
@@ -966,7 +956,7 @@ def update_user(
 		target_user.first_name = full_name
 
 	if role is not None:
-		target_user.roles = [r for r in target_user.roles if r.role not in _ALL_A2C_ROLES]
+		target_user.roles = [r for r in target_user.roles if r.role not in role_grants()]
 		target_user.append("roles", {"role": role})
 
 	if enabled is not None:
@@ -983,7 +973,7 @@ def update_user(
 @bank_route("/me/team/<user_id>/password-reset", methods=("POST",), summary="Reset member password")
 @validate_request(ResetMemberPasswordSchema)
 @handle_api_errors
-@require_bank_role(BANK_ADMIN_ROLE)
+@require_permission("A2C Participating Bank", "write")
 @rate_limit_per_user(limit=10, window=300)
 def reset_member_password(email: str, password: str):
 	"""Issue a fresh temporary password for a Bank Agent (forgotten-password path).

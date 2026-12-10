@@ -3,6 +3,7 @@ import json
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, now_datetime
+from oan_auth_service.api.utils import require_permission
 from pydantic import BaseModel, Field
 
 from oan_a2c.a2c_marketplace.farmer_identity import (
@@ -11,7 +12,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	bind_fayda_id,
 	get_own_fayda_id,
 )
-from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE, FARMER_ROLE
+from oan_a2c.a2c_marketplace.permissions import require_farmer
 from oan_a2c.a2c_marketplace.stages import (
 	build_status_payloads,
 	resolve_status_filter,
@@ -22,7 +23,6 @@ from oan_a2c.api.utils import (
 	assert_product_selectable,
 	handle_api_errors,
 	idempotent,
-	require_role,
 	success_response,
 	to_tz_aware_iso,
 	validate_request,
@@ -55,7 +55,8 @@ class UpdateFarmerApplicationSchema(BaseModel):
 
 @validate_request(GetAllLoansSchema)
 @handle_api_errors
-@require_role([FARMER_ROLE])
+@require_farmer
+@require_permission("A2C Farmer Profile", "read")
 def list_applications(**kwargs):
 	"""Returns the farmer's own applications.
 
@@ -128,7 +129,8 @@ def list_applications(**kwargs):
 
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
-@require_role([FARMER_ROLE])
+@require_farmer
+@require_permission("A2C Farmer Profile", "read")
 def get_application(**kwargs):
 	"""Returns details of a specific application owned by the farmer."""
 	application_id = kwargs.get("application_id")
@@ -204,7 +206,8 @@ def get_application(**kwargs):
 
 @validate_request(UpdateFarmerApplicationSchema)
 @handle_api_errors
-@require_role([FARMER_ROLE])
+@require_farmer
+@require_permission("A2C Loan Application", "write")
 def update_application(**kwargs):
 	"""Allows a farmer to update their Active application."""
 	application_id = kwargs.get("application_id")
@@ -231,7 +234,8 @@ def update_application(**kwargs):
 
 @validate_request(CreateFarmerApplicationSchema)
 @handle_api_errors
-@require_role([FARMER_ROLE])
+@require_farmer
+@require_permission("A2C Loan Application", "create")
 @idempotent
 def create_application(**kwargs):
 	"""Creates an Active application for the farmer."""
@@ -314,7 +318,7 @@ def create_application(**kwargs):
 
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
-@require_role([FARMER_ROLE, DEVELOPMENT_AGENT_ROLE])
+@require_permission("A2C Loan Application", "write")
 @idempotent
 def submit_application(**kwargs):
 	"""Submits an Active application to the bank (transitions to In Transition)."""

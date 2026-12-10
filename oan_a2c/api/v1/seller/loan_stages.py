@@ -1,5 +1,6 @@
 import frappe
 from frappe import _
+from oan_auth_service.api.utils import require_permission
 from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace.permissions import (
@@ -7,16 +8,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	get_user_bank,
 	is_bank_unbound,
 )
-from oan_a2c.a2c_marketplace.roles import (
-	ADMIN_ROLE,
-	BANK_ADMIN_ROLE,
-	BANK_AGENT_ROLE,
-)
-
-# require_role lives in api/utils.py, NOT in a2c_marketplace/roles.py -- roles.py holds
-# only the role-name constants. Importing it from there raised ImportError at module
-# load, which took down every endpoint in this file.
-from oan_a2c.api.utils import handle_api_errors, require_role, success_response, validate_request
+from oan_a2c.api.utils import handle_api_errors, success_response, validate_request
 
 
 class AddStageSchema(BaseModel):
@@ -80,7 +72,7 @@ def _resolve_bank(bank_arg: str | None = None) -> str:
 
 
 @handle_api_errors
-@require_role([BANK_ADMIN_ROLE, BANK_AGENT_ROLE, ADMIN_ROLE, "System Manager"])
+@require_permission("A2C Loan Status Stage", "report")
 def get_stages(bank: str | None = None):
 	"""List all loan status stages configured for the caller's bank."""
 	effective_bank = _resolve_bank(bank)
@@ -125,7 +117,7 @@ def get_stages(bank: str | None = None):
 @bank_scoped
 @validate_request(AddStageSchema)
 @handle_api_errors
-@require_role([BANK_ADMIN_ROLE, ADMIN_ROLE, "System Manager"])
+@require_permission("A2C Loan Status Stage", "write")
 def add_stage(bank: str | None = None, **kwargs):
 	"""Add a single new stage to the bank's pipeline."""
 	effective_bank = _resolve_bank(bank)
@@ -179,7 +171,7 @@ def add_stage(bank: str | None = None, **kwargs):
 @bank_scoped
 @validate_request(SyncStagesSchema)
 @handle_api_errors
-@require_role([BANK_ADMIN_ROLE, ADMIN_ROLE, "System Manager"])
+@require_permission("A2C Loan Status Stage", "write")
 def sync_stages(bank: str | None = None, **kwargs):
 	"""
 	Single API to manage the entire pipeline:

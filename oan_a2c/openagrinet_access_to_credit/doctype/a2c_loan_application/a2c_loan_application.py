@@ -8,7 +8,6 @@ from frappe.utils import get_first_day, now_datetime
 from oan_auth_service.api.v1.notifications import notify_users
 
 from oan_a2c.a2c_marketplace.permissions import get_bank_members
-from oan_a2c.a2c_marketplace.roles import BANK_ROLES
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
 	CONSENT_WITH_DATA,
 	has_farmer_data,
@@ -18,7 +17,7 @@ from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consen
 class A2CLoanApplication(Document):
 	def _bank_recipients(self):
 		"""Bank Admins + Agents of this application's bank (actor excluded downstream)."""
-		return get_bank_members(self.bank, roles=BANK_ROLES)
+		return get_bank_members(self.bank, permission=("A2C Participating Bank", "read"))
 
 	def before_insert(self):
 		# Stored, not derived at query time: month truncation is a different function on

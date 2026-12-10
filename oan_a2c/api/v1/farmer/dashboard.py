@@ -1,11 +1,11 @@
 import frappe
+from oan_auth_service.api.utils import require_permission
 
 from oan_a2c.a2c_marketplace.farmer_identity import FILLED_PROFILE_FILTER
-from oan_a2c.a2c_marketplace.roles import FARMER_ROLE
+from oan_a2c.a2c_marketplace.permissions import require_farmer
 from oan_a2c.a2c_marketplace.stages import build_status_payloads
 from oan_a2c.api.utils import (
 	handle_api_errors,
-	require_role,
 	success_response,
 	to_tz_aware_iso,
 )
@@ -27,7 +27,8 @@ _PROFILE_FIELDS = (
 
 
 @handle_api_errors
-@require_role([FARMER_ROLE])
+@require_farmer
+@require_permission("A2C Farmer Profile", "read")
 def get_dashboard_summary(**kwargs):
 	"""Aggregated data for the farmer dashboard.
 

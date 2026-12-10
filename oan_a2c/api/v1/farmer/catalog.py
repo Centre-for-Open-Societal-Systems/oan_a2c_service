@@ -10,7 +10,6 @@ from oan_a2c.a2c_marketplace.doctype_schemas import (
 	MAX_TENURE_MONTHS,
 )
 from oan_a2c.a2c_marketplace.permissions import get_user_bank, is_platform_admin
-from oan_a2c.a2c_marketplace.roles import BANK_ROLES
 from oan_a2c.api.utils import (
 	handle_api_errors,
 	match_allowed_tokens,
@@ -275,10 +274,7 @@ def _enrich_products_with_application_counts(products: list[dict]) -> None:
 	if not products:
 		return
 	user = frappe.session.user
-	user_roles = set(frappe.get_roles(user))
-	is_bank_user = (
-		bool(user_roles.intersection(BANK_ROLES)) or bool(get_user_bank(user)) or is_platform_admin(user)
-	)
+	is_bank_user = bool(get_user_bank(user)) or is_platform_admin(user)
 	if not is_bank_user:
 		return
 
@@ -311,10 +307,7 @@ def list_catalog(**kwargs):
 	frappe.has_permission("A2C Loan Product", "read", throw=True)
 
 	user = frappe.session.user
-	user_roles = set(frappe.get_roles(user))
-	is_bank_user = (
-		bool(user_roles.intersection(BANK_ROLES)) or bool(get_user_bank(user)) or is_platform_admin(user)
-	)
+	is_bank_user = bool(get_user_bank(user)) or is_platform_admin(user)
 
 	filters = {}
 	if is_bank_user:

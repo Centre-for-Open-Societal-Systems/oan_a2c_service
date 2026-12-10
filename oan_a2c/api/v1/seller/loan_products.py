@@ -17,7 +17,6 @@ from oan_a2c.a2c_marketplace.permissions import (
 	get_user_bank,
 	is_bank_unbound,
 )
-from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE
 from oan_a2c.api.utils import handle_api_errors, success_response, to_tz_aware_iso, validate_request
 from oan_a2c.api.v1.seller.taxonomy import LOAN_TYPE_REQUIRED, add_product_terms, assert_terms_exist
 
@@ -254,11 +253,11 @@ def set_product_status(**kwargs):
 	if not frappe.has_permission("A2C Loan Product", "write", product_id):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
-	# Approval/lifecycle gate: activating or archiving a product is a Bank Admin /
-	# platform-admin action. Bank Agents can draft and edit products (write) but cannot
-	# approve or retire them — so these transitions need a role check beyond `write`.
-	if status in ("Active", "Archived", "Rejected") and not (
-		is_bank_unbound() or BANK_ADMIN_ROLE in frappe.get_roles()
+	# Approval/lifecycle gate: activating or archiving a product takes `delete` on the
+	# product. Bank Agents can draft and edit products (write) but cannot approve or
+	# retire them, and the roles that may are those holding `delete`.
+	if status in ("Active", "Archived", "Rejected") and not frappe.has_permission(
+		"A2C Loan Product", "delete"
 	):
 		action = "activate" if status == "Active" else status.lower()
 		frappe.throw(_("Only a Bank Admin can {0} a product.").format(action), frappe.PermissionError)

@@ -10,8 +10,29 @@ from oan_a2c.tests.request_context import RequestContextMixin
 class TestUserProfileHook(RequestContextMixin, unittest.TestCase):
 	"""`on_user_profile` feeds oan_auth_service's GET /api/v1/auth/me."""
 
+	def _make_farmer_user(self):
+		email = "profile_hook_farmer@oan.test"
+		if frappe.db.exists("User", email):
+			return frappe.get_doc("User", email)
+		return frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": email,
+				"first_name": "Hook",
+				"last_name": "Farmer",
+				"send_welcome_email": 0,
+				"enabled": 1,
+				"roles": [{"role": FARMER_ROLE}],
+			}
+		).insert(ignore_permissions=True)
+
+	def tearDown(self):
+		if frappe.db.exists("User", "profile_hook_farmer@oan.test"):
+			frappe.delete_doc("User", "profile_hook_farmer@oan.test", ignore_permissions=True, force=True)
+		super().tearDown()
+
 	def test_farmer_profile_has_user_type_and_no_bank(self):
-		user_doc = frappe.get_doc("User", "Administrator")
+		user_doc = self._make_farmer_user()
 
 		namespace, data = on_user_profile(user_doc, [FARMER_ROLE])
 
@@ -27,7 +48,8 @@ class TestUserProfileHook(RequestContextMixin, unittest.TestCase):
 
 		from oan_a2c.tests.request_context import sign_access_token
 
-		token = sign_access_token("Administrator", [FARMER_ROLE])
+		user_doc = self._make_farmer_user()
+		token = sign_access_token(user_doc.name, [FARMER_ROLE])
 
 		self.assertEqual(jwt.decode(token, options={"verify_signature": False})["user_type"], "farmer")
-		self.assertEqual(access_token_claims("Administrator", [FARMER_ROLE]), {"user_type": "farmer"})
+		self.assertEqual(access_token_claims(user_doc.name, [FARMER_ROLE]), {"user_type": "farmer"})

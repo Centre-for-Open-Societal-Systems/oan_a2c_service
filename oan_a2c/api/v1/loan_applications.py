@@ -4,12 +4,12 @@ from typing import Literal
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, sanitize_html
+from oan_auth_service.api.utils import require_permission
 from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import MAX_LOAN_AMOUNT, MAX_QUERY_AMOUNT
 from oan_a2c.a2c_marketplace.farmer_identity import is_filled_profile
 from oan_a2c.a2c_marketplace.permissions import can_see_onboarding_step, get_user_farmer_profile, is_farmer
-from oan_a2c.a2c_marketplace.roles import ADMIN_ROLE, BANK_ADMIN_ROLE, BANK_AGENT_ROLE, DEVELOPMENT_AGENT_ROLE
 from oan_a2c.a2c_marketplace.stages import (
 	SUCCESSFUL_ARCHETYPES,
 	TERMINAL_ARCHETYPES,
@@ -25,7 +25,6 @@ from oan_a2c.api.utils import (
 	assert_product_bank_active,
 	handle_api_errors,
 	parse_multi_value,
-	require_role,
 	success_response,
 	to_tz_aware_iso,
 	validate_request,
@@ -1145,7 +1144,7 @@ class UpdateLoanStatusSchema(BaseModel):
 
 @validate_request(UpdateLoanStatusSchema)
 @handle_api_errors
-@require_role([ADMIN_ROLE, BANK_ADMIN_ROLE, BANK_AGENT_ROLE, DEVELOPMENT_AGENT_ROLE, "System Manager"])
+@require_permission("A2C Loan Application", "report")
 def update_loan_status(**kwargs):
 	"""
 	Updates the status of a loan application. Cannot update if current status is terminal.

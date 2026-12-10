@@ -204,6 +204,10 @@
    "report": 1,
    "role": "A2C Bank Agent",
    "share": 1
+  },
+  {
+   "create": 1,
+   "role": "A2C Bank Applicant"
   }
  ],
  "row_format": "Dynamic",

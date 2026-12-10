@@ -516,8 +516,8 @@ class TestInviteTeamMember(unittest.TestCase):
 			email=invitee, full_name="Rogue Admin", role=BANK_ADMIN_ROLE, password="TempIssued1"
 		)
 
-		self.assertEqual(frappe.local.response.get("http_status_code"), 400)
-		self.assertEqual(res.get("code"), "VALIDATION_ERROR")
+		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
+		self.assertEqual(res.get("code"), "PERMISSION_DENIED")
 		# Rejected before any account exists — not created-then-demoted.
 		self.assertFalse(frappe.db.exists("User", invitee))
 
@@ -529,7 +529,7 @@ class TestInviteTeamMember(unittest.TestCase):
 			email=invitee, full_name="Rogue Dev", role=DEVELOPMENT_AGENT_ROLE, password="TempIssued1"
 		)
 
-		self.assertEqual(res.get("code"), "VALIDATION_ERROR")
+		self.assertEqual(res.get("code"), "PERMISSION_DENIED")
 		self.assertFalse(frappe.db.exists("User", invitee))
 
 	def test_team_list_flags_members_who_have_not_set_a_password(self):
