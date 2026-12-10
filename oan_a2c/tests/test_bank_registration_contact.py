@@ -8,6 +8,7 @@
   mobile number, or the request is refused with a field error.
 - GET /me/profile returns the address the user signed up with, not the synthetic
   account id oan_auth_service names its users by.
+- A2C Participating Bank applies the same rules to Desk saves (BankProfileFields).
 """
 
 import random
@@ -15,19 +16,17 @@ import unittest
 
 import frappe
 
+from oan_a2c.a2c_marketplace.bank_profile import POSTAL_CODE_MESSAGE, WEBSITE_MESSAGE
 from oan_a2c.a2c_marketplace.roles import BANK_APPLICANT_ROLE
-from oan_a2c.api.auth import account_email, account_phone, get_user_profile
+from oan_a2c.api.auth import account_email, get_user_profile
 from oan_a2c.api.utils import validate_request
 from oan_a2c.api.v1.seller.onboarding import (
 	PHONE_MISMATCH_MESSAGE,
-	POSTAL_CODE_MESSAGE,
 	WORK_EMAIL_MISMATCH_MESSAGE,
 	RegisterBankSchema,
 	UpdateBankProfileSchema,
 	register_bank,
 )
-
-WEBSITE_MESSAGE = "Enter a valid website, e.g. https://www.example.com."
 
 
 def _payload(**overrides) -> dict:
@@ -241,6 +240,92 @@ class TestRegisterBankContact(unittest.TestCase):
 		self.assertEqual(res.get("status"), "success", res)
 		self.assertEqual(self._bank(code).registered_email, "work@ex.com")
 
+	def test_legacy_phone_that_is_not_e164_is_not_compared(self):
+		# The submitted phone is always E.164, so a stored number that is not could
+		# never match, not even the user's own: it is treated like a missing one.
+		email = f"legacy-{frappe.generate_hash(length=6)}@ex.com"
+		user = _applicant(email, None)
+		frappe.db.set_value("User", user, "mobile_no", "12345")
+		phone = _random_phone()
+
+		res, code = self._register_as(user, registered_email=email, registered_phone=phone)
+
+		self.assertEqual(res.get("status"), "success", res)
+		self.assertEqual(self._bank(code).registered_phone, phone)
+
+
+def _bank_doc(**overrides):
+	values = {
+		"doctype": "A2C Participating Bank",
+		"bank_code": f"DK{frappe.generate_hash(length=8).upper()}",
+		"bank_name": "Desk Test Bank",
+		"entity_type": "Bank",
+		"registered_city": "Test City",
+		"registered_street": "Bole Road 12",
+		"registered_region": "Addis Ababa",
+		"registered_country": "Ethiopia",
+		"registered_postal_code": "1000",
+		"registered_email": "desk@ex.com",
+		"registered_phone": _random_phone(),
+		"status": "In Review",
+	}
+	values.update(overrides)
+	return frappe.get_doc(values)
+
+
+class TestBankDocTypeRules(unittest.TestCase):
+	"""Desk saves go through A2C Participating Bank.validate() and BankProfileFields."""
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def _assert_refused(self, doc, message):
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			doc.save(ignore_permissions=True)
+		self.assertIn(message, str(ctx.exception))
+
+	def test_insert_with_invalid_postal_code_or_website_is_refused(self):
+		for field, value, message in (
+			("registered_postal_code", "12AB", POSTAL_CODE_MESSAGE),
+			("website", "abc", WEBSITE_MESSAGE),
+		):
+			with self.subTest(field=field):
+				with self.assertRaises(frappe.ValidationError) as ctx:
+					_bank_doc(**{field: value}).insert(ignore_permissions=True)
+				# Keyed by field, so an API caller gets it under the right input.
+				self.assertEqual(ctx.exception.errors, {field: message})
+
+	def test_edit_is_checked_and_saved_trimmed(self):
+		doc = _bank_doc().insert(ignore_permissions=True)
+
+		doc.registered_postal_code = "12"
+		self._assert_refused(doc, POSTAL_CODE_MESSAGE)
+
+		doc.reload()
+		doc.website = "not a url"
+		self._assert_refused(doc, WEBSITE_MESSAGE)
+
+		doc.reload()
+		doc.registered_postal_code = " 2000 "
+		doc.website = " https://www.example.com "
+		doc.save(ignore_permissions=True)
+		saved = frappe.db.get_value(
+			"A2C Participating Bank", doc.name, ["registered_postal_code", "website"], as_dict=True
+		)
+		self.assertEqual(saved.registered_postal_code, "2000")
+		self.assertEqual(saved.website, "https://www.example.com")
+
+	def test_stored_value_the_rules_refuse_does_not_block_an_unrelated_save(self):
+		doc = _bank_doc().insert(ignore_permissions=True)
+		# Saved before the rule existed.
+		frappe.db.set_value("A2C Participating Bank", doc.name, "registered_postal_code", "12")
+
+		doc.reload()
+		doc.brand_name = "New Brand"
+		doc.save(ignore_permissions=True)
+
+		self.assertEqual(frappe.db.get_value("A2C Participating Bank", doc.name, "brand_name"), "New Brand")
+
 
 class TestAccountContactHelpers(unittest.TestCase):
 	def tearDown(self):
@@ -248,11 +333,8 @@ class TestAccountContactHelpers(unittest.TestCase):
 		frappe.db.rollback()
 
 	def test_synthetic_id_is_never_the_account_email(self):
-		phone = _random_phone()
-		user = _applicant(None, phone)
-		doc = frappe.get_doc("User", user)
-		self.assertIsNone(account_email(doc))
-		self.assertEqual(account_phone(doc), phone)
+		user = _applicant(None, _random_phone())
+		self.assertIsNone(account_email(frappe.get_doc("User", user)))
 
 	def test_profile_returns_the_sign_up_address(self):
 		email = f"profile-{frappe.generate_hash(length=6)}@ex.com"

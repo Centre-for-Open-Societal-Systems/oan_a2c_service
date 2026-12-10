@@ -23,7 +23,6 @@ from oan_a2c.api.utils import (
 	handle_api_errors,
 	success_response,
 	validate_password_complexity,
-	validate_phone_string,
 	validate_request,
 )
 
@@ -218,18 +217,6 @@ def account_email(user_doc) -> str | None:
 	if not email or email.endswith(_SYNTHETIC_USER_DOMAIN):
 		return None
 	return email
-
-
-def account_phone(user_doc) -> str | None:
-	"""The user's mobile number in E.164 (as stored at sign-up), or None when there is none."""
-	phone = (user_doc.mobile_no or user_doc.phone or "").strip()
-	if not phone:
-		return None
-	try:
-		return validate_phone_string(phone)
-	except ValueError:
-		# A number stored before the E.164 rule: compare it as it is.
-		return phone
 
 
 @me_route("/profile", methods=("GET",), summary="Get user profile")

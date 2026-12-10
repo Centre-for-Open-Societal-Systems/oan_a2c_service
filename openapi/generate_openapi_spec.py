@@ -1195,6 +1195,28 @@ REQ["UpdateProfileRequest"] = adapt_request_schema("UpdateProfileSchema")
 
 REQ["RegisterBankRequest"] = adapt_request_schema("RegisterBankSchema")
 REQ["UpdateBankProfileRequest"] = adapt_request_schema("UpdateBankProfileSchema")
+
+# A2C-596: the messages the bank profile rules return (a2c_marketplace/bank_profile.py).
+# Added here because the original-spec snapshot predates them.
+_POSTAL_CODE_RULE = (
+	f'4 to 6 digits (0-9), surrounding spaces trimmed. Invalid: "Postal code must be 4{chr(0x2013)}6 digits."'
+)
+REQ["RegisterBankRequest"]["properties"]["registered_postal_code"]["description"] = (
+	f'Required. {_POSTAL_CODE_RULE}; missing or blank: "Postal code is required."'
+)
+REQ["UpdateBankProfileRequest"]["properties"]["registered_postal_code"]["description"] = (
+	f'Left out means unchanged. {_POSTAL_CODE_RULE}; blank: "Postal code is required."'
+)
+REQ["RegisterBankRequest"]["properties"]["registered_email"]["description"] = (
+	"Work email. Must equal the email of the caller's account (case ignored), else 400 "
+	'VALIDATION_ERROR with details.registered_email "Work email must match your account '
+	"email.\" The account's value is saved."
+)
+REQ["RegisterBankRequest"]["properties"]["registered_phone"]["description"] = (
+	"Phone number (E.164). Must equal the caller's account mobile number, else 400 "
+	'VALIDATION_ERROR with details.registered_phone "Phone number must match your account '
+	'phone number."'
+)
 REQ["UpdateBankStatusRequest"] = adapt_request_schema("UpdateBankStatusSchema", strip_fields=["bank_code"])
 REQ["UploadKycRequest"] = adapt_request_schema("UploadKycSchema")
 REQ["UploadImageRequest"] = adapt_request_schema("UploadImageSchema")
