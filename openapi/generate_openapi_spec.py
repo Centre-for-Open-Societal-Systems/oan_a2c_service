@@ -1221,15 +1221,12 @@ REQ["RegisterBankRequest"]["properties"]["bank_code"] = {
 	"title": "Bank Code",
 	"description": f'Required. {_TIN_RULE}; missing or blank: "Tax registration number is required."',
 }
+_TIN_UPDATE_DESCRIPTION = (
+	f'Left out means unchanged. {_TIN_RULE}; blank: "Tax registration number is required." '
+	'A TIN already used by another bank: "This registration number is already in use."'
+)
 REQ["UpdateBankProfileRequest"]["properties"] = {
-	"bank_code": {
-		**_TIN_SCHEMA,
-		"nullable": True,
-		"description": (
-			f'Left out means unchanged. {_TIN_RULE}; blank: "Tax registration number is required." '
-			'A TIN already used by another bank: "This registration number is already in use."'
-		),
-	},
+	"bank_code": {**_TIN_SCHEMA, "nullable": True, "description": _TIN_UPDATE_DESCRIPTION},
 	**REQ["UpdateBankProfileRequest"]["properties"],
 }
 REQ["RegisterBankRequest"]["properties"]["registered_email"]["description"] = (
