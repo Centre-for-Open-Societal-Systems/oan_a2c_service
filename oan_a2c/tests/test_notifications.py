@@ -178,7 +178,7 @@ class TestNotifications(unittest.TestCase):
 				"phone_number": "+251911000001",
 				"loan_amount": 500,
 				"requested_amount": 500,
-				"status": "Active",
+				"status": "In Transition",
 			}
 		).insert(ignore_permissions=True)
 		return app.name
@@ -192,7 +192,7 @@ class TestNotifications(unittest.TestCase):
 
 		frappe.set_user(ADMIN_USER)
 		try:
-			res = update_loan_status(application_id=app_id, status="In Transition", reason="X")
+			res = update_loan_status(application_id=app_id, status="Completed", reason="X")
 		finally:
 			frappe.set_user("Administrator")
 		self.assertEqual(res["status"], "success")
@@ -219,7 +219,7 @@ class TestNotifications(unittest.TestCase):
 
 		frappe.set_user(ADMIN_USER)
 		try:
-			res = update_loan_status(application_id=app_id, status="In Transition")
+			res = update_loan_status(application_id=app_id, status="Completed")
 		finally:
 			frappe.set_user("Administrator")
 		self.assertEqual(res["status"], "success")
