@@ -75,7 +75,10 @@ class A2CLoanProduct(Document):
 					self.has_value_changed(f) and (before.get(f) or self.get(f)) for f in self.CONTENT_FIELDS
 				)
 
-				if has_content_changes and is_bank_admin:
+				# A Bank Admin's content edit re-approves the product, except while it is
+				# Pending Approval (A2C-603): there the edit is part of the review and the
+				# product stays pending until approved through set_product_status, with a reason.
+				if has_content_changes and is_bank_admin and before.status != "Pending Approval":
 					self.status = "Active"
 
 				# 1. Editing content fields on an approved (Active) product is forbidden for non-admins.
