@@ -350,7 +350,7 @@ def _phone_in_use() -> FieldValidationError:
 
 @me_route("/profile", methods=("PATCH",), summary="Update user profile")
 @handle_api_errors
-@api_doc(summary="Update the current user\'s profile", tags=["Identity & Access"])
+@api_doc(summary="Update the current user's profile", tags=["Identity & Access"])
 def update_profile(**kwargs):
 	"""Refuse every profile edit: My Profile is read-only for all users (A2C-598).
 
