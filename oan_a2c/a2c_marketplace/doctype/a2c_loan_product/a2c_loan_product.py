@@ -48,8 +48,8 @@ class A2CLoanProduct(Document):
 				messages.append(f"{loc}: {msg}" if loc else msg)
 			frappe.throw("; ".join(messages), frappe.ValidationError)
 
-	# Content fields whose edit invalidates a prior approval — changing any of
-	# these on an already-approved product forces it back to Pending Approval for re-review.
+	# Content fields: the product's offer as a farmer sees it. They can be changed only
+	# while the product is under review (Pending Approval) or after a rejection.
 	CONTENT_FIELDS = (
 		"product_name",
 		"min_interest_rate",
@@ -75,23 +75,24 @@ class A2CLoanProduct(Document):
 					self.has_value_changed(f) and (before.get(f) or self.get(f)) for f in self.CONTENT_FIELDS
 				)
 
-				# A Bank Admin's content edit re-approves the product, except while it is
-				# Pending Approval (A2C-603): there the edit is part of the review and the
-				# product stays pending until approved through set_product_status, with a reason.
-				if has_content_changes and is_bank_admin and before.status != "Pending Approval":
-					self.status = "Active"
-
-				# 1. Editing content fields on an approved (Active) product is forbidden for non-admins.
-				if before.status == "Active" and not is_bank_admin:
-					if has_content_changes:
+				# A2C-603: these rules apply to every role, Bank Admin included. A content edit
+				# never activates a product; only set_product_status does, with a reason.
+				if has_content_changes:
+					# 1. A live (Active) or retired (Archived) product cannot be edited.
+					if before.status == "Active":
 						frappe.throw(
 							frappe._("Cannot edit a loan product once it is approved (Active)."),
 							frappe.PermissionError,
 						)
+					if before.status == "Archived":
+						frappe.throw(
+							frappe._("Cannot edit an archived loan product."),
+							frappe.PermissionError,
+						)
 
-				# 2. Editing a Rejected product resubmits it for approval (Pending Approval) for non-admins.
-				if before.status == "Rejected" and not is_bank_admin:
-					if has_content_changes:
+					# 2. Editing a Rejected product resubmits it for approval (Pending Approval).
+					#    A Pending Approval product stays pending.
+					if before.status == "Rejected":
 						self.status = "Pending Approval"
 
 		if self.product_name:
