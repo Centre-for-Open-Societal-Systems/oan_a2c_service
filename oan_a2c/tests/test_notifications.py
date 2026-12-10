@@ -176,11 +176,10 @@ class TestNotifications(unittest.TestCase):
 				"first_name": "Abebe",
 				"last_name": "Kebede",
 				"phone_number": "+251911000001",
-				"loan_amount": 5000,
+				"loan_amount": 500,
 				"status": "Submitted",
 			}
 		).insert(ignore_permissions=True)
-		frappe.db.commit()
 		return app.name
 
 	def test_status_change_notification_includes_reason_and_omits_actor_email(self):
@@ -189,7 +188,6 @@ class TestNotifications(unittest.TestCase):
 
 		app_id = self._make_submitted_application()
 		frappe.db.delete("Notification Log", {"for_user": ["in", [ADMIN_USER, AGENT_USER]]})
-		frappe.db.commit()
 
 		frappe.set_user(ADMIN_USER)
 		try:
@@ -217,7 +215,6 @@ class TestNotifications(unittest.TestCase):
 
 		app_id = self._make_submitted_application()
 		frappe.db.delete("Notification Log", {"for_user": ["in", [ADMIN_USER, AGENT_USER]]})
-		frappe.db.commit()
 
 		frappe.set_user(ADMIN_USER)
 		try:
