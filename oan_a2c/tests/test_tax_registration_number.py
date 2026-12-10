@@ -11,14 +11,10 @@ import unittest
 
 import frappe
 
+from oan_a2c.a2c_marketplace.bank_profile import TIN_MESSAGE, TIN_REQUIRED_MESSAGE
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_APPLICANT_ROLE
 from oan_a2c.api.utils import validate_request
-from oan_a2c.api.v1.seller.onboarding import (
-	TIN_MESSAGE,
-	TIN_REQUIRED_MESSAGE,
-	RegisterBankSchema,
-	UpdateBankProfileSchema,
-)
+from oan_a2c.api.v1.seller.onboarding import RegisterBankSchema, UpdateBankProfileSchema
 
 # Arabic-Indic digits: \d would take them, the rule must not. Built with chr() to keep
 # non-ASCII characters out of the source.
@@ -257,3 +253,36 @@ class TestTaxRegistrationNumberEndpoints(unittest.TestCase):
 		self.assertEqual(res.get("status"), "error", res)
 		self.assertIn("already in use", res.get("message", ""), res)
 		self.assertEqual(frappe.db.get_value("A2C Participating Bank", bank_id, "bank_code"), own_tin)
+
+
+class TestTaxRegistrationNumberOnDoctype(unittest.TestCase):
+	"""The rule lives in BankProfileFields, but A2C Participating Bank.validate() leaves
+	bank_code to the API (DOCTYPE_UNCHECKED_FIELDS): seed data and fixtures still use it
+	as a short bank code."""
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_shared_model_carries_the_rule(self):
+		from oan_a2c.a2c_marketplace.bank_profile import DOCTYPE_UNCHECKED_FIELDS, BankProfileFields
+
+		self.assertIn("bank_code", BankProfileFields.model_fields)
+		self.assertIn("bank_code", DOCTYPE_UNCHECKED_FIELDS)
+		# The profile update inherits it rather than re-declaring it.
+		self.assertNotIn("bank_code", UpdateBankProfileSchema.__annotations__)
+
+	def test_desk_insert_does_not_check_bank_code(self):
+		code = f"CBE-{frappe.generate_hash(length=6)}"
+		doc = frappe.get_doc(
+			{
+				"doctype": "A2C Participating Bank",
+				"bank_name": f"Desk TIN Bank {code}",
+				"bank_code": code,
+				"entity_type": "Bank",
+				"registered_email": "desk-tin@ex.com",
+				"registered_phone": "+251911223344",
+				"registered_region": "Addis Ababa",
+				"registered_country": "Ethiopia",
+			}
+		).insert(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("A2C Participating Bank", doc.name, "bank_code"), code)

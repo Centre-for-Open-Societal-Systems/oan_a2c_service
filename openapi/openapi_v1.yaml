@@ -4654,9 +4654,10 @@ components:
           type: string
           nullable: true
         bank_code:
-          description: Tax registration number (TIN). 9-10 digits only, no spaces or
-            special characters; surrounding spaces are trimmed and the value is saved
-            as entered.
+          description: 'Required. Tax registration number (TIN): 9 to 10 digits (0-9), no spaces or special
+            characters; surrounding spaces trimmed, saved as entered. Invalid: 400 VALIDATION_ERROR with
+            details.bank_code "Tax registration number must be 9–10 digits, with no spaces or special
+            characters."; missing or blank: "Tax registration number is required."'
           maxLength: 10
           minLength: 9
           pattern: ^[0-9]{9,10}$
@@ -4697,15 +4698,23 @@ components:
           title: Registered Country
           type: string
         registered_postal_code:
+          description: 'Required. 4 to 6 digits (0-9), surrounding spaces trimmed. Invalid:
+            "Postal code must be 4–6 digits."; missing or blank: "Postal code is required."'
           maxLength: 6
           minLength: 4
           pattern: ^\d{4,6}$
           title: Registered Postal Code
           type: string
         registered_email:
+          description: Work email. Must equal the email of the caller's account (case
+            ignored), else 400 VALIDATION_ERROR with details.registered_email "Work email
+            must match your account email." The account's value is saved.
           type: string
           nullable: true
         registered_phone:
+          description: Phone number (E.164). Must equal the caller's account mobile number,
+            else 400 VALIDATION_ERROR with details.registered_phone "Phone number must match
+            your account phone number."
           title: Registered Phone
           type: string
         website:
@@ -4728,9 +4737,11 @@ components:
       type: object
       properties:
         bank_code:
-          description: Tax registration number (TIN). Left out means unchanged; blank
-            is refused. 9-10 digits only, no spaces or special characters; surrounding
-            spaces are trimmed. A TIN already used by another bank is refused.
+          description: 'Left out means unchanged. Tax registration number (TIN): 9 to 10 digits (0-9),
+            no spaces or special characters; surrounding spaces trimmed, saved as entered. Invalid: 400
+            VALIDATION_ERROR with details.bank_code "Tax registration number must be 9–10 digits, with
+            no spaces or special characters."; blank: "Tax registration number is required." A TIN already
+            used by another bank: "This registration number is already in use."'
           maxLength: 10
           minLength: 9
           pattern: ^[0-9]{9,10}$
@@ -4792,6 +4803,8 @@ components:
           type: string
           nullable: true
         registered_postal_code:
+          description: 'Left out means unchanged. 4 to 6 digits (0-9), surrounding spaces
+            trimmed. Invalid: "Postal code must be 4–6 digits."; blank: "Postal code is required."'
           maxLength: 6
           minLength: 4
           pattern: ^\d{4,6}$

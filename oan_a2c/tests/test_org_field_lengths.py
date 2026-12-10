@@ -176,7 +176,7 @@ class TestOrgFieldLengthSchemas(unittest.TestCase):
 
 	def test_website_format_is_still_checked(self):
 		res = _register(**_register_payload(website="not a url"))
-		self._assert_error(res, "website", "Website must be a valid URL")
+		self._assert_error(res, "website", "Enter a valid website, e.g. https://www.example.com.")
 
 
 def _user(email, role):
@@ -202,7 +202,8 @@ class TestOrgFieldLengthEndpoints(unittest.TestCase):
 		res = register_bank(
 			**_register_payload(
 				bank_code=self.tin,
-				registered_email=f"reg-{h}@ex.com",
+				# A2C-596: the work email must be the account's own.
+				registered_email=applicant,
 				**overrides,
 			)
 		)

@@ -42,7 +42,8 @@ def _bank(h, code):
 			"bank_code": code,
 			"entity_type": "Bank",
 			"registered_email": f"reg-{h}@ex.com",
-			"registered_phone": "251900000000",
+			# International format: A2C Participating Bank checks it (A2C-596).
+			"registered_phone": "+251900000000",
 			"registered_region": "Addis Ababa",
 			"registered_country": "Ethiopia",
 		}

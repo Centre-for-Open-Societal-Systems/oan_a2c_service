@@ -1195,6 +1195,53 @@ REQ["UpdateProfileRequest"] = adapt_request_schema("UpdateProfileSchema")
 
 REQ["RegisterBankRequest"] = adapt_request_schema("RegisterBankSchema")
 REQ["UpdateBankProfileRequest"] = adapt_request_schema("UpdateBankProfileSchema")
+
+# A2C-596: the messages the bank profile rules return (a2c_marketplace/bank_profile.py).
+# Added here because the original-spec snapshot predates them.
+_POSTAL_CODE_RULE = (
+	f'4 to 6 digits (0-9), surrounding spaces trimmed. Invalid: "Postal code must be 4{chr(0x2013)}6 digits."'
+)
+REQ["RegisterBankRequest"]["properties"]["registered_postal_code"]["description"] = (
+	f'Required. {_POSTAL_CODE_RULE}; missing or blank: "Postal code is required."'
+)
+REQ["UpdateBankProfileRequest"]["properties"]["registered_postal_code"]["description"] = (
+	f'Left out means unchanged. {_POSTAL_CODE_RULE}; blank: "Postal code is required."'
+)
+# A2C-597: the tax registration number (bank_code) rule. Set in full because the
+# snapshot has the old 2-140 limits and no bank_code on the profile update at all.
+_TIN_RULE = (
+	"Tax registration number (TIN): 9 to 10 digits (0-9), no spaces or special characters; "
+	"surrounding spaces trimmed, saved as entered. Invalid: 400 VALIDATION_ERROR with "
+	f'details.bank_code "Tax registration number must be 9{chr(0x2013)}10 digits, with no '
+	'spaces or special characters."'
+)
+_TIN_SCHEMA = {"type": "string", "minLength": 9, "maxLength": 10, "pattern": "^[0-9]{9,10}$"}
+REQ["RegisterBankRequest"]["properties"]["bank_code"] = {
+	**_TIN_SCHEMA,
+	"title": "Bank Code",
+	"description": f'Required. {_TIN_RULE}; missing or blank: "Tax registration number is required."',
+}
+REQ["UpdateBankProfileRequest"]["properties"] = {
+	"bank_code": {
+		**_TIN_SCHEMA,
+		"nullable": True,
+		"description": (
+			f'Left out means unchanged. {_TIN_RULE}; blank: "Tax registration number is required." '
+			'A TIN already used by another bank: "This registration number is already in use."'
+		),
+	},
+	**REQ["UpdateBankProfileRequest"]["properties"],
+}
+REQ["RegisterBankRequest"]["properties"]["registered_email"]["description"] = (
+	"Work email. Must equal the email of the caller's account (case ignored), else 400 "
+	'VALIDATION_ERROR with details.registered_email "Work email must match your account '
+	"email.\" The account's value is saved."
+)
+REQ["RegisterBankRequest"]["properties"]["registered_phone"]["description"] = (
+	"Phone number (E.164). Must equal the caller's account mobile number, else 400 "
+	'VALIDATION_ERROR with details.registered_phone "Phone number must match your account '
+	'phone number."'
+)
 REQ["UpdateBankStatusRequest"] = adapt_request_schema("UpdateBankStatusSchema", strip_fields=["bank_code"])
 REQ["UploadKycRequest"] = adapt_request_schema("UploadKycSchema")
 REQ["UploadImageRequest"] = adapt_request_schema("UploadImageSchema")

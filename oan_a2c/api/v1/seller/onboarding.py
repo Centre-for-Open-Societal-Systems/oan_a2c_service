@@ -1,21 +1,19 @@
-import re
 from typing import Annotated
 
 import frappe
 from frappe import _
 from oan_auth_service.api.utils import rate_limit_per_user, require_permission
-from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 
-from oan_a2c.a2c_marketplace.doctype_schemas import (
-	ORG_TEXT_MAX_LENGTH,
-	ORG_TEXT_MIN_LENGTH,
-	POSTAL_CODE_MAX_LENGTH,
-	POSTAL_CODE_MIN_LENGTH,
-	POSTAL_CODE_REGEX,
-	TIN_MAX_LENGTH,
-	TIN_MIN_LENGTH,
-	TIN_REGEX,
-	WEBSITE_REGEX,
+from oan_a2c.a2c_marketplace.bank_profile import (
+	ENTITY_TYPE,
+	LEGAL_ENTITY_NAME,
+	STREET_ADDRESS,
+	BankProfileFields,
+	org_text_input,
+	postal_code,
+	required_on_register,
+	tax_registration_number,
 )
 from oan_a2c.a2c_marketplace.permissions import (
 	assert_bank_active,
@@ -26,7 +24,12 @@ from oan_a2c.a2c_marketplace.permissions import (
 	role_grants,
 )
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_AGENT_ROLE, BANK_APPLICANT_ROLE
-from oan_a2c.api.auth import _phone_in_use, _resolve_gender, _resolve_language
+from oan_a2c.api.auth import (
+	_phone_in_use,
+	_resolve_gender,
+	_resolve_language,
+	account_email,
+)
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
 	FieldValidationError,
@@ -37,6 +40,7 @@ from oan_a2c.api.utils import (
 	UserEmail,
 	handle_api_errors,
 	success_response,
+	validate_phone_string,
 	validate_request,
 )
 from oan_a2c.api.v1.auth import create_user_account
@@ -64,171 +68,33 @@ def assert_can_assign(role: str) -> str:
 	return role
 
 
-def _org_text(
-	label: str,
-	*,
-	required: bool,
-	min_length: int | None = ORG_TEXT_MIN_LENGTH,
-	pattern: str | None = None,
-	pattern_message: str | None = None,
-) -> AfterValidator:
-	"""Length rule for the bank's organisation text fields (A2C-595).
+class RegisterBankSchema(BankProfileFields):
+	"""POST /v1/banks. Inherits every profile rule; re-declares only what registration
+	requires."""
 
-	The value is trimmed first and the trimmed value is what gets saved, so a value
-	made only of spaces counts as empty. Empty is refused for a required field
-	("is required") and kept as "" for an optional one, which on the profile update
-	clears the field. None is left alone: on the profile update it means the field
-	was not sent and stays unchanged.
-	"""
-
-	def check(value: str | None) -> str | None:
-		if value is None:
-			return None
-		text = value.strip()
-		if not text:
-			if required:
-				raise ValueError(f"{label} is required.")
-			return ""
-		if min_length and not min_length <= len(text) <= ORG_TEXT_MAX_LENGTH:
-			raise ValueError(f"{label} must be {min_length}-{ORG_TEXT_MAX_LENGTH} characters.")
-		if len(text) > ORG_TEXT_MAX_LENGTH:
-			raise ValueError(f"{label} must be at most {ORG_TEXT_MAX_LENGTH} characters.")
-		if pattern and not re.fullmatch(pattern, text):
-			raise ValueError(pattern_message)
-		return text
-
-	return AfterValidator(check)
-
-
-def _org_text_input(label: str, *, allow_none: bool) -> BeforeValidator:
-	"""Type check for the same fields, run before pydantic's own, so a missing, null
-	or non-text value gets "{label} is required." / "{label} must be text." rather
-	than pydantic's "Field required" / "Input should be a valid string".
-
-	For a missing field to reach this, the field needs a None default validated
-	with validate_default=True (see _required_on_register).
-	"""
-
-	def check(value):
-		if value is None:
-			if allow_none:
-				return None
-			raise ValueError(f"{label} is required.")
-		if not isinstance(value, str):
-			raise ValueError(f"{label} must be text.")
-		return value
-
-	return BeforeValidator(check)
-
-
-def _required_on_register():
-	# Missing is validated like null, so it gets the field's own "is required."
-	return Field(None, validate_default=True)
-
-
-# "9-10" with an en dash, as the form shows it. chr() keeps the character out of the
-# source, where ruff (RUF001) would flag it.
-TIN_MESSAGE = (
-	f"Tax registration number must be {TIN_MIN_LENGTH}{chr(0x2013)}{TIN_MAX_LENGTH} digits, "
-	"with no spaces or special characters."
-)
-TIN_REQUIRED_MESSAGE = "Tax registration number is required."
-
-
-def _tax_registration_number(*, allow_none: bool) -> BeforeValidator:
-	"""Tax registration number (bank_code) rule (A2C-597): 9 to 10 ASCII digits.
-
-	Only surrounding spaces are trimmed; nothing else is removed, so the saved value
-	is exactly what the user typed. Anything else -- letters, "-", "/", inner spaces,
-	other scripts' digits, a JSON number (which would lose leading zeros) -- is
-	refused with TIN_MESSAGE. Missing, null or blank is "is required", except that on
-	the profile update None means "not sent, unchanged".
-	"""
-
-	def check(value):
-		if value is None:
-			if allow_none:
-				return None
-			raise ValueError(TIN_REQUIRED_MESSAGE)
-		if not isinstance(value, str):
-			raise ValueError(TIN_MESSAGE)
-		text = value.strip()
-		if not text:
-			raise ValueError(TIN_REQUIRED_MESSAGE)
-		if not re.fullmatch(TIN_REGEX, text):
-			raise ValueError(TIN_MESSAGE)
-		return text
-
-	return BeforeValidator(check)
-
-
-_LEGAL_ENTITY_NAME = _org_text("Legal entity name", required=True)
-_BRAND_NAME = _org_text("Brand name", required=False)
-_ENTITY_TYPE = _org_text("Entity type", required=True)
-_STREET_ADDRESS = _org_text("Street address", required=True)
-_WEBSITE = _org_text(
-	"Website",
-	required=False,
-	min_length=None,
-	pattern=WEBSITE_REGEX,
-	pattern_message="Website must be a valid URL, e.g. https://www.example.com.",
-)
-
-# Registration: the required fields refuse missing/null. Profile update: None means
-# "not sent, unchanged", so every field lets it through.
-_LEGAL_ENTITY_NAME_REQUIRED = _org_text_input("Legal entity name", allow_none=False)
-_ENTITY_TYPE_REQUIRED = _org_text_input("Entity type", allow_none=False)
-_STREET_ADDRESS_REQUIRED = _org_text_input("Street address", allow_none=False)
-_LEGAL_ENTITY_NAME_INPUT = _org_text_input("Legal entity name", allow_none=True)
-_BRAND_NAME_INPUT = _org_text_input("Brand name", allow_none=True)
-_ENTITY_TYPE_INPUT = _org_text_input("Entity type", allow_none=True)
-_STREET_ADDRESS_INPUT = _org_text_input("Street address", allow_none=True)
-_WEBSITE_INPUT = _org_text_input("Website", allow_none=True)
-
-
-class RegisterBankSchema(BaseModel):
-	bank_name: Annotated[str, _LEGAL_ENTITY_NAME_REQUIRED, _LEGAL_ENTITY_NAME] = _required_on_register()
-	brand_name: Annotated[str | None, _BRAND_NAME_INPUT, _BRAND_NAME] = None
-	bank_code: Annotated[str, _tax_registration_number(allow_none=False)] = _required_on_register()
-	entity_type: Annotated[str, _ENTITY_TYPE_REQUIRED, _ENTITY_TYPE] = _required_on_register()
-	registered_street: Annotated[str, _STREET_ADDRESS_REQUIRED, _STREET_ADDRESS] = _required_on_register()
-	registered_kebele_village: str | None = Field(None, max_length=140)
-	registered_woreda_district: str | None = Field(None, max_length=140)
-	registered_zone: str | None = Field(None, max_length=140)
+	bank_name: Annotated[str, org_text_input("Legal entity name", allow_none=False), LEGAL_ENTITY_NAME] = (
+		required_on_register()
+	)
+	bank_code: Annotated[str, tax_registration_number(allow_none=False)] = required_on_register()
+	entity_type: Annotated[str, org_text_input("Entity type", allow_none=False), ENTITY_TYPE] = (
+		required_on_register()
+	)
+	registered_street: Annotated[str, org_text_input("Street address", allow_none=False), STREET_ADDRESS] = (
+		required_on_register()
+	)
 	registered_region: str = Field(..., min_length=2, max_length=140)
 	registered_country: str = Field(..., min_length=2, max_length=140)
-	registered_postal_code: str = Field(
-		...,
-		min_length=POSTAL_CODE_MIN_LENGTH,
-		max_length=POSTAL_CODE_MAX_LENGTH,
-		pattern=POSTAL_CODE_REGEX,
-	)
+	registered_postal_code: Annotated[str, postal_code(allow_none=False)] = required_on_register()
+	# Work email and phone: register_bank requires them to equal the caller's account
+	# email and mobile number (A2C-596).
 	registered_email: SafeEmail
 	registered_phone: RequiredPhone
-	website: Annotated[str | None, _WEBSITE_INPUT, _WEBSITE] = None
 
 
-class UpdateBankProfileSchema(BaseModel):
-	# A field left out (None) stays unchanged; a required one sent blank is refused.
-	bank_name: Annotated[str | None, _LEGAL_ENTITY_NAME_INPUT, _LEGAL_ENTITY_NAME] = None
-	bank_code: Annotated[str | None, _tax_registration_number(allow_none=True)] = None
-	brand_name: Annotated[str | None, _BRAND_NAME_INPUT, _BRAND_NAME] = None
-	entity_type: Annotated[str | None, _ENTITY_TYPE_INPUT, _ENTITY_TYPE] = None
-	website: Annotated[str | None, _WEBSITE_INPUT, _WEBSITE] = None
-	registered_street: Annotated[str | None, _STREET_ADDRESS_INPUT, _STREET_ADDRESS] = None
-	registered_kebele_village: str | None = Field(None, max_length=140)
-	registered_woreda_district: str | None = Field(None, max_length=140)
-	registered_zone: str | None = Field(None, max_length=140)
-	registered_region: str | None = Field(None, max_length=140)
-	registered_country: str | None = Field(None, max_length=140)
-	registered_postal_code: str | None = Field(
-		None,
-		min_length=POSTAL_CODE_MIN_LENGTH,
-		max_length=POSTAL_CODE_MAX_LENGTH,
-		pattern=POSTAL_CODE_REGEX,
-	)
-	registered_email: SafeEmail | None = None
-	registered_phone: RequiredPhone | None = None
+class UpdateBankProfileSchema(BankProfileFields):
+	"""PUT /v1/banks/me/profile. A field left out (None) stays unchanged; a required
+	one sent blank is refused."""
+
 	logo: str | None = Field(None, max_length=255)
 
 	@field_validator("registered_zone")
@@ -383,6 +249,10 @@ class ResetMemberPasswordSchema(BaseModel):
 # -----------------
 # 2. register_bank
 # -----------------
+WORK_EMAIL_MISMATCH_MESSAGE = "Work email must match your account email."
+PHONE_MISMATCH_MESSAGE = "Phone number must match your account phone number."
+
+
 @validate_request(RegisterBankSchema)
 @handle_api_errors
 @require_permission("A2C Participating Bank", "create")
@@ -399,6 +269,34 @@ def register_bank(**kwargs):
 
 	if frappe.db.exists("User Permission", {"user": user, "allow": "A2C Participating Bank"}):
 		frappe.throw(_("User is already associated with an organization."))
+
+	# A2C-596: Work Email and Phone must be the caller's own. The registration form
+	# fills both in from the account and does not let the Bank Admin change them, so a
+	# different value did not come from that form: refuse it with a field error. The
+	# account's values are saved (lower-case email, E.164 phone). A value the account
+	# does not have (signed up with only a phone number, or only an email) cannot be
+	# compared, so the submitted one is kept.
+	user_doc = frappe.get_doc("User", user)
+	registered_email = kwargs.get("registered_email")
+	registered_phone = kwargs.get("registered_phone")
+	own_email = account_email(user_doc)
+	try:
+		# registered_phone is E.164 (RequiredPhone), so compare in E.164 too.
+		own_phone = validate_phone_string((user_doc.mobile_no or user_doc.phone or "").strip()) or None
+	except ValueError:
+		# A legacy number that is not valid E.164 cannot be compared with the submitted
+		# one; treated like a missing one rather than refusing the user's own number.
+		own_phone = None
+
+	errors = {}
+	if own_email and (registered_email or "").strip().lower() != own_email:
+		errors["registered_email"] = WORK_EMAIL_MISMATCH_MESSAGE
+	if own_phone and registered_phone != own_phone:
+		errors["registered_phone"] = PHONE_MISMATCH_MESSAGE
+	if errors:
+		raise FieldValidationError(errors=errors)
+	registered_email = own_email or registered_email
+	registered_phone = own_phone or registered_phone
 
 	# Already checked and trimmed by the schema (A2C-597); saved exactly as entered.
 	bank_code = kwargs["bank_code"]
@@ -441,8 +339,8 @@ def register_bank(**kwargs):
 				"registered_region": kwargs.get("registered_region"),
 				"registered_country": kwargs.get("registered_country"),
 				"registered_postal_code": kwargs.get("registered_postal_code"),
-				"registered_email": kwargs.get("registered_email"),
-				"registered_phone": kwargs.get("registered_phone"),
+				"registered_email": registered_email,
+				"registered_phone": registered_phone,
 				"website": kwargs.get("website"),
 				"status": "In Review",
 			}

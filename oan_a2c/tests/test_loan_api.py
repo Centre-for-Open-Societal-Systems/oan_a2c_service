@@ -868,6 +868,8 @@ class TestLoanStatusReadPath(ApiTestCase):
 		super().setUpClass()
 		frappe.set_user("Administrator")
 		cls.h = frappe.generate_hash(length=6)
+		# The hash is hex; a phone needs digits (A2C Participating Bank checks it, A2C-596).
+		digits = f"{int(cls.h, 16) % 1_000_000:06d}"
 
 		# Create 2 test banks
 		cls.bank_1 = frappe.get_doc(
@@ -875,7 +877,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 				"doctype": "A2C Participating Bank",
 				"bank_name": f"ReadPath Bank 1 {cls.h}",
 				"bank_code": f"RP_BANK_1_{cls.h}",
-				"registered_phone": f"+251911{cls.h[:6]}",
+				"registered_phone": f"+251911{digits}",
 				"kyc_document": "/private/files/test_kyc.pdf",
 				"gro_name": "Test GRO 1",
 				"ops_name": "Test Ops 1",
@@ -889,7 +891,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 				"doctype": "A2C Participating Bank",
 				"bank_name": f"ReadPath Bank 2 {cls.h}",
 				"bank_code": f"RP_BANK_2_{cls.h}",
-				"registered_phone": f"+251912{cls.h[:6]}",
+				"registered_phone": f"+251912{digits}",
 				"kyc_document": "/private/files/test_kyc.pdf",
 				"gro_name": "Test GRO 2",
 				"ops_name": "Test Ops 2",
