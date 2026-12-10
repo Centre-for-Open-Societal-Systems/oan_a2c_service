@@ -8,6 +8,7 @@ from pydantic import BaseModel, BeforeValidator, Field, field_validator
 from oan_a2c.a2c_marketplace.farmer_identity import get_own_fayda_id
 from oan_a2c.a2c_marketplace.permissions import (
 	PERMISSION_ACTIONS,
+	ProfileNotEditable,
 	a2c_doctypes,
 	holds,
 	is_development_agent,
@@ -245,7 +246,9 @@ def get_user_profile():
 	else:
 		user_role_label = _USER_TYPE_LABELS.get(user_type) or (roles[0] if roles else "User")
 	organization = bank_context.get("bank_name") or "OpenAgriNet"
-	employee_id = getattr(user, "employee_id", None) or getattr(user, "employee", None) or user.name
+	# Never the account's docname: for oan_auth_service accounts that is the synthetic
+	# `<hash>@id.openagrinet.internal` id, which the UI showed as the email (A2C-598).
+	employee_id = getattr(user, "employee_id", None) or getattr(user, "employee", None) or account_email(user)
 
 	member_since = ""
 	if getattr(user, "creation", None):
@@ -442,9 +445,15 @@ def update_profile(
 	middleware covers, so a Bearer-token caller is treated as Guest there.) The URL must
 	belong to a file this user uploaded -- any other reference is rejected with 403.
 	Pass an empty string to clear the avatar.
+
+	A Bank Admin's profile is read-only (A2C-598): the request is refused with 403
+	PROFILE_NOT_EDITABLE and nothing is saved.
 	"""
 	if frappe.session.user == "Guest":
 		frappe.throw(_("Not permitted"), frappe.AuthenticationError)
+	if _classify_user_type(frappe.session.user) == "bank_admin":
+		# The account stands for the bank: name and contact come from the account and bank records.
+		raise ProfileNotEditable(_("Bank Admin profile cannot be edited."))
 
 	user = frappe.get_doc("User", frappe.session.user)
 	_refuse_clearing_required_fields(user, phone_number=phone_number, language=language)

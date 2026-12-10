@@ -4607,6 +4607,9 @@ components:
       - new_password
     UpdateProfileRequest:
       type: object
+      description: 'A field left out stays unchanged. A Bank Admin''s profile is read-only:
+        the request is refused with 403 PROFILE_NOT_EDITABLE "Bank Admin profile cannot
+        be edited." and nothing is saved.'
       properties:
         full_name:
           maxLength: 100

@@ -40,6 +40,16 @@ class NotOwnFaydaId(frappe.PermissionError):
 	"""
 
 
+class ProfileNotEditable(frappe.PermissionError):
+	"""Raised when a user whose profile is read-only tries to change it (A2C-598).
+
+	A Bank Admin account stands for the bank, so its name and contact details come
+	from the account and bank records, not from the My Profile screen.
+	handle_api_errors catches it before the generic PermissionError branch to pass
+	the message through with a PROFILE_NOT_EDITABLE code.
+	"""
+
+
 def holds(user, doctype, ptype) -> bool:
 	"""Whether the role permissions give `user` `ptype` on `doctype`.
 
