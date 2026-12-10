@@ -1,4 +1,3 @@
-import re
 from typing import Annotated
 
 import frappe
@@ -14,6 +13,7 @@ from oan_a2c.a2c_marketplace.bank_profile import (
 	org_text_input,
 	postal_code,
 	required_on_register,
+	tax_registration_number,
 )
 from oan_a2c.a2c_marketplace.permissions import (
 	assert_bank_active,
@@ -70,12 +70,12 @@ def assert_can_assign(role: str) -> str:
 
 class RegisterBankSchema(BankProfileFields):
 	"""POST /v1/banks. Inherits every profile rule; re-declares only what registration
-	requires, plus the registration number."""
+	requires."""
 
 	bank_name: Annotated[str, org_text_input("Legal entity name", allow_none=False), LEGAL_ENTITY_NAME] = (
 		required_on_register()
 	)
-	bank_code: str = Field(..., min_length=2, max_length=140)
+	bank_code: Annotated[str, tax_registration_number(allow_none=False)] = required_on_register()
 	entity_type: Annotated[str, org_text_input("Entity type", allow_none=False), ENTITY_TYPE] = (
 		required_on_register()
 	)
@@ -95,15 +95,7 @@ class UpdateBankProfileSchema(BankProfileFields):
 	"""PUT /v1/banks/me/profile. A field left out (None) stays unchanged; a required
 	one sent blank is refused."""
 
-	bank_code: str | None = Field(None, max_length=140)
 	logo: str | None = Field(None, max_length=255)
-
-	@field_validator("bank_code")
-	@classmethod
-	def bank_code_not_blank(cls, v: str | None) -> str | None:
-		if v is not None and not re.sub(r"[^A-Za-z0-9]", "", v):
-			raise ValueError("Registration number is required.")
-		return v
 
 	@field_validator("registered_zone")
 	@classmethod
@@ -257,10 +249,6 @@ class ResetMemberPasswordSchema(BaseModel):
 # -----------------
 # 2. register_bank
 # -----------------
-def normalize_tin(tin: str) -> str:
-	return re.sub(r"[^A-Z0-9]", "", str(tin).upper())
-
-
 WORK_EMAIL_MISMATCH_MESSAGE = "Work email must match your account email."
 PHONE_MISMATCH_MESSAGE = "Phone number must match your account phone number."
 
@@ -310,7 +298,8 @@ def register_bank(**kwargs):
 	registered_email = own_email or registered_email
 	registered_phone = own_phone or registered_phone
 
-	bank_code = normalize_tin(kwargs.get("bank_code"))
+	# Already checked and trimmed by the schema (A2C-597); saved exactly as entered.
+	bank_code = kwargs["bank_code"]
 
 	existing_bank = frappe.db.exists("A2C Participating Bank", {"bank_code": bank_code})
 	if existing_bank:
@@ -666,7 +655,7 @@ def update_bank_profile(**kwargs):
 
 	new_bank_code = kwargs.get("bank_code")
 	if new_bank_code is not None:
-		new_bank_code = normalize_tin(new_bank_code)
+		# Already checked and trimmed by the schema (A2C-597); saved exactly as entered.
 		if new_bank_code != doc.bank_code:
 			if frappe.db.exists(
 				"A2C Participating Bank", {"bank_code": new_bank_code, "name": ["!=", doc.name]}

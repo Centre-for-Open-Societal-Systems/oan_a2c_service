@@ -6,7 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from pydantic import ValidationError
 
-from oan_a2c.a2c_marketplace.bank_profile import BankProfileFields
+from oan_a2c.a2c_marketplace.bank_profile import DOCTYPE_UNCHECKED_FIELDS, BankProfileFields
 from oan_a2c.api.utils import FieldValidationError
 
 
@@ -17,12 +17,13 @@ class A2CParticipatingBank(Document):
 		Only fields that are new or changed are checked: a bank saved before a rule
 		existed is not blocked from an unrelated save (status, contacts, KYC) by a
 		stored value the rule would now refuse. The checked values are saved as the
-		rules return them (trimmed text, E.164 phone).
+		rules return them (trimmed text, E.164 phone). DOCTYPE_UNCHECKED_FIELDS
+		(bank_code, A2C-597) are left to the API.
 		"""
 		changed = {
 			field: self.get(field)
 			for field in BankProfileFields.model_fields
-			if self.is_new() or self.has_value_changed(field)
+			if field not in DOCTYPE_UNCHECKED_FIELDS and (self.is_new() or self.has_value_changed(field))
 		}
 		if not changed:
 			return

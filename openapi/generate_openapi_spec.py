@@ -1207,6 +1207,28 @@ REQ["RegisterBankRequest"]["properties"]["registered_postal_code"]["description"
 REQ["UpdateBankProfileRequest"]["properties"]["registered_postal_code"]["description"] = (
 	f'Left out means unchanged. {_POSTAL_CODE_RULE}; blank: "Postal code is required."'
 )
+# A2C-597: the tax registration number (bank_code) rule. Set in full because the
+# snapshot has the old 2-140 limits and no bank_code on the profile update at all.
+_TIN_RULE = (
+	"Tax registration number (TIN): 9 to 10 digits (0-9), no spaces or special characters; "
+	"surrounding spaces trimmed, saved as entered. Invalid: 400 VALIDATION_ERROR with "
+	f'details.bank_code "Tax registration number must be 9{chr(0x2013)}10 digits, with no '
+	'spaces or special characters."'
+)
+_TIN_SCHEMA = {"type": "string", "minLength": 9, "maxLength": 10, "pattern": "^[0-9]{9,10}$"}
+REQ["RegisterBankRequest"]["properties"]["bank_code"] = {
+	**_TIN_SCHEMA,
+	"title": "Bank Code",
+	"description": f'Required. {_TIN_RULE}; missing or blank: "Tax registration number is required."',
+}
+_TIN_UPDATE_DESCRIPTION = (
+	f'Left out means unchanged. {_TIN_RULE}; blank: "Tax registration number is required." '
+	'A TIN already used by another bank: "This registration number is already in use."'
+)
+REQ["UpdateBankProfileRequest"]["properties"] = {
+	"bank_code": {**_TIN_SCHEMA, "nullable": True, "description": _TIN_UPDATE_DESCRIPTION},
+	**REQ["UpdateBankProfileRequest"]["properties"],
+}
 REQ["RegisterBankRequest"]["properties"]["registered_email"]["description"] = (
 	"Work email. Must equal the email of the caller's account (case ignored), else 400 "
 	'VALIDATION_ERROR with details.registered_email "Work email must match your account '

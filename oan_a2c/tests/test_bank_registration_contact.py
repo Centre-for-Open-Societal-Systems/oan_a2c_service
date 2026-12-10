@@ -32,7 +32,7 @@ from oan_a2c.api.v1.seller.onboarding import (
 def _payload(**overrides) -> dict:
 	payload = {
 		"bank_name": "Contact Test Bank",
-		"bank_code": "CT0123456",
+		"bank_code": "0012345678",
 		"entity_type": "Bank",
 		"registered_street": "Bole Road 12",
 		"registered_region": "Addis Ababa",
@@ -158,7 +158,7 @@ class TestRegisterBankContact(unittest.TestCase):
 		frappe.db.rollback()
 
 	def _register_as(self, user, **overrides):
-		code = f"CT{frappe.generate_hash(length=8).upper()}"
+		code = str(random.randrange(10**9, 10**10))  # A2C-597: TIN is 9-10 digits
 		frappe.set_user(user)
 		res = register_bank(**_payload(bank_code=code, **overrides))
 		frappe.set_user("Administrator")

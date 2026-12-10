@@ -1,4 +1,5 @@
-"""Validation rules for a bank's organisation profile, in one place (A2C-595, A2C-596).
+"""Validation rules for a bank's organisation profile, in one place (A2C-595, A2C-596,
+A2C-597).
 
 `BankProfileFields` is the single source of truth for the fields a bank's profile
 shares between the REST API and Desk:
@@ -7,7 +8,8 @@ shares between the REST API and Desk:
   inherit from it. Registration re-declares the fields it requires; on the profile
   update every field is optional and None means "not sent, unchanged".
 - `A2C Participating Bank.validate()` checks the changed fields against it, so a
-  Desk edit gets the same rules and messages as the API.
+  Desk edit gets the same rules and messages as the API -- except the fields in
+  DOCTYPE_UNCHECKED_FIELDS, which only the API checks.
 """
 
 import re
@@ -21,6 +23,9 @@ from oan_a2c.a2c_marketplace.doctype_schemas import (
 	POSTAL_CODE_MAX_LENGTH,
 	POSTAL_CODE_MIN_LENGTH,
 	POSTAL_CODE_REGEX,
+	TIN_MAX_LENGTH,
+	TIN_MIN_LENGTH,
+	TIN_REGEX,
 	WEBSITE_REGEX,
 )
 from oan_a2c.api.utils import RequiredPhone, SafeEmail
@@ -124,6 +129,41 @@ def postal_code(*, allow_none: bool) -> BeforeValidator:
 	return BeforeValidator(check)
 
 
+# "9-10" with an en dash, as the form shows it (chr() for RUF001, as above).
+TIN_MESSAGE = (
+	f"Tax registration number must be {TIN_MIN_LENGTH}{chr(0x2013)}{TIN_MAX_LENGTH} digits, "
+	"with no spaces or special characters."
+)
+TIN_REQUIRED_MESSAGE = "Tax registration number is required."
+
+
+def tax_registration_number(*, allow_none: bool) -> BeforeValidator:
+	"""Tax registration number (bank_code) rule (A2C-597): 9 to 10 ASCII digits.
+
+	Only surrounding spaces are trimmed; nothing else is removed, so the saved value
+	is exactly what the user typed. Anything else -- letters, "-", "/", inner spaces,
+	other scripts' digits, a JSON number (which would lose leading zeros) -- is
+	refused with TIN_MESSAGE. Missing, null or blank is "is required", except that
+	with allow_none, None means "not sent, unchanged".
+	"""
+
+	def check(value):
+		if value is None:
+			if allow_none:
+				return None
+			raise ValueError(TIN_REQUIRED_MESSAGE)
+		if not isinstance(value, str):
+			raise ValueError(TIN_MESSAGE)
+		text = value.strip()
+		if not text:
+			raise ValueError(TIN_REQUIRED_MESSAGE)
+		if not re.fullmatch(TIN_REGEX, text):
+			raise ValueError(TIN_MESSAGE)
+		return text
+
+	return BeforeValidator(check)
+
+
 LEGAL_ENTITY_NAME = org_text("Legal entity name", required=True)
 BRAND_NAME = org_text("Brand name", required=False)
 ENTITY_TYPE = org_text("Entity type", required=True)
@@ -148,6 +188,9 @@ class BankProfileFields(BaseModel):
 	bank_name: Annotated[
 		str | None, org_text_input("Legal entity name", allow_none=True), LEGAL_ENTITY_NAME
 	] = None
+	# Tax registration number (A2C-597). Not checked by A2C Participating
+	# Bank.validate() (see DOCTYPE_UNCHECKED_FIELDS).
+	bank_code: Annotated[str | None, tax_registration_number(allow_none=True)] = None
 	brand_name: Annotated[str | None, org_text_input("Brand name", allow_none=True), BRAND_NAME] = None
 	entity_type: Annotated[str | None, org_text_input("Entity type", allow_none=True), ENTITY_TYPE] = None
 	website: Annotated[str | None, org_text_input("Website", allow_none=True), WEBSITE] = None
@@ -162,3 +205,10 @@ class BankProfileFields(BaseModel):
 	registered_postal_code: Annotated[str | None, postal_code(allow_none=True)] = None
 	registered_email: SafeEmail | None = None
 	registered_phone: RequiredPhone | None = None
+
+
+# Fields A2C Participating Bank.validate() leaves to the API. bank_code: banks created
+# outside the registration API (seed_loans.py's "CBE", "AIB", ...; test fixtures) use
+# it as a short bank code, and the dashboards show it as the bank's short name, so
+# enforcing the TIN rule on every insert needs that data and usage settled first.
+DOCTYPE_UNCHECKED_FIELDS = frozenset({"bank_code"})
