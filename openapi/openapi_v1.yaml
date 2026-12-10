@@ -4783,7 +4783,9 @@ components:
           title: Filename
           type: string
         filedata:
-          maxLength: 15000000
+          description: Base64 of the PDF. The PDF may be at most 10 MB (10485760 bytes);
+            a larger one is refused with 400 "The file is too large. Please upload a PDF
+            smaller than 10 MB."
           minLength: 10
           title: Filedata
           type: string
@@ -4800,7 +4802,7 @@ components:
           title: Filename
           type: string
         filedata:
-          maxLength: 7000000
+          description: Base64 of the image. The image may be at most 5 MB (5242880 bytes).
           minLength: 10
           title: Filedata
           type: string
