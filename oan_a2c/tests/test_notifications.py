@@ -181,6 +181,8 @@ class TestNotifications(unittest.TestCase):
 				"status": "In Transition",
 			}
 		).insert(ignore_permissions=True)
+		# The workflow reads workflow_state before status, and insert leaves it at Active.
+		frappe.db.set_value("A2C Loan Application", app.name, "workflow_state", "In Transition")
 		return app.name
 
 	def test_status_change_notification_includes_reason_and_omits_actor_email(self):
