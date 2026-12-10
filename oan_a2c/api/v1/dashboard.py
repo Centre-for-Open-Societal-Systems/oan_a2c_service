@@ -38,6 +38,8 @@ from frappe import _
 from frappe.query_builder import DocType
 from frappe.rate_limiter import rate_limit
 from frappe.utils import getdate
+from oan_auth_service.api.router import prefixed
+from oan_auth_service.api.utils import api_doc
 from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace import dashboard_rollup as rollup
@@ -54,6 +56,8 @@ from oan_a2c.a2c_marketplace.dashboard_rollup import (
 	norm,
 )
 from oan_a2c.api.utils import handle_api_errors, success_response, validate_request
+
+route = prefixed("/api")
 
 CACHE_TTL_SECONDS = 900
 # Per client IP. The dashboards' BFF calls on behalf of every viewer from one
@@ -542,8 +546,15 @@ CHARTS = {
 }
 
 
+@route(
+	"/v1/charts/<chart_id>",
+	methods=("GET",),
+	allow_guest=True,
+	summary="Get aggregate data for a dashboard chart",
+)
 @validate_request(ChartFilterSchema)
 @handle_api_errors
+@api_doc(summary="Get aggregate data for a dashboard chart", tags=["Programme Dashboards"])
 @rate_limit(limit=RATE_LIMIT_PER_MINUTE, seconds=60)
 def get_chart(**kwargs):
 	"""Aggregate rows for one dashboard chart, narrowed by provider and location."""

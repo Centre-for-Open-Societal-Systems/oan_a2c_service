@@ -3,7 +3,8 @@ import json
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, now_datetime
-from oan_auth_service.api.utils import require_permission
+from oan_auth_service.api.router import prefixed
+from oan_auth_service.api.utils import api_doc, require_permission
 from pydantic import BaseModel, Field
 
 from oan_a2c.a2c_marketplace.farmer_identity import (
@@ -39,6 +40,8 @@ from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consen
 	has_farmer_data,
 )
 
+route = prefixed("/api")
+
 
 class CreateFarmerApplicationSchema(BaseModel):
 	loan_product: str = Field(..., min_length=1, max_length=140)
@@ -53,8 +56,10 @@ class UpdateFarmerApplicationSchema(BaseModel):
 	loan_reason: str | None = Field(None, max_length=2000)
 
 
+@route("/v1/applications", methods=("GET",), summary="List the farmer's applications")
 @validate_request(GetAllLoansSchema)
 @handle_api_errors
+@api_doc(summary="List the farmer's applications", tags=["Applications (Farmer Self-Service)"])
 @require_farmer
 @require_permission("A2C Farmer Profile", "read")
 def list_applications(**kwargs):
@@ -127,8 +132,10 @@ def list_applications(**kwargs):
 	)
 
 
+@route("/v1/applications/<application_id>", methods=("GET",), summary="Get an application")
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
+@api_doc(summary="Get an application", tags=["Applications (Farmer Self-Service)"])
 @require_farmer
 @require_permission("A2C Farmer Profile", "read")
 def get_application(**kwargs):
@@ -179,8 +186,10 @@ def get_application(**kwargs):
 	return success_response(data=data, message="Application retrieved successfully")
 
 
+@route("/v1/applications/<application_id>", methods=("PATCH",), summary="Update a draft application")
 @validate_request(UpdateFarmerApplicationSchema)
 @handle_api_errors
+@api_doc(summary="Update a draft application", tags=["Applications (Farmer Self-Service)"])
 @require_farmer
 @require_permission("A2C Loan Application", "write")
 def update_application(**kwargs):
@@ -207,8 +216,10 @@ def update_application(**kwargs):
 	return success_response(message="Application updated successfully")
 
 
+@route("/v1/applications", methods=("POST",), summary="Create a draft application")
 @validate_request(CreateFarmerApplicationSchema)
 @handle_api_errors
+@api_doc(summary="Create a draft application", tags=["Applications (Farmer Self-Service)"])
 @require_farmer
 @require_permission("A2C Loan Application", "create")
 @idempotent
@@ -291,8 +302,12 @@ def create_application(**kwargs):
 	return success_response(data={"application_id": app.name}, message="Application created successfully")
 
 
+@route(
+	"/v1/applications/<application_id>/submit", methods=("POST",), summary="Submit an application to the bank"
+)
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
+@api_doc(summary="Submit an application to the bank", tags=["Applications (Farmer Self-Service)"])
 @require_permission("A2C Loan Application", "write")
 @idempotent
 def submit_application(**kwargs):

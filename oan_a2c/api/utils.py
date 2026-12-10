@@ -6,8 +6,10 @@ from typing import Annotated, Literal
 import frappe  # pyright: ignore[reportMissingImports]
 from frappe import _  # pyright: ignore[reportMissingImports]
 from frappe.utils import flt  # pyright: ignore[reportMissingImports]
+from oan_auth_service.api.utils import api_doc
 from pydantic import AfterValidator, BaseModel, BeforeValidator
 from pydantic import ValidationError as PydanticValidationError
+from werkzeug.wrappers import Response
 
 from oan_a2c.a2c_marketplace.permissions import (  # pyright: ignore[reportMissingTypeStubs]
 	BankNotActive,
@@ -229,32 +231,6 @@ def validate_request(schema: type[BaseModel]):
 
 		wrapper._request_schema = schema
 		wrapper.__pydantic_schema__ = schema
-		return wrapper
-
-	return decorator
-
-
-def api_doc(
-	summary: str | None = None,
-	description: str | None = None,
-	tags: list[str] | None = None,
-	response_model: type[BaseModel] | None = None,
-	deprecated: bool = False,
-):
-	"""Decorator to attach OpenAPI documentation metadata to an endpoint."""
-
-	def decorator(func):
-		@wraps(func)
-		def wrapper(*args, **kwargs):
-			return func(*args, **kwargs)
-
-		wrapper._api_doc = {
-			"summary": summary,
-			"description": description,
-			"tags": tags,
-			"response_model": response_model,
-			"deprecated": deprecated,
-		}
 		return wrapper
 
 	return decorator
@@ -786,6 +762,30 @@ def get_error_message(e, default_msg="Validation Error"):
 	return error_msg or default_msg
 
 
+def file_download_response(file_doc, inline: bool = False) -> Response:
+	"""Stream a File doc back as a raw HTTP response.
+
+	The `oan_auth_service` route wrapper only passes a werkzeug `Response` through
+	untouched; Frappe's `response.type = "download"` is ignored and the body becomes
+	the JSON `null`.
+	"""
+	import mimetypes
+	from urllib.parse import quote
+
+	filename = file_doc.file_name or "download"
+	# Raw bytes: pass empty encodings to bypass text decoding in File.get_content(),
+	# which corrupts binary files once re-encoded for the response.
+	content = file_doc.get_content(encodings=())
+	if isinstance(content, str):
+		content = content.encode()
+	disposition = "inline" if inline else "attachment"
+	return Response(
+		content,
+		content_type=mimetypes.guess_type(filename)[0] or "application/octet-stream",
+		headers={"Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(filename)}"},
+	)
+
+
 def handle_api_errors(func):
 	@wraps(func)
 	def wrapper(*args, **kwargs):
@@ -805,6 +805,10 @@ def handle_api_errors(func):
 
 		try:
 			res = func(*args, **kwargs)
+
+			# Raw responses (file downloads) skip the JSON envelope
+			if isinstance(res, Response):
+				return res
 
 			# Bypass JSON envelope wrapping for binary/file download responses
 			if getattr(frappe.local, "response", None) and frappe.local.response.get("type") == "download":

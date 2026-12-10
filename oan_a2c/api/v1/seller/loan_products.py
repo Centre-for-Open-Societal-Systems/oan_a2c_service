@@ -2,6 +2,8 @@ from typing import Annotated
 
 import frappe
 from frappe import _
+from oan_auth_service.api.router import prefixed
+from oan_auth_service.api.utils import api_doc
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import (
@@ -19,6 +21,8 @@ from oan_a2c.a2c_marketplace.permissions import (
 )
 from oan_a2c.api.utils import handle_api_errors, success_response, to_tz_aware_iso, validate_request
 from oan_a2c.api.v1.seller.taxonomy import LOAN_TYPE_REQUIRED, add_product_terms, assert_terms_exist
+
+route = prefixed("/api")
 
 TermId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=140)]
 
@@ -153,8 +157,10 @@ class GetProductCommentSchema(BaseModel):
 	product_id: str = Field(..., min_length=1, max_length=140)
 
 
+@route("/v1/banks/me/products", methods=("POST",), summary="Create one or more loan products")
 @validate_request(CreateProductSchema)
 @handle_api_errors
+@api_doc(summary="Create one or more loan products", tags=["Bank Cataloging"])
 @bank_scoped
 def create_product(**kwargs):
 	frappe.has_permission("A2C Loan Product", "create", throw=True)
@@ -196,8 +202,10 @@ def create_product(**kwargs):
 	return success_response(data={"message": _("Products created"), "product_ids": created_ids})
 
 
+@route("/v1/banks/me/products/<product_id>", methods=("PATCH",), summary="Update a loan product")
 @validate_request(UpdateProductSchema)
 @handle_api_errors
+@api_doc(summary="Update a loan product", tags=["Bank Cataloging"])
 def update_product(**kwargs):
 	product_id = kwargs.get("product_id")
 	if not frappe.has_permission("A2C Loan Product", "write", product_id):
@@ -244,8 +252,12 @@ def update_product(**kwargs):
 	)
 
 
+@route(
+	"/v1/banks/me/products/<product_id>/status", methods=("PATCH",), summary="Transition a product's status"
+)
 @validate_request(SetProductStatusSchema)
 @handle_api_errors
+@api_doc(summary="Transition a product's status", tags=["Bank Cataloging"])
 def set_product_status(**kwargs):
 	product_id = kwargs.get("product_id")
 	status = kwargs.get("status")
@@ -311,7 +323,9 @@ def set_product_status(**kwargs):
 	)
 
 
+@route("/v1/banks/me/products", methods=("GET",), summary="List the bank's loan products")
 @handle_api_errors
+@api_doc(summary="List the bank's loan products", tags=["Bank Cataloging"])
 def list_products(
 	status: str | None = None,
 	search: str | None = None,
@@ -482,8 +496,10 @@ def list_products(
 	return success_response(data={"products": products}, pagination=pagination)
 
 
+@route("/v1/banks/me/products/<product_id>", methods=("GET",), summary="Get a loan product")
 @validate_request(GetProductSchema)
 @handle_api_errors
+@api_doc(summary="Get a loan product", tags=["Bank Cataloging"])
 def get_product(**kwargs):
 	product_id = kwargs.get("product_id")
 	if not frappe.has_permission("A2C Loan Product", "read", product_id):
@@ -549,8 +565,14 @@ def get_product(**kwargs):
 	return success_response(data={"product": product_data})
 
 
+@route(
+	"/v1/banks/me/products/<product_id>/audit-log",
+	methods=("GET",),
+	summary="Get a product's status-change history",
+)
 @validate_request(GetProductCommentSchema)
 @handle_api_errors
+@api_doc(summary="Get a product's status-change history", tags=["Bank Cataloging"])
 def get_product_comment(**kwargs):
 	product_id = kwargs.get("product_id")
 	if not frappe.has_permission("A2C Loan Product", "read", product_id):

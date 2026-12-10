@@ -2,6 +2,8 @@ from typing import Literal
 
 import frappe
 from frappe import _
+from oan_auth_service.api.router import prefixed
+from oan_auth_service.api.utils import api_doc
 from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import (
@@ -19,6 +21,8 @@ from oan_a2c.api.utils import (
 	validate_request,
 )
 from oan_a2c.api.v1.loan_applications import BrowseProductsSchema
+
+route = prefixed("/api")
 
 
 class SaveProductSchema(BaseModel):
@@ -295,8 +299,10 @@ def _enrich_products_with_application_counts(products: list[dict]) -> None:
 		p["applications_count"] = counts_map.get(p.get("name"), 0)
 
 
+@route("/v1/catalog/products", methods=("GET",), summary="Browse the marketplace catalog")
 @validate_request(FarmerCatalogSchema)
 @handle_api_errors
+@api_doc(summary="Browse the marketplace catalog", tags=["Catalog Discovery"])
 def list_catalog(**kwargs):
 	"""Active loan products across every bank, for any signed-in user.
 
@@ -442,8 +448,10 @@ def list_catalog(**kwargs):
 	)
 
 
+@route("/v1/catalog/saved-products/<loan_product>", methods=("PUT",), summary="Save a product")
 @validate_request(SaveProductSchema)
 @handle_api_errors
+@api_doc(summary="Save a product", tags=["Catalog Discovery"])
 def save_product(**kwargs):
 	"""Bookmarks a loan product for the calling user.
 
@@ -482,8 +490,10 @@ def save_product(**kwargs):
 	return success_response(message="Product saved successfully")
 
 
+@route("/v1/catalog/saved-products/<loan_product>", methods=("DELETE",), summary="Remove a saved product")
 @validate_request(SaveProductSchema)
 @handle_api_errors
+@api_doc(summary="Remove a saved product", tags=["Catalog Discovery"])
 def unsave_product(**kwargs):
 	"""Removes a bookmarked loan product for the calling user."""
 	user = frappe.session.user
@@ -495,8 +505,10 @@ def unsave_product(**kwargs):
 	return success_response(message="Product removed from saved list")
 
 
+@route("/v1/catalog/saved-products", methods=("GET",), summary="List the caller's saved products")
 @validate_request(PaginationSchema)
 @handle_api_errors
+@api_doc(summary="List the caller's saved products", tags=["Catalog Discovery"])
 def get_saved_products(**kwargs):
 	"""Returns the calling user's bookmarked loan products."""
 	user = frappe.session.user
@@ -579,7 +591,9 @@ def get_saved_products(**kwargs):
 	)
 
 
+@route("/v1/catalog/facets", methods=("GET",), summary="Get catalog filter options")
 @handle_api_errors
+@api_doc(summary="Get catalog filter options", tags=["Catalog Discovery"])
 def get_catalog_facets(**kwargs):
 	"""Static filter options for the discovery sidebar, using global definitions."""
 	frappe.has_permission("A2C Loan Product", "read", throw=True)
@@ -693,8 +707,10 @@ _BANK_PUBLIC_FIELDS = (
 )
 
 
+@route("/v1/catalog/banks/<bank>", methods=("GET",), summary="Get a bank's storefront detail")
 @validate_request(GetBankDetailsSchema)
 @handle_api_errors
+@api_doc(summary="Get a bank's storefront detail", tags=["Catalog Discovery"])
 def get_bank_details(**kwargs):
 	"""Storefront detail for one Active bank, for any signed-in user.
 

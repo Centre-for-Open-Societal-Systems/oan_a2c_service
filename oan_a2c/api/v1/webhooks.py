@@ -1,6 +1,8 @@
 import frappe
 from frappe import _
 from frappe.utils import sanitize_html
+from oan_auth_service.api.router import prefixed
+from oan_auth_service.api.utils import api_doc
 
 from oan_a2c.api.utils import (
 	handle_api_errors,
@@ -8,6 +10,8 @@ from oan_a2c.api.utils import (
 	success_response,
 	validate_phone_string,
 )
+
+route = prefixed("/api")
 
 
 def _combine_phone_and_country_code(phone_number: str, country_code: str | None) -> str:
@@ -45,7 +49,9 @@ def _combine_phone_and_country_code(phone_number: str, country_code: str | None)
 	return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
 
 
+@route("/v1/webhooks/leads", methods=("POST",), auth="api_key", summary="Receive a lead referral")
 @handle_api_errors
+@api_doc(summary="Receive a lead referral", tags=["Inbound Webhooks"])
 def lead_inbound(
 	phone_number: str | None = None,
 	country_code: str | None = None,

@@ -4,6 +4,8 @@ from typing import Any as DummyAny
 
 import frappe
 from frappe.utils import now_datetime
+from oan_auth_service.api.router import prefixed
+from oan_auth_service.api.utils import api_doc
 from pydantic import BaseModel, Field, ValidationError
 
 from oan_a2c.api.utils import (
@@ -14,6 +16,8 @@ from oan_a2c.api.utils import (
 	validate_request,
 )
 from oan_a2c.api.v1.consent.bene360 import extract_farmer_id, extract_profile_fields
+
+route = prefixed("/api")
 
 
 class SelectedDataSchema(BaseModel):
@@ -399,8 +403,10 @@ def validate_and_enqueue_consent(data, enforce_permission=True, sync=False, enqu
 	return consent_doc_name
 
 
+@route("/v1/webhooks/consent-data", methods=("POST",), auth="api_key", summary="Receive a consent decision")
 @validate_request(ReceiveConsentDataSchema)
 @handle_api_errors
+@api_doc(summary="Receive a consent decision", tags=["Consent Management"])
 def receive_consent_data(**kwargs):
 	"""
 	Authenticated webhook receiver for OpenG2P consent data.
