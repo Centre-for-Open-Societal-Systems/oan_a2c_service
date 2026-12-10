@@ -1,4 +1,6 @@
-"""A2C-566: one full-name rule for profile edits, team-member invites and edits, and registration.
+"""A2C-566: one full-name rule for team-member invites and edits, and registration.
+
+(My Profile is read-only since A2C-598, so there is no profile edit to check.)
 
 Allowed: letters from any script and combining marks, spaces, hyphens, apostrophes
 (' and U+2019) and full stops; the first character a letter; 2 to 100 characters after
@@ -17,7 +19,7 @@ from oan_auth_service.api.v1.auth import create_account
 from pydantic import ValidationError
 
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_AGENT_ROLE, FARMER_ROLE
-from oan_a2c.api.auth import on_user_registered, update_profile
+from oan_a2c.api.auth import on_user_registered
 from oan_a2c.api.utils import PERSON_NAME_CHARACTERS_ERROR, validate_person_name
 from oan_a2c.api.v1.seller.onboarding import invite_team_member, update_user
 from oan_a2c.tests.test_users_api import (
@@ -76,62 +78,6 @@ class TestValidatePersonName(unittest.TestCase):
 			self.assertEqual(str(ctx.exception), message)
 		self.assertEqual(validate_person_name("Al"), "Al")
 		self.assertEqual(validate_person_name("A" * 100), "A" * 100)
-
-
-class TestUpdateProfileFullName(IntegrationTestCase):
-	def setUp(self):
-		super().setUp()
-		frappe.set_user("Administrator")
-		email = f"a2c566-{frappe.generate_hash(length=6)}@example.com"
-		user = frappe.get_doc(
-			{
-				"doctype": "User",
-				"email": email,
-				"first_name": "Abebe",
-				"send_welcome_email": 0,
-				"roles": [{"role": BANK_AGENT_ROLE}],
-			}
-		).insert(ignore_permissions=True)
-		self.agent = user.name
-		frappe.set_user(self.agent)
-		frappe.local.message_log = []
-		frappe.response["http_status_code"] = None
-
-	def tearDown(self):
-		frappe.set_user("Administrator")
-		frappe.response["http_status_code"] = None
-		super().tearDown()
-
-	def test_special_characters_are_rejected_and_not_saved(self):
-		res = update_profile(full_name="Abebe @#$%")
-
-		_assert_full_name_error(
-			self, res, PERSON_NAME_CHARACTERS_ERROR, frappe.response.get("http_status_code")
-		)
-		self.assertEqual(frappe.db.get_value("User", self.agent, "first_name"), "Abebe")
-
-	def test_one_character_name_is_rejected(self):
-		res = update_profile(full_name="A")
-
-		_assert_full_name_error(
-			self, res, "Full Name must be at least 2 characters", frappe.response.get("http_status_code")
-		)
-
-	def test_valid_names_are_saved_trimmed(self):
-		for name in ACCEPTED:
-			with self.subTest(name=name):
-				res = update_profile(full_name=f" {name} ")
-
-				self.assertEqual(res["status"], "success", res)
-				self.assertEqual(res["data"]["personal_information"]["full_name"], name)
-
-	def test_name_not_sent_is_not_checked(self):
-		# A stored name from before the rule does not block an unrelated edit.
-		frappe.db.set_value("User", self.agent, "first_name", "Agent 007")
-
-		res = update_profile(language="English")
-
-		self.assertEqual(res["status"], "success", res)
 
 
 class TestTeamMemberFullName(unittest.TestCase):

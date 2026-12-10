@@ -852,10 +852,10 @@ def handle_api_errors(func):
 			frappe.response["http_status_code"] = 403
 			return error_response(str(e) or "You can only apply for yourself.", "NOT_OWN_FAYDA_ID")
 		except ProfileNotEditable as e:
-			# A2C-598: the Bank Admin profile is read-only; say so instead of "Permission denied".
+			# A2C-598: My Profile is read-only; say so instead of "Permission denied".
 			frappe.local.message_log = []
 			frappe.response["http_status_code"] = 403
-			return error_response(str(e) or "This profile cannot be edited.", "PROFILE_NOT_EDITABLE")
+			return error_response(str(e) or "Profile cannot be edited.", "PROFILE_NOT_EDITABLE")
 		except frappe.PermissionError:
 			frappe.local.message_log = []
 			frappe.response["http_status_code"] = 403

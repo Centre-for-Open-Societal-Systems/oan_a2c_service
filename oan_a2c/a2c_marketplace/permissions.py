@@ -41,12 +41,12 @@ class NotOwnFaydaId(frappe.PermissionError):
 
 
 class ProfileNotEditable(frappe.PermissionError):
-	"""Raised when a user whose profile is read-only tries to change it (A2C-598).
+	"""Raised when a user tries to edit their My Profile, which is read-only (A2C-598).
 
-	A Bank Admin account stands for the bank, so its name and contact details come
-	from the account and bank records, not from the My Profile screen.
-	handle_api_errors catches it before the generic PermissionError branch to pass
-	the message through with a PROFILE_NOT_EDITABLE code.
+	Bank staff details come from the account and bank records; Farmer and Development
+	Agent profiles come from outside oan_a2c. handle_api_errors catches it before the
+	generic PermissionError branch to pass the message through with a
+	PROFILE_NOT_EDITABLE code.
 	"""
 
 

@@ -20,7 +20,7 @@ This document provides a tabular, bordered-ready specification for all APIs cove
 | **PATCH** | `/v1/me/password`           | `oan_a2c.api.auth.change_password`                  | Bearer (JWT)   | 5/5min (User)  | Authenticated user changes password after verifying existing password.                                            |
 | **GET**   | `/v1/auth/me`               | `oan_auth_service.api.v1.auth.get_me`               | Bearer (JWT)   | Standard       | Returns identity and roles. a2c adds `profiles.a2c` with user type and linked bank context.                       |
 | **GET**   | `/v1/me/profile`            | `oan_a2c.api.auth.get_user_profile`                 | Bearer (JWT)   | Standard       | Returns full user profile (personal details, contact, organization, employee ID, member since).                   |
-| **PATCH** | `/v1/me/profile`            | `oan_a2c.api.auth.update_profile`                   | Bearer (JWT)   | Standard       | Updates personal details (name, phone, language, gender, and verified avatar image).                              |
+| **PATCH** | `/v1/me/profile`            | `oan_a2c.api.auth.update_profile`                   | Bearer (JWT)   | Standard       | Read-only since A2C-598: always 403 `PROFILE_NOT_EDITABLE` ("Profile cannot be edited."); nothing is saved.       |
 | **POST**  | `/v1/consent/otp`           | `oan_a2c.api.v1.consent.consent.request_otp`        | Bearer (JWT)   | 3/min (User)   | Dispatches Fayda National ID OTP for identity authentication.                                                     |
 | **POST**  | `/v1/consent/otp/verify`    | `oan_a2c.api.v1.consent.consent.verify_otp`         | Bearer (JWT)   | 5/min (User)   | Verifies Fayda National ID OTP code for consent capture.                                                          |
 
@@ -155,10 +155,10 @@ This document provides a tabular, bordered-ready specification for all APIs cove
 
 ### 2.8 PATCH /v1/me/profile & PATCH /v1/me/password
 
-| Attribute                 | Details                                                                                                                                                                                                                                                                                                         |
-| :------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **PATCH /v1/me/profile**  | `{"full_name": "New Name", "phone_number": "+251911223344", "language": "am", "gender": "Male", "user_image": "/files/uploaded_logo.png"}`<br>Updates user profile. Language automatically resolves ISO aliases (`am`, `om`, `ti`, `sw`, `en`). Image URLs are checked for user ownership to prevent tampering. |
-| **PATCH /v1/me/password** | `{"current_password": "OldPassword123!", "new_password": "NewPassword123!"}`<br>Rate limit: 5/5min. Validates current password and sets new password.                                                                                                                                                           |
+| Attribute                 | Details                                                                                                                                                                                                                                                                                           |
+| :------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **PATCH /v1/me/profile**  | Read-only since A2C-598: every request, whatever the body, gets `403` with code `PROFILE_NOT_EDITABLE` and the message "Profile cannot be edited."; nothing is saved. Bank staff details come from the account and bank records; Farmer and Development Agent profiles come from outside oan_a2c. |
+| **PATCH /v1/me/password** | `{"current_password": "OldPassword123!", "new_password": "NewPassword123!"}`<br>Rate limit: 5/5min. Validates current password and sets new password.                                                                                                                                             |
 
 ---
 
