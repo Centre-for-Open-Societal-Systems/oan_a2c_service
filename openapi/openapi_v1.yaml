@@ -4640,22 +4640,33 @@ components:
       type: object
       properties:
         bank_name:
+          description: Legal entity name. Trimmed before the length check; the trimmed
+            value is saved.
           maxLength: 140
           minLength: 2
           title: Bank Name
           type: string
+        brand_name:
+          description: Brand / display name. Trimmed before the length check; blank
+            is saved as empty.
+          maxLength: 140
+          minLength: 2
+          type: string
+          nullable: true
         bank_code:
           maxLength: 140
           minLength: 2
           title: Bank Code
           type: string
         entity_type:
+          description: Trimmed before the length check; the trimmed value is saved.
           maxLength: 140
           minLength: 2
           title: Entity Type
           type: string
         registered_street:
-          maxLength: 255
+          description: Trimmed before the length check; the trimmed value is saved.
+          maxLength: 140
           minLength: 2
           title: Registered Street
           type: string
@@ -4694,7 +4705,8 @@ components:
           title: Registered Phone
           type: string
         website:
-          maxLength: 255
+          description: Trimmed before the length check; the trimmed value is saved.
+          maxLength: 140
           pattern: ^(https?:\/\/)?(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{2,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)$
           type: string
           nullable: true
@@ -4712,20 +4724,38 @@ components:
       type: object
       properties:
         bank_name:
+          description: Legal entity name. Left out means unchanged; blank is refused.
+            Trimmed before the length check.
           maxLength: 140
+          minLength: 2
           type: string
           nullable: true
         brand_name:
+          description: Trimmed before the length check; the trimmed value is saved.
+            Blank clears the field.
           maxLength: 140
+          minLength: 2
+          type: string
+          nullable: true
+        entity_type:
+          description: Left out means unchanged; blank is refused. Trimmed before the
+            length check.
+          maxLength: 140
+          minLength: 2
           type: string
           nullable: true
         website:
-          maxLength: 255
+          description: Trimmed before the length check; the trimmed value is saved.
+            Blank clears the field.
+          maxLength: 140
           pattern: ^(https?:\/\/)?(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{2,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)$
           type: string
           nullable: true
         registered_street:
-          maxLength: 255
+          description: Left out means unchanged; blank is refused. Trimmed before the
+            length check.
+          maxLength: 140
+          minLength: 2
           type: string
           nullable: true
         registered_kebele_village:

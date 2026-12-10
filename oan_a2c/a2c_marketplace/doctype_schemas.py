@@ -22,6 +22,12 @@ POSTAL_CODE_MIN_LENGTH = 4
 POSTAL_CODE_MAX_LENGTH = 6
 POSTAL_CODE_REGEX = r"^\d{4,6}$"
 WEBSITE_REGEX = r"^(https?:\/\/)?(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{2,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)$"
+# Legal entity name, brand name, entity type, street address and website (A2C-595).
+# The maximum is the Data column length of A2C Participating Bank: a longer value
+# would fail at the database instead of with a field error. Raising it means
+# raising the column length too.
+ORG_TEXT_MIN_LENGTH = 2
+ORG_TEXT_MAX_LENGTH = 140
 
 
 class ProductMetaSchema(BaseModel):
