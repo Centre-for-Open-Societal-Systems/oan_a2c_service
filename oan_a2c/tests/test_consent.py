@@ -6,6 +6,7 @@ import frappe
 
 from oan_a2c.api.v1.consent.consent import (
 	LEAD_REJECTED_MESSAGE,
+	get_consent_allowed_fields,
 	request_otp,
 	resend_otp,
 	search_farmer,
@@ -103,6 +104,210 @@ class TestConsentAPI(unittest.TestCase):
 		self.assertEqual(frappe.db.get_value("A2C Lead", "TEST-LEAD-CONSENT", "consent_id"), consent_name)
 
 		return consent_name
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_request_otp_forwards_specific_selection_options(self, MockClient):
+		mock_instance = MockClient.return_value
+		mock_instance.lookup_beneficiary.return_value = {"internal_record_id": "REC-36"}
+		mock_instance.settings.partner_id = "DB-PARTNER-001"
+		mock_instance.get_bindings.return_value = [
+			{
+				"data_controller": "farmer-reg",
+				"allowed_purposes": ["loan_origination", "subsidy"],
+				"allowed_data_scopes": ["first_name", "last_name"],
+				"max_validity_duration": "P180D",
+			},
+			{
+				"data_controller": "land-reg",
+				"allowed_purposes": ["loan_origination", "subsidy"],
+				"allowed_data_scopes": ["parcel_id"],
+				"max_validity_duration": "P365D",
+			},
+		]
+		mock_instance.create_otp_request.return_value = {
+			"id": "MOCK-TXN-SEL",
+			"otp_channel": "091****1111",
+			"otp_expires_at": None,
+			"purpose": {"code": "subsidy"},
+			"grants": [{"data_scopes": ["first_name"]}],
+		}
+
+		res = request_otp(
+			lead_id="TEST-LEAD-CONSENT",
+			fayda_id="FAYDA-123",
+			consent_type="specific",
+			consent_reason_id=2,
+			validity_months=6,
+			allowed_data_field_ids=[1, 3],
+		)
+		self.assertEqual(res.get("status"), "success")
+		mock_instance.create_otp_request.assert_called_once_with(
+			"FAYDA-123",
+			purpose="subsidy",
+			selected_scopes={"farmer-reg": ["first_name"], "land-reg": ["parcel_id"]},
+			validity_months=6,
+		)
+		self.assertEqual(
+			self._get_consent_values(res["data"]["consent_request"], "consent_type").get("consent_type"),
+			"specific",
+		)
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_request_otp_forwards_baseline_without_field_ids(self, MockClient):
+		mock_instance = MockClient.return_value
+		mock_instance.lookup_beneficiary.return_value = {"internal_record_id": "REC-36"}
+		mock_instance.settings.partner_id = "DB-PARTNER-001"
+		mock_instance.get_bindings.return_value = [
+			{
+				"data_controller": "farmer-reg",
+				"allowed_purposes": ["loan_origination"],
+				"allowed_data_scopes": ["first_name"],
+				"max_validity_duration": "P365D",
+			}
+		]
+		mock_instance.create_otp_request.return_value = {
+			"id": "MOCK-TXN-BASE",
+			"otp_channel": "091****1111",
+			"otp_expires_at": None,
+			"purpose": {"code": "loan_origination"},
+			"grants": [{"data_scopes": ["first_name"]}],
+		}
+
+		res = request_otp(
+			lead_id="TEST-LEAD-CONSENT",
+			fayda_id="FAYDA-123",
+			consent_type="baseline",
+			consent_reason_id=1,
+			validity_months=12,
+		)
+		self.assertEqual(res.get("status"), "success")
+		mock_instance.create_otp_request.assert_called_once_with(
+			"FAYDA-123",
+			purpose="loan_origination",
+			validity_months=12,
+		)
+		self.assertEqual(
+			self._get_consent_values(res["data"]["consent_request"], "consent_type").get("consent_type"),
+			"baseline",
+		)
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_request_otp_rejects_invalid_selection_combinations(self, MockClient):
+		mock_instance = MockClient.return_value
+		mock_instance.lookup_beneficiary.return_value = {"internal_record_id": "REC-36"}
+		mock_instance.settings.partner_id = "DB-PARTNER-001"
+		mock_instance.settings.purpose_code = "loan_origination"
+		mock_instance.get_bindings.return_value = [
+			{
+				"data_controller": "farmer-reg",
+				"allowed_purposes": ["loan_origination"],
+				"allowed_data_scopes": ["first_name"],
+				"max_validity_duration": "P180D",
+			},
+			{
+				"data_controller": "land-reg",
+				"allowed_purposes": ["subsidy"],
+				"allowed_data_scopes": ["parcel_id"],
+				"max_validity_duration": "P365D",
+			},
+		]
+
+		invalid_cases = [
+			{"consent_type": "specific", "allowed_data_field_ids": []},
+			{"consent_type": "specific"},
+			{"consent_type": "baseline", "allowed_data_field_ids": [1]},
+			{"consent_type": "specific", "consent_reason_id": 99, "allowed_data_field_ids": [1]},
+			{"consent_type": "specific", "allowed_data_field_ids": [99]},
+			{"consent_type": "specific", "consent_reason_id": 1, "allowed_data_field_ids": [2]},
+			{
+				"consent_type": "specific",
+				"consent_reason_id": 1,
+				"allowed_data_field_ids": [1],
+				"validity_months": 12,
+			},
+		]
+		for extra in invalid_cases:
+			with self.subTest(extra=extra):
+				frappe.cache.delete_keys("oan_auth:user:oan_a2c.api.v1.consent.consent.")
+				res = request_otp(lead_id="TEST-LEAD-CONSENT", fayda_id="FAYDA-123", **extra)
+				self.assertEqual(res.get("status"), "error")
+				self.assertEqual(res.get("code"), "VALIDATION_ERROR")
+		mock_instance.create_otp_request.assert_not_called()
+
+	def test_openg2p_client_create_otp_request_payload_shape(self):
+		from datetime import datetime
+
+		from oan_a2c.api.v1.consent.openg2p_client import OpenG2PClient
+
+		client = OpenG2PClient.__new__(OpenG2PClient)
+		client.settings = MagicMock(subject_id_type="FAYDA_FAN", purpose_code="loan_origination")
+		client.get_bindings = MagicMock(
+			return_value=[
+				{
+					"data_controller": "farmer-reg",
+					"allowed_purposes": ["loan_origination"],
+					"allowed_data_scopes": ["first_name", "last_name"],
+				},
+				{
+					"data_controller": "land-reg",
+					"allowed_purposes": ["loan_origination"],
+					"allowed_data_scopes": ["parcel_id"],
+				},
+			]
+		)
+		client._request = MagicMock(
+			return_value={
+				"id": "CR-1",
+				"status": "pending",
+				"subject_id": {"type": "FAYDA_FAN", "value": "123456"},
+				"purpose": {"code": "loan_origination"},
+				"grants": [{"data_controller": "farmer-reg", "data_scopes": ["first_name"]}],
+			}
+		)
+
+		client.create_otp_request(
+			"FAN-123456",
+			purpose="loan_origination",
+			selected_scopes={"farmer-reg": ["first_name"]},
+			validity_months=6,
+		)
+
+		_, kwargs = client._request.call_args
+		sent_body = kwargs["json"]
+		self.assertEqual(
+			sent_body["grants"],
+			[{"data_controller": "farmer-reg", "data_scopes": ["first_name"]}],
+		)
+		self.assertEqual(sent_body["purpose"], {"code": "loan_origination"})
+		valid_from = datetime.fromisoformat(sent_body["validity"]["valid_from"])
+		valid_until = datetime.fromisoformat(sent_body["validity"]["valid_until"])
+		self.assertEqual((valid_until - valid_from).days, 180)
+		self.assertTrue(valid_from.tzinfo is not None)
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_get_consent_allowed_fields_includes_purposes_and_max_validity(self, MockClient):
+		MockClient.return_value.get_bindings.return_value = [
+			{
+				"data_controller": "farmer-reg",
+				"allowed_purposes": ["loan_origination"],
+				"allowed_data_scopes": ["first_name"],
+				"max_validity_duration": "P180D",
+			}
+		]
+		res = get_consent_allowed_fields()
+		self.assertEqual(res.get("status"), "success")
+		self.assertEqual(
+			res.get("data"),
+			[
+				{
+					"id": 1,
+					"name": "first_name",
+					"data_controller": "farmer-reg",
+					"allowed_purposes": ["loan_origination"],
+					"max_validity_duration": "P180D",
+				}
+			],
+		)
 
 	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
 	def test_request_otp_rejected_once_lead_verified(self, MockClient):

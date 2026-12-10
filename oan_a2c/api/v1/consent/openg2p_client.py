@@ -22,6 +22,7 @@ import json
 import os
 import time
 import uuid
+from datetime import timedelta
 from typing import Any
 
 import frappe
@@ -468,19 +469,32 @@ class OpenG2PClient:
 	def _cm(self, path):
 		return f"{self.settings.consent_manager_url}/consent/v1/partner-portal{path}"
 
-	def create_otp_request(self, national_id) -> dict:
+	def create_otp_request(
+		self,
+		national_id,
+		*,
+		purpose: str | None = None,
+		selected_scopes: dict[str, list[str]] | None = None,
+		validity_months: int | None = None,
+	) -> dict:
 		"""Raise a consent request with method "otp"; the CM sends the farmer a code.
 
 		What is asked for comes from the partner's Consent Manager bindings: every binding
-		that allows our purpose contributes its data controller and all its allowed scopes,
-		so the binding is the one place that decides the farmer-facing scope.
+		that allows our purpose contributes its data controller and allowed scopes (all of
+		them by default, or narrowed to `selected_scopes` when the caller specifies them).
 		"""
-		purpose = self.settings.purpose_code or "loan_origination"
-		grants = [
-			{"data_controller": b["data_controller"], "data_scopes": b["allowed_data_scopes"]}
-			for b in self.get_bindings()
-			if purpose in b["allowed_purposes"] and b["allowed_data_scopes"]
-		]
+		purpose = purpose or self.settings.purpose_code or "loan_origination"
+		grants = []
+		for b in self.get_bindings():
+			if purpose not in b["allowed_purposes"] or not b["allowed_data_scopes"]:
+				continue
+			if selected_scopes is not None:
+				allowed = set(selected_scopes.get(b["data_controller"], ()))
+				scopes = [s for s in b["allowed_data_scopes"] if s in allowed]
+			else:
+				scopes = b["allowed_data_scopes"]
+			if scopes:
+				grants.append({"data_controller": b["data_controller"], "data_scopes": scopes})
 		if not grants:
 			frappe.throw(
 				_(
@@ -497,6 +511,14 @@ class OpenG2PClient:
 			"purpose": {"code": purpose},
 			"grants": grants,
 		}
+		if validity_months is not None:
+			valid_from = now_datetime()
+			# Consent Manager measures policy max_validity_duration in 30-day months.
+			valid_until = valid_from + timedelta(days=validity_months * 30)
+			body["validity"] = {
+				"valid_from": to_tz_aware_iso(valid_from),
+				"valid_until": to_tz_aware_iso(valid_until),
+			}
 		result = self._request(
 			"POST", self._cm("/consent-requests"), json=body, error_messages=CM_ERROR_MESSAGES
 		)

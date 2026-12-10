@@ -5507,6 +5507,25 @@ components:
         idempotency_key:
           type: string
           nullable: true
+        consent_type:
+          type: string
+          enum:
+          - specific
+          - baseline
+          nullable: true
+        consent_reason_id:
+          type: integer
+          nullable: true
+        validity_months:
+          type: integer
+          minimum: 1
+          maximum: 120
+          nullable: true
+        allowed_data_field_ids:
+          type: array
+          items:
+            type: integer
+          nullable: true
       required:
       - fayda_id
     VerifyOtpRequest:
@@ -7111,12 +7130,19 @@ components:
           type: integer
         name:
           type: string
-        code:
+        data_controller:
           type: string
+        allowed_purposes:
+          type: array
+          items:
+            type: string
+        max_validity_duration:
+          type: string
+          nullable: true
       required:
       - id
       - name
-      - code
+      - data_controller
     OtpRequestData:
       type: object
       properties:
