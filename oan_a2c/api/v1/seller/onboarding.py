@@ -138,10 +138,26 @@ class SaveOrgContactsSchema(BaseModel):
 	ops_mobile: RequiredPhone
 
 
+def base64_length(size: int) -> int:
+	"""Length of the padded Base64 text for `size` bytes. Valid Base64 that is longer
+	than this always decodes to more than `size` bytes."""
+	return 4 * -(-size // 3)
+
+
+# A2C-564: the one KYC document limit. The KYC & Compliance page states the same
+# number ("smaller than 10 MB"); change both together.
+KYC_MAX_FILE_SIZE_MB = 10
+KYC_MAX_FILE_SIZE = KYC_MAX_FILE_SIZE_MB * 1024 * 1024
+
+IMAGE_MAX_FILE_SIZE = 5 * 1024 * 1024
+IMAGE_FILE_TOO_LARGE_MESSAGE = "File size exceeds 5MB limit."
+
+
 class UploadKycSchema(BaseModel):
 	filename: str = Field(..., min_length=4, max_length=255, pattern=r"^.+\.pdf$")
-	# Max length approx 15MB for base64
-	filedata: str = Field(..., min_length=10, max_length=15000000)
+	# No max_length: upload_kyc_document checks the size itself, so a file that is
+	# too large gets a readable message instead of a character count (A2C-564).
+	filedata: str = Field(..., min_length=10)
 
 
 class DownloadKycSchema(BaseModel):
@@ -150,21 +166,25 @@ class DownloadKycSchema(BaseModel):
 
 class UploadImageSchema(BaseModel):
 	filename: str = Field(..., min_length=4, max_length=100, pattern=r"^.+\.(?i)(png|jpe?g|webp)$")
-	# Max length approx 5MB for base64
-	filedata: str = Field(..., min_length=10, max_length=7000000)
+	# No max_length: the validator below reports an oversized image in plain words.
+	filedata: str = Field(..., min_length=10)
 
 	@field_validator("filedata")
 	@classmethod
 	def validate_image_data(cls, v: str) -> str:
 		import base64
 
+		# Cheap guard before decoding: this much Base64 is over the limit for sure.
+		if len(v) > base64_length(IMAGE_MAX_FILE_SIZE):
+			raise ValueError(IMAGE_FILE_TOO_LARGE_MESSAGE)
+
 		try:
 			decoded = base64.b64decode(v, validate=True)
 		except Exception:
 			raise ValueError("Content is not valid Base64.")
 
-		if len(decoded) > 5 * 1024 * 1024:
-			raise ValueError("File size exceeds 5MB limit.")
+		if len(decoded) > IMAGE_MAX_FILE_SIZE:
+			raise ValueError(IMAGE_FILE_TOO_LARGE_MESSAGE)
 
 		is_png = decoded.startswith(b"\x89PNG\r\n\x1a\n")
 		is_jpeg = decoded.startswith(b"\xff\xd8")
@@ -369,10 +389,23 @@ def upload_kyc_document(**kwargs):
 
 	import base64
 
+	filedata = kwargs.get("filedata")
+	too_large = _("The file is too large. Please upload a PDF smaller than {0} MB.").format(
+		KYC_MAX_FILE_SIZE_MB
+	)
+
+	# Cheap guard before decoding: this much Base64 is over the limit for sure.
+	if len(filedata) > base64_length(KYC_MAX_FILE_SIZE):
+		frappe.throw(too_large, frappe.ValidationError)
+
 	try:
-		decoded = base64.b64decode(kwargs.get("filedata"), validate=True)
+		decoded = base64.b64decode(filedata, validate=True)
 	except Exception:
 		frappe.throw(_("Invalid file: content is not valid Base64."), frappe.ValidationError)
+
+	# The limit is on the file itself, not on its Base64 text (A2C-564).
+	if len(decoded) > KYC_MAX_FILE_SIZE:
+		frappe.throw(too_large, frappe.ValidationError)
 
 	if not decoded.startswith(b"%PDF-"):
 		frappe.throw(_("Invalid file: only PDF documents are accepted."), frappe.ValidationError)
