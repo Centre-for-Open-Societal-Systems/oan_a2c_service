@@ -1171,61 +1171,53 @@ def update_loan_status(**kwargs):
 	doc.db_set("stage_id", resolved["stage_id"])
 	doc.db_set("stage_label", resolved["stage_label"])
 
-	# Keep the reason available if apply_status_transition / doc.save() triggers on_update.
-	prev_status_reason = getattr(frappe.flags, "loan_status_reason", None)
-	frappe.flags.loan_status_reason = reason
-	try:
-		# Apply the status change through the A2C Loan Application Workflow. The workflow enforces
-		# legal transitions and per-role gating, and submits the doc (docstatus 1) on
-		# Approve/Reject (Completed). Illegal/unauthorised targets raise ValidationError.
-		apply_status_transition(doc, target_archetype)
+	# Apply the status change through the A2C Loan Application Workflow. The workflow enforces
+	# legal transitions and per-role gating, and submits the doc (docstatus 1) on
+	# Approve/Reject (Completed). Illegal/unauthorised targets raise ValidationError.
+	apply_status_transition(doc, target_archetype)
 
-		if stage_changed and not status_changed:
-			# Pure stage move inside one archetype: apply_status_transition did nothing, so
-			# the stage fields set above are still unsaved.
-			if doc.docstatus == 0:
-				# Normal path -- the save persists the stage and fires the stats hook.
-				doc.save()
-			else:
-				# A submitted document (Completed / Rejected) cannot be saved again, so the
-				# stage is written directly and the cached counter is corrected by hand.
-				doc.db_set("stage_id", resolved["stage_id"])
-				doc.db_set("stage_label", resolved["stage_label"])
-				from oan_a2c.a2c_marketplace.stats_cache import on_stage_moved
+	if stage_changed and not status_changed:
+		# Pure stage move inside one archetype: apply_status_transition did nothing, so
+		# the stage fields set above are still unsaved.
+		if doc.docstatus == 0:
+			# Normal path -- the save persists the stage and fires the stats hook.
+			doc.save()
+		else:
+			# A submitted document (Completed / Rejected) cannot be saved again, so the
+			# stage is written directly and the cached counter is corrected by hand.
+			doc.db_set("stage_id", resolved["stage_id"])
+			doc.db_set("stage_label", resolved["stage_label"])
+			from oan_a2c.a2c_marketplace.stats_cache import on_stage_moved
 
-				on_stage_moved(doc.bank, before_stage, doc.stage_label or doc.status)
+			on_stage_moved(doc.bank, before_stage, doc.stage_label or doc.status)
 
-		# Insert Loan Application Audit Event
-		description = _("Changed to {0} ({1})").format(resolved["stage_label"], target_archetype)
-		if reason:
-			description += f"\nReason: {reason}"
-		description += f"\nUpdated by: {frappe.session.user}"
+	# Insert Loan Application Audit Event
+	description = _("Changed to {0} ({1})").format(resolved["stage_label"], target_archetype)
+	if reason:
+		description += f"\nReason: {reason}"
+	description += f"\nUpdated by: {frappe.session.user}"
 
-		audit_event = frappe.new_doc("A2C Loan Application Audit Event")
-		audit_event.loan_application = application_id
-		audit_event.bank = doc.bank
-		audit_event.event_type = "Status Changed"
-		audit_event.event_title = "Status Updated"
-		audit_event.event_description = description
-		# ignore_permissions=True: append-only audit trail, same as upload/delete_supporting_document.
-		# Bank Admin/Agent have create=0 on the audit doctype, so a plain insert() throws
-		# PermissionError after the status already changed -- breaking the endpoint for the
-		# very roles it targets and leaving no audit record.
-		audit_event.insert(ignore_permissions=True)
+	audit_event = frappe.new_doc("A2C Loan Application Audit Event")
+	audit_event.loan_application = application_id
+	audit_event.bank = doc.bank
+	audit_event.event_type = "Status Changed"
+	audit_event.event_title = "Status Updated"
+	audit_event.event_description = description
+	# ignore_permissions=True: append-only audit trail, same as upload/delete_supporting_document.
+	# Bank Admin/Agent have create=0 on the audit doctype, so a plain insert() throws
+	# PermissionError after the status already changed -- breaking the endpoint for the
+	# very roles it targets and leaving no audit record.
+	audit_event.insert(ignore_permissions=True)
 
-		# Farmer SMS (queued in this transaction, sent only after it commits). A status or
-		# stage that did not change sends nothing.
-		if status_changed or stage_changed:
-			from oan_a2c.oan_messaging.notify import notify_status_change
+	# Farmer SMS (queued in this transaction, sent only after it commits). A status or
+	# stage that did not change sends nothing.
+	if status_changed or stage_changed:
+		from oan_a2c.oan_messaging.notify import notify_status_change
 
-			notify_status_change(
-				doc, target_archetype, resolved["stage_label"], status_changed=status_changed
-			)
-			# The bank team's and the Development Agent's bell. The stage was written with db_set,
-			# so on_update never sees it as a change.
-			doc.notify_status_changed(reason=reason)
-	finally:
-		frappe.flags.loan_status_reason = prev_status_reason
+		notify_status_change(doc, target_archetype, resolved["stage_label"], status_changed=status_changed)
+		# The bank team's and the Development Agent's bell. The stage was written with db_set,
+		# so on_update never sees it as a change.
+		doc.notify_status_changed(reason=reason)
 
 	return success_response(message=_("Loan status updated to {0}.").format(resolved["stage_label"]))
 

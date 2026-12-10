@@ -615,6 +615,13 @@ class TestFarmerApplicationCreation(FarmerB2CFixtures):
 		# Check get_application response
 		farmer_app = get_application(application_id=app_id)["data"]
 		self.assertEqual(farmer_app["loan_type"], f"Tractor Financing-{self.h}")
+		for removed_field in (
+			"gender",
+			"marital_status",
+			"education_level",
+			"total_farmland_size_as_landowner",
+		):
+			self.assertNotIn(removed_field, farmer_app)
 
 		# Check bank/agent get_full_profile and get_all_loans response
 		frappe.set_user("Administrator")

@@ -165,3 +165,76 @@ class TestNotifications(unittest.TestCase):
 		data = notif_api.list_notifications(status="all")["data"]
 		self.assertEqual(len(data["notifications"]), 0)
 		frappe.set_user("Administrator")
+
+	def _make_submitted_application(self):
+		product = self._make_product(status="Active")
+		app = frappe.get_doc(
+			{
+				"doctype": "A2C Loan Application",
+				"bank": BANK,
+				"loan_product": product.name,
+				"first_name": "Abebe",
+				"last_name": "Kebede",
+				"phone_number": "+251911000001",
+				"loan_amount": 5000,
+				"status": "Submitted",
+			}
+		).insert(ignore_permissions=True)
+		frappe.db.commit()
+		return app.name
+
+	def test_status_change_notification_includes_reason_and_omits_actor_email(self):
+		"""update_loan_status(..., reason='X') puts Reason: X in the bell and hides the actor email."""
+		from oan_a2c.api.v1.loan_applications import update_loan_status
+
+		app_id = self._make_submitted_application()
+		frappe.db.delete("Notification Log", {"for_user": ["in", [ADMIN_USER, AGENT_USER]]})
+		frappe.db.commit()
+
+		frappe.set_user(ADMIN_USER)
+		try:
+			res = update_loan_status(application_id=app_id, status="In Transition", reason="X")
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(res["status"], "success")
+
+		logs = frappe.get_all(
+			"Notification Log",
+			filters={
+				"for_user": AGENT_USER,
+				"document_type": "A2C Loan Application",
+				"document_name": app_id,
+			},
+			fields=["email_content"],
+		)
+		self.assertEqual(len(logs), 1)
+		self.assertIn("Reason: X", logs[0]["email_content"])
+		self.assertNotIn(ADMIN_USER, logs[0]["email_content"])
+
+	def test_status_change_notification_without_reason_omits_reason_line_and_actor_email(self):
+		"""update_loan_status without a reason omits both the Reason: line and actor email."""
+		from oan_a2c.api.v1.loan_applications import update_loan_status
+
+		app_id = self._make_submitted_application()
+		frappe.db.delete("Notification Log", {"for_user": ["in", [ADMIN_USER, AGENT_USER]]})
+		frappe.db.commit()
+
+		frappe.set_user(ADMIN_USER)
+		try:
+			res = update_loan_status(application_id=app_id, status="In Transition")
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(res["status"], "success")
+
+		logs = frappe.get_all(
+			"Notification Log",
+			filters={
+				"for_user": AGENT_USER,
+				"document_type": "A2C Loan Application",
+				"document_name": app_id,
+			},
+			fields=["email_content"],
+		)
+		self.assertEqual(len(logs), 1)
+		self.assertNotIn("Reason:", logs[0]["email_content"])
+		self.assertNotIn(ADMIN_USER, logs[0]["email_content"])

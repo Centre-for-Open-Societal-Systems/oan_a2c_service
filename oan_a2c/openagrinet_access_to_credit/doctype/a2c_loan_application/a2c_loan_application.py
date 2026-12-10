@@ -125,7 +125,6 @@ class A2CLoanApplication(Document):
 			return
 		self.flags.status_notified = True
 		stage_name = self.stage_label or self.status
-		reason = reason or getattr(frappe.flags, "loan_status_reason", None)
 		message = f"Loan Application {self.name} for {self.lead_id or self.name} has been {stage_name}"
 		if reason:
 			message += f"\nReason: {reason}"
