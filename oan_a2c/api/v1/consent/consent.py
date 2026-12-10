@@ -78,6 +78,14 @@ class GetConsentAllowedFieldsSchema(BaseModel):
 	pass
 
 
+def _acts_for_self() -> bool:
+	"""A farmer raising consent on their own behalf: may raise a consent request but, unlike
+	staff, holds no right on A2C Lead, so there is no lead for the request to hang off."""
+	return frappe.has_permission("A2C Consent Request", "create") and not frappe.has_permission(
+		"A2C Lead", "read"
+	)
+
+
 def _get_farmer_preview_from_lead(lead_id):
 	"""Reconstruct a farmer preview dict from the lead's linked Farmer Profile."""
 	farmer_profile_name = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
@@ -182,11 +190,8 @@ def search_farmer(**kwargs):
 	else:
 		# No lead means the self-service (B2C) entry point: the farmer is doing the
 		# Fayda lookup that precedes request_otp, before any record exists. Farmers hold
-		# no DocPerm on A2C Lead, so they have to be admitted by role here.
-		roles = frappe.get_roles()
-		if not (
-			frappe.has_permission("A2C Lead", "read") or FARMER_ROLE in roles or "System Manager" in roles
-		):
+		# no DocPerm on A2C Lead, so they are admitted by their right to raise a consent.
+		if not frappe.has_permission("A2C Consent Request", "create"):
 			frappe.throw(_("Not permitted to search farmer profile"), frappe.PermissionError)
 
 	if not lead_id and FARMER_ROLE in frappe.get_roles():
@@ -249,7 +254,7 @@ def request_otp(**kwargs):
 				frappe.ValidationError,
 			)
 		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
-	elif FARMER_ROLE not in frappe.get_roles():
+	elif not _acts_for_self():
 		# Every consent request must be anchored to an identity: the farmer's own
 		# account for self-service, or a lead when raised on their behalf. Without
 		# either, nothing links the request to a lead or a profile afterwards -- the
@@ -313,7 +318,7 @@ def request_otp(**kwargs):
 		# staff roles for (it answers 403). The Consent Manager and the beneficiary360 fetch
 		# at submit_consent both key on the Fayda ID, so a wrong one is refused there, and
 		# the ID itself stands in for the registry record id.
-		if not lead_id and FARMER_ROLE in frappe.get_roles():
+		if not lead_id and _acts_for_self():
 			farmer = {"internal_record_id": fayda_id}
 		else:
 			farmer = client.lookup_beneficiary(fayda_id)

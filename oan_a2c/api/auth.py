@@ -6,13 +6,14 @@ from oan_auth_service.api.utils import rate_limit_per_user, validate_mobile
 from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
 from oan_a2c.a2c_marketplace.farmer_identity import get_own_fayda_id
-from oan_a2c.a2c_marketplace.roles import (
-	ADMIN_ROLE,
-	BANK_ADMIN_ROLE,
-	BANK_AGENT_ROLE,
-	BANK_ROLES,
-	DEVELOPMENT_AGENT_ROLE,
-	FARMER_ROLE,
+from oan_a2c.a2c_marketplace.permissions import (
+	PERMISSION_ACTIONS,
+	a2c_doctypes,
+	holds,
+	is_development_agent,
+	is_farmer,
+	is_platform_admin,
+	role_grants,
 )
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
@@ -74,23 +75,34 @@ class ChangePasswordSchema(BaseModel):
 		return validate_password_complexity(v)
 
 
-def _classify_user_type(roles: list[str]) -> str:
-	"""Map a user's role list to a single portal kind string.
+_USER_TYPE_LABELS = {
+	"bank_admin": "Bank Admin",
+	"bank_agent": "Bank Agent",
+	"dev_agent": "Development Agent",
+	"marketplace": "Marketplace Admin",
+	"farmer": "Farmer",
+}
 
-	Priority mirrors BANK_UNBOUND_ROLES in roles.py: bank-scoped roles are
-	checked first so a user who holds both Bank Admin and Administrator is
-	treated as bank_admin (the more specific, narrower identity).
+
+BANK_USER_TYPES = ("bank_admin", "bank_agent")
+
+
+def _classify_user_type(user: str) -> str:
+	"""Map a user's permissions to a single portal kind string.
+
+	Read from DocPerm, so a role granted the same rights is classified the same. On
+	A2C Participating Bank: the platform may delete banks, a Bank Admin may change its
+	own (or, before registering one, create it), and a Bank Agent may only read it.
 	"""
-	role_set = set(roles)
-	if BANK_ADMIN_ROLE in role_set:
-		return "bank_admin"
-	if BANK_AGENT_ROLE in role_set:
-		return "bank_agent"
-	if DEVELOPMENT_AGENT_ROLE in role_set:
-		return "dev_agent"
-	if ADMIN_ROLE in role_set:
+	if is_platform_admin(user):
 		return "marketplace"
-	if FARMER_ROLE in role_set:
+	if holds(user, "A2C Participating Bank", "write") or holds(user, "A2C Participating Bank", "create"):
+		return "bank_admin"
+	if holds(user, "A2C Participating Bank", "read"):
+		return "bank_agent"
+	if is_development_agent(user):
+		return "dev_agent"
+	if is_farmer(user):
 		return "farmer"
 	return "unknown"
 
@@ -101,7 +113,8 @@ def _get_user_bank_context(user_id: str) -> dict[str, str | None]:
 		"User Permission", {"user": user_id, "allow": "A2C Participating Bank"}, "for_value"
 	)
 	if not bank_ref:
-		frappe.logger().warning(f"User {user_id} has bank role but no bank binding.")
+		if holds(user_id, "A2C Participating Bank", "read"):
+			frappe.logger().warning(f"User {user_id} has bank role but no bank binding.")
 		return {
 			"bank": None,
 			"bank_id": None,
@@ -145,25 +158,33 @@ def access_token_claims(user: str, roles: list[str]) -> dict:
 	The frontend decides which portal a user may see from this claim without a
 	network call, so it has to travel in the token.
 	"""
-	return {"user_type": _classify_user_type(roles)}
+	return {"user_type": _classify_user_type(user)}
+
+
+def _user_permissions(user: str) -> list[str]:
+	"""Sorted "<DocType>:<action>" strings the user holds on this app's DocTypes via DocPerm."""
+	return [
+		f"{dt}:{action}"
+		for dt in a2c_doctypes()
+		for action in PERMISSION_ACTIONS
+		if frappe.has_permission(dt, ptype=action, user=user)  # nosemgrep
+	]
 
 
 def on_user_profile(user_doc, roles: list[str]) -> tuple[str, dict]:
 	"""`on_user_profile` hook for oan_auth_service's `GET /api/v1/auth/me`.
 
-	Adds the a2c-specific identity fields (user type and bank binding) under
+	Adds the a2c-specific identity fields (user type, DocPerm permissions and bank binding) under
 	`data.profiles.a2c`.
 	"""
-	data = {"user_type": _classify_user_type(roles)}
-	if FARMER_ROLE in roles:
+	user_type = _classify_user_type(user_doc.name)
+	data = {"user_type": user_type, "permissions": _user_permissions(user_doc.name)}
+	if is_farmer(user_doc.name):
 		# A2C-563: the client pre-fills this (read-only) on Apply for Loan.
 		data["fayda_id"] = get_own_fayda_id(user_doc.name)
-	if any(r in BANK_ROLES for r in roles):
+	if user_type in BANK_USER_TYPES:
 		data.update(_get_user_bank_context(user_doc.name))
 	return "a2c", data
-
-
-_A2C_ROLES = frozenset({ADMIN_ROLE, BANK_ADMIN_ROLE, BANK_AGENT_ROLE, DEVELOPMENT_AGENT_ROLE, FARMER_ROLE})
 
 
 class _RegisteredNameSchema(BaseModel):
@@ -181,7 +202,7 @@ def on_user_registered(user_doc, role=None, roles=None, **kwargs) -> None:
 	and answers 400 with ``details: {"full_name": <message>}``, the shape and text the
 	profile and invite endpoints return for the same name.
 	"""
-	if not _A2C_ROLES.intersection(roles or ([role] if role else [])):
+	if not frozenset(role_grants()).intersection(roles or ([role] if role else [])):
 		return
 	# create_account splits the name at its first space into first and last name.
 	full_name = " ".join(part for part in (user_doc.first_name, user_doc.last_name) if part)
@@ -201,28 +222,18 @@ def get_user_profile():
 	user = frappe.get_doc("User", frappe.session.user)
 	roles = [d.role for d in user.roles]
 
-	has_bank_role = any(r in BANK_ROLES for r in roles)
+	user_type = _classify_user_type(frappe.session.user)
+	has_bank_role = user_type in BANK_USER_TYPES
 	bank_context = {
 		"bank_name": None,
 	}
 	if has_bank_role:
 		bank_context = _get_user_bank_context(frappe.session.user)
 
-	def _get_user_role_label(user_roles):
-		role_set = set(user_roles)
-		if BANK_ADMIN_ROLE in role_set:
-			return "Bank Admin"
-		if BANK_AGENT_ROLE in role_set:
-			return "Bank Agent"
-		if DEVELOPMENT_AGENT_ROLE in role_set:
-			return "Development Agent"
-		if ADMIN_ROLE in role_set:
-			return "Marketplace Admin"
-		if FARMER_ROLE in role_set:
-			return "Farmer"
-		return user_roles[0] if user_roles else "User"
-
-	user_role_label = _get_user_role_label(roles)
+	if user_type == "bank_admin" and not holds(user.name, "A2C Participating Bank", "write"):
+		user_role_label = "Bank Applicant"
+	else:
+		user_role_label = _USER_TYPE_LABELS.get(user_type) or (roles[0] if roles else "User")
 	organization = bank_context.get("bank_name") or "OpenAgriNet"
 	employee_id = getattr(user, "employee_id", None) or getattr(user, "employee", None) or user.name
 

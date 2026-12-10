@@ -12,6 +12,7 @@ from oan_a2c.a2c_marketplace.roles import (
 	ADMIN_ROLE,
 	BANK_ADMIN_ROLE,
 	BANK_AGENT_ROLE,
+	BANK_APPLICANT_ROLE,
 	DEVELOPMENT_AGENT_ROLE,
 	FARMER_ROLE,
 )
@@ -24,6 +25,7 @@ APP_ROLES = [
 	{"role_name": ADMIN_ROLE, "desk_access": 1},
 	{"role_name": BANK_ADMIN_ROLE, "desk_access": 0},
 	{"role_name": BANK_AGENT_ROLE, "desk_access": 0},
+	{"role_name": BANK_APPLICANT_ROLE, "desk_access": 0},
 	{"role_name": DEVELOPMENT_AGENT_ROLE, "desk_access": 0},
 	{"role_name": FARMER_ROLE, "desk_access": 0},
 ]

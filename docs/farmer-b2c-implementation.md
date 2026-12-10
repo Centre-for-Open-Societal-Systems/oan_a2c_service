@@ -486,7 +486,7 @@ permission_query_conditions["A2C Consent Request"] = (
 New package `oan_a2c/api/v1/farmer/` — `__init__.py`, `catalog.py`, `applications.py`, `bookmarks.py`.
 
 Decorator order is fixed by house rule, outermost first:
-`@frappe.whitelist(...)` → `@validate_request(Schema)` → `@handle_api_errors` → `@bank_scoped` / `@require_bank_role`.
+`@frappe.whitelist(...)` → `@validate_request(Schema)` → `@handle_api_errors` → `@bank_scoped` / `@require_permission`.
 
 Every endpoint below is `allow_guest=False` (D1) and calls
 `frappe.has_permission(..., throw=True)` **before** any `frappe.db.exists(...)` — reversed, the error

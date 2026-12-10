@@ -3,13 +3,6 @@ import functools
 import frappe
 from frappe import _
 
-# Role names live in one place (oan_a2c.a2c_marketplace.roles).
-from oan_a2c.a2c_marketplace.roles import (
-	ADMIN_ROLE,
-	BANK_UNBOUND_ROLES,
-	DEVELOPMENT_AGENT_ROLE,
-	FARMER_ROLE,
-)
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
 	CONSENT_WITH_DATA,
 )
@@ -47,32 +40,116 @@ class NotOwnFaydaId(frappe.PermissionError):
 	"""
 
 
-def is_bank_unbound(user=None):
-	"""True if the user bypasses bank tenant isolation (sees all banks)."""
-	if not user:
-		user = frappe.session.user
-	return bool(BANK_UNBOUND_ROLES.intersection(frappe.get_roles(user)))
+def holds(user, doctype, ptype) -> bool:
+	"""Whether the role permissions give `user` `ptype` on `doctype`.
+
+	Reads the DocPerm rows, not frappe.has_permission: the scope hooks below call this,
+	and has_permission on a bank-scoped DocType would call back into them.
+	"""
+	from frappe.permissions import get_role_permissions
+
+	if user == "Administrator":
+		return True
+	return bool(get_role_permissions(frappe.get_meta(doctype), user=user).get(ptype))
+
+
+A2C_MODULES = ("OpenAgriNet Access to Credit", "A2C Marketplace")
+PERMISSION_ACTIONS = ("read", "create", "write", "delete", "report")
+
+
+def a2c_doctypes() -> list[str]:
+	"""This app's DocTypes (child tables excluded), the ones its permissions are reported on."""
+	return sorted(
+		frappe.get_all("DocType", filters={"module": ["in", A2C_MODULES], "istable": 0}, pluck="name")
+	)
+
+
+@frappe.request_cache
+def role_grants() -> dict[str, frozenset[str]]:
+	"""Each role's `"<DocType>:<action>"` grants over this app's DocTypes, from their DocPerm rows."""
+	grants: dict[str, set[str]] = {}
+	for doctype in a2c_doctypes():
+		for row in frappe.get_meta(doctype).permissions:
+			if row.permlevel:
+				continue
+			for action in PERMISSION_ACTIONS:
+				if row.get(action):
+					grants.setdefault(row.role, set()).add(f"{doctype}:{action}")
+	return {role: frozenset(g) for role, g in grants.items()}
+
+
+def grants_of(roles) -> frozenset[str]:
+	"""Everything the given roles together may do on this app's DocTypes."""
+	table = role_grants()
+	return frozenset().union(*(table.get(r, frozenset()) for r in roles))
+
+
+def bank_staff_roles() -> list[str]:
+	"""Roles that work inside a bank: read A2C Participating Bank but may not delete one."""
+	return [
+		role
+		for role, g in role_grants().items()
+		if "A2C Participating Bank:read" in g and "A2C Participating Bank:delete" not in g
+	]
+
+
+def is_platform_admin(user=None) -> bool:
+	"""True for the operators of the platform itself, who are exempt from the visibility
+	rules below -- as opposed to Development Agents, who merely have no bank. Marked by
+	`delete` on A2C Participating Bank, which only the platform holds."""
+	return holds(user or frappe.session.user, "A2C Participating Bank", "delete")
+
+
+def is_development_agent(user=None) -> bool:
+	"""True if the user works leads without being a platform admin."""
+	user = user or frappe.session.user
+	return holds(user, "A2C Lead", "read") and not is_platform_admin(user)
 
 
 def is_farmer(user=None):
-	"""True if the user is a marketplace applicant (scoped by ownership, not bank)."""
-	if not user:
-		user = frappe.session.user
-	return FARMER_ROLE in frappe.get_roles(user)
+	"""True if the user is a marketplace applicant (scoped by ownership, not bank): reads
+	farmer profiles but holds no staff right on leads."""
+	user = user or frappe.session.user
+	return holds(user, "A2C Farmer Profile", "read") and not holds(user, "A2C Lead", "read")
 
 
-def is_development_agent(user=None):
-	"""True if the user is a Development Agent (platform field agent)."""
-	if not user:
-		user = frappe.session.user
-	return DEVELOPMENT_AGENT_ROLE in frappe.get_roles(user)
+def require_farmer(fn):
+	"""Decorator that restricts farmer-only endpoints to callers satisfying is_farmer().
+
+	Must sit below @handle_api_errors.
+	"""
+
+	@functools.wraps(fn)
+	def wrapper(*args, **kwargs):
+		if not is_farmer():
+			frappe.throw(_("Only farmers can perform this action."), frappe.PermissionError)
+		return fn(*args, **kwargs)
+
+	return wrapper
+
+
+def _is_bank_staff(user: str) -> bool:
+	"""True for users who hold bank-side rights without platform-admin delete."""
+	return (
+		holds(user, "A2C Participating Bank", "read") or holds(user, "A2C Participating Bank", "create")
+	) and not is_platform_admin(user)
+
+
+def is_bank_unbound(user=None):
+	"""True if the user has no bank binding and is not bank staff (so bank isolation
+	does not narrow what it sees).
+
+	Bank staff without a binding fail closed instead of seeing every bank.
+	"""
+	user = user or frappe.session.user
+	return not get_user_bank(user) and not _is_bank_staff(user)
 
 
 def can_see_onboarding_step(user=None) -> bool:
-	"""True for farmers and bank-unbound staff (Dev Agents, Platform Admins).
+	"""True for farmers and users with no bank (Dev Agents, Platform Admins).
 
-	Bank-scoped users (Bank Admins, Bank Agents) only review submitted applications
-	and do not see the farmer's private onboarding wizard step.
+	Bank-bound users only review submitted applications and do not see the farmer's
+	private onboarding wizard step.
 	"""
 	if not user:
 		user = frappe.session.user
@@ -135,10 +212,6 @@ def get_user_bank(user=None):
 	if not user:
 		user = frappe.session.user
 
-	# Platform admins / System Managers are unbound and see all
-	if is_bank_unbound(user):
-		return None
-
 	permissions = frappe.get_all(
 		"User Permission", filters={"user": user, "allow": "A2C Participating Bank"}, fields=["for_value"]
 	)
@@ -149,17 +222,17 @@ def get_user_bank(user=None):
 	return None
 
 
-def get_bank_members(bank, roles=None):
-	"""Inverse of get_user_bank: users bound to `bank`, optionally filtered by role.
+def get_bank_members(bank, permission=None):
+	"""Inverse of get_user_bank: users bound to `bank`, optionally narrowed to those
+	holding `permission` (a (doctype, ptype) pair).
 
 	get_user_bank answers "which bank does this user belong to?"; notifications need
 	the other direction — "which users belong to this bank?". Both read the same
 	source of truth: User Permission where allow="A2C Participating Bank" (here
 	filtered by for_value=bank instead of by user).
 
-	When `roles` is given (e.g. BANK_ROLES), members are narrowed to those holding at
-	least one of those roles, so a stale User Permission on a user who no longer has a
-	bank role does not receive notifications.
+	Narrowing by permission means a stale User Permission on a user who no longer works
+	for a bank does not receive notifications.
 	"""
 	if not bank:
 		return []
@@ -169,9 +242,8 @@ def get_bank_members(bank, roles=None):
 		filters={"allow": "A2C Participating Bank", "for_value": bank},
 		pluck="user",
 	)
-	if roles:
-		role_set = set(roles)
-		users = [u for u in users if role_set.intersection(frappe.get_roles(u))]
+	if permission:
+		users = [u for u in users if holds(u, *permission)]
 	return users
 
 
@@ -182,12 +254,11 @@ def bank_filters(user=None, base=None):
 
 	frappe.get_all bypasses the permission_query_conditions hook
 	(bank_scope_query), so any endpoint that uses it must apply this helper
-	to stay isolated. This is the single source of truth for that scoping and
-	fails closed, exactly like bank_scope_query:
+	to stay isolated. This is the single source of truth for that scoping, exactly
+	like bank_scope_query:
 
-	  - unbound admin    -> no bank filter added (sees all)
 	  - user with a bank -> bank filter added
-	  - user with none   -> raises frappe.PermissionError (never returns all)
+	  - user with none   -> no bank filter added (sees all)
 
 	`base` is merged first so callers can add their own filters. Supports both
 	filter forms frappe.get_all accepts:
@@ -201,18 +272,10 @@ def bank_filters(user=None, base=None):
 	if not user:
 		user = frappe.session.user
 
-	if is_bank_unbound(user):
-		return filters
-
 	bank = get_user_bank(user)
 	if not bank:
-		# Rare: a non-admin user with no bank binding is an onboarding/config bug.
-		# log_error surfaces it in the Error Log UI so ops notice; low volume, so
-		# the DB write cost is acceptable here (unlike per-request deny logging).
-		frappe.log_error(
-			title="Bank scope: user without bank binding",
-			message=f"user={user} hit a bank-scoped query with no A2C Participating Bank User Permission.",
-		)
+		if is_bank_unbound(user):
+			return filters
 		frappe.throw(_("No bank is assigned to this user."), BankNotOnboarded)
 
 	if is_list:
@@ -222,31 +285,14 @@ def bank_filters(user=None, base=None):
 	return filters
 
 
-def require_bank_role(role: str):
-	"""Decorator that enforces the caller holds `role`. Must sit below @handle_api_errors."""
-
-	def decorator(fn):
-		@functools.wraps(fn)
-		def wrapper(*args, **kwargs):
-			user_doc = frappe.get_doc("User", frappe.session.user)
-			if not any(d.role == role for d in user_doc.roles):
-				frappe.throw(_("Only {0}s can perform this action.").format(role), frappe.PermissionError)
-			return fn(*args, **kwargs)
-
-		return wrapper
-
-	return decorator
-
-
 def bank_scoped(func=None, *, require_bank=True):
 	"""Resolve the caller's bank scope, fail closed, and inject it as `bank`.
 
 	Must be the innermost decorator (below @handle_api_errors).
 
 	Resolution:
-	  - unbound admin -> bank=None (rejected if require_bank=True).
-	  - non-admin with a bank -> bank=<code>.
-	  - non-admin with no binding -> rejected (fail closed).
+	  - user with a bank -> bank=<code>.
+	  - user with none   -> bank=None (rejected if require_bank=True).
 	"""
 
 	def decorator(f):
@@ -255,16 +301,12 @@ def bank_scoped(func=None, *, require_bank=True):
 			# Never trust a client-supplied `bank`; we resolve it from the session.
 			kwargs.pop("bank", None)
 
-			if is_bank_unbound():
-				if require_bank:
-					# Not an onboarding problem: an unbound admin has no single bank
-					# to act as. Plain permission denial.
-					frappe.throw(_("Select a specific bank to perform this action."), frappe.PermissionError)
-				bank = None
-			else:
-				bank = get_user_bank()
-				if not bank:
+			bank = get_user_bank()
+			if not bank and (require_bank or not is_bank_unbound()):
+				# Someone who may register a bank but has not yet: point them at onboarding.
+				if holds(frappe.session.user, "A2C Participating Bank", "create") and not is_platform_admin():
 					frappe.throw(_("No bank is assigned to this user."), BankNotOnboarded)
+				frappe.throw(_("Select a specific bank to perform this action."), frappe.PermissionError)
 
 			return f(*args, bank=bank, **kwargs)
 
@@ -283,14 +325,10 @@ def bank_scope_query(user):
 	if not user:
 		user = frappe.session.user
 
-	if is_bank_unbound(user):
-		return ""  # Sees all
-
 	bank = get_user_bank(user)
 
 	if not bank:
-		# User has no bank, fail closed
-		return "1=0"
+		return "" if is_bank_unbound(user) else "1=0"
 
 	# Important: In frappe query hooks, the condition shouldn't contain `tab{doctype}` hardcoded if it can be dynamic.
 	# Sometimes we need to use a generic condition or just the fieldname.
@@ -305,25 +343,15 @@ SELF_SERVICE = "Self Service"
 AGENT_SOURCED_ONLY = f"ifnull(`application_source`, 'Agent') != '{SELF_SERVICE}'"
 
 
-def is_platform_admin(user=None) -> bool:
-	"""True for the operators of the platform itself, who are exempt from every
-	scope narrowing below -- as opposed to Development Agents, who are merely
-	bank-unbound."""
-	if not user:
-		user = frappe.session.user
-	roles = frappe.get_roles(user)
-	return user == "Administrator" or "System Manager" in roles or ADMIN_ROLE in roles
-
-
 def loan_application_scope_query(user=None):
 	if not user:
 		user = frappe.session.user
 
 	# Farmers are scoped by ownership, not by bank. Checked first: a farmer has no
-	# A2C Participating Bank binding, so bank_scope_query would fail them closed at
-	# 1=0. No Draft gate here -- Draft is the farmer's own working stage (unlike a
+	# A2C Participating Bank binding, so bank_scope_query would not narrow them at
+	# all. No Draft gate here -- Draft is the farmer's own working stage (unlike a
 	# bank user, for whom Draft is the Development Agent's private stage).
-	if is_farmer(user) and not is_bank_unbound(user):
+	if is_farmer(user):
 		profile = get_user_farmer_profile(user)
 		if not profile:
 			return "1=0"
@@ -433,7 +461,7 @@ def farmer_own_profile_query(user=None):
 	"""permission_query_conditions for A2C Farmer Profile."""
 	if not user:
 		user = frappe.session.user
-	if not is_farmer(user) or is_bank_unbound(user):
+	if not is_farmer(user):
 		return ""
 	profile = get_user_farmer_profile(user)
 	return f"`name` = {frappe.db.escape(profile)}" if profile else "1=0"
@@ -449,7 +477,7 @@ def farmer_own_consent_query(user=None):
 	"""
 	if not user:
 		user = frappe.session.user
-	if not is_farmer(user) or is_bank_unbound(user):
+	if not is_farmer(user):
 		return ""
 	return f"`owner` = {frappe.db.escape(user)}"
 
@@ -462,20 +490,8 @@ def bank_scope_doc(doc, user=None):
 	if not user:
 		user = frappe.session.user
 
-	if is_bank_unbound(user):
-		if is_platform_admin(user):
-			return True
-		# Mirror of AGENT_SOURCED_ONLY for single-doc reads: a Development Agent
-		# does not work self-service applications.
-		if doc.doctype == "A2C Loan Application":
-			return (doc.get("application_source") or "Agent") != SELF_SERVICE
-		# Development Agents browse products across banks, but only Active products
-		# of Active banks.
-		if doc.doctype == "A2C Loan Product":
-			return is_marketplace_product(doc)
-		return True
-
 	# Mirror of the query hooks above, for single-doc reads (get_doc, has_permission).
+	# Farmers first: they have no bank, and are scoped by their own profile instead.
 	if is_farmer(user):
 		if doc.doctype == "A2C Loan Product":
 			return is_marketplace_product(doc)
@@ -489,6 +505,19 @@ def bank_scope_doc(doc, user=None):
 				)
 			return allowed
 		return False
+
+	if is_bank_unbound(user):
+		if is_platform_admin(user):
+			return True
+		# Mirror of AGENT_SOURCED_ONLY for single-doc reads: a Development Agent
+		# does not work self-service applications.
+		if doc.doctype == "A2C Loan Application":
+			return (doc.get("application_source") or "Agent") != SELF_SERVICE
+		# Development Agents browse products across banks, but only Active products
+		# of Active banks.
+		if doc.doctype == "A2C Loan Product":
+			return is_marketplace_product(doc)
+		return True
 
 	bank = get_user_bank(user)
 	allowed = bool(bank) and doc.bank == bank
@@ -554,7 +583,7 @@ def farmer_own_profile_doc(doc, ptype=None, user=None):
 		user = frappe.session.user
 	if is_platform_admin(user):
 		return True
-	if not is_farmer(user) or is_bank_unbound(user):
+	if not is_farmer(user):
 		return True  # Non-farmers (like bank agents) rely on base Role Permissions Manager
 	profile = get_user_farmer_profile(user)
 	return bool(profile) and doc.name == profile
@@ -565,6 +594,6 @@ def farmer_own_consent_doc(doc, ptype=None, user=None):
 		user = frappe.session.user
 	if is_platform_admin(user):
 		return True
-	if not is_farmer(user) or is_bank_unbound(user):
+	if not is_farmer(user):
 		return True
 	return doc.owner == user
