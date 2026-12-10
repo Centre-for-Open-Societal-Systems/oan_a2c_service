@@ -201,6 +201,24 @@ def on_user_registered(user_doc, role=None, roles=None, **kwargs) -> None:
 	_RegisteredNameSchema(full_name=full_name)
 
 
+# oan_auth_service names the accounts it creates `<hash>@id.openagrinet.internal`
+# and keeps the address the user typed in `User.oan_login_email` (create_account).
+_SYNTHETIC_USER_DOMAIN = "@id.openagrinet.internal"
+
+
+def account_email(user_doc) -> str | None:
+	"""The email address the user gave for their account, or None when they gave none.
+
+	For an account created by oan_auth_service, `User.email` is the synthetic id, not
+	an address anyone can write to; the real one is `oan_login_email`. Accounts created
+	inside this app (create_user_account) are named by their real address.
+	"""
+	email = (user_doc.get("oan_login_email") or user_doc.email or "").strip().lower()
+	if not email or email.endswith(_SYNTHETIC_USER_DOMAIN):
+		return None
+	return email
+
+
 @me_route("/profile", methods=("GET",), summary="Get user profile")
 @handle_api_errors
 def get_user_profile():
@@ -241,7 +259,8 @@ def get_user_profile():
 			"personal_information": {
 				"user_image": getattr(user, "user_image", None),
 				"full_name": user.full_name,
-				"email_address": user.email,
+				# The address the user signed up with, not the synthetic account id (A2C-596).
+				"email_address": account_email(user),
 				"gender": getattr(user, "gender", None),
 				"phone_number": getattr(user, "mobile_no", None) or getattr(user, "phone", None),
 				"language": _language_display_name(getattr(user, "language", None)),

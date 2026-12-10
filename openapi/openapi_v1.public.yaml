@@ -5241,15 +5241,23 @@ components:
           title: Registered Country
           type: string
         registered_postal_code:
+          description: 'Required. 4 to 6 digits (0-9), surrounding spaces trimmed. Invalid:
+            "Postal code must be 4–6 digits."; missing or blank: "Postal code is required."'
           maxLength: 6
           minLength: 4
           pattern: ^\d{4,6}$
           title: Registered Postal Code
           type: string
         registered_email:
+          description: Work email. Must equal the email of the caller's account (case
+            ignored), else 400 VALIDATION_ERROR with details.registered_email "Work email
+            must match your account email." The account's value is saved.
           type: string
           nullable: true
         registered_phone:
+          description: Phone number (E.164). Must equal the caller's account mobile number,
+            else 400 VALIDATION_ERROR with details.registered_phone "Phone number must match
+            your account phone number."
           title: Registered Phone
           type: string
         website:
@@ -5327,6 +5335,8 @@ components:
           type: string
           nullable: true
         registered_postal_code:
+          description: 'Left out means unchanged. 4 to 6 digits (0-9), surrounding spaces
+            trimmed. Invalid: "Postal code must be 4–6 digits."; blank: "Postal code is required."'
           maxLength: 6
           minLength: 4
           pattern: ^\d{4,6}$
