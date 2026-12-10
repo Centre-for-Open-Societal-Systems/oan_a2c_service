@@ -6904,26 +6904,8 @@ components:
           type: string
         last_name:
           type: string
-        region:
-          type: string
-          nullable: true
-        woreda:
-          type: string
-          nullable: true
-        kebele:
-          type: string
-          nullable: true
-        language:
-          type: string
-          nullable: true
         phone_number:
           type: string
-        id_type:
-          type: string
-          nullable: true
-        id_number:
-          type: string
-          nullable: true
         farmer_id:
           type: string
           nullable: true
@@ -6961,64 +6943,6 @@ components:
         creation:
           type: string
           format: date-time
-        date_of_birth:
-          type: string
-          format: date
-          nullable: true
-        gender:
-          type: string
-          nullable: true
-        marital_status:
-          type: string
-          nullable: true
-        size_of_family:
-          type: integer
-          nullable: true
-        number_of_children:
-          type: integer
-          nullable: true
-        no_of_females_family:
-          type: integer
-          nullable: true
-        no_of_males_family:
-          type: integer
-          nullable: true
-        source_of_income:
-          type: string
-          nullable: true
-        education_level:
-          type: string
-          nullable: true
-        family_member_owns_land_independently:
-          type: boolean
-          nullable: true
-        total_farmland_size_as_landowner:
-          type: number
-          nullable: true
-        total_farmland_size_as_crop_sharing:
-          type: number
-          nullable: true
-        total_farmland_size_as_rented:
-          type: number
-          nullable: true
-        farmland_size_hectares:
-          type: number
-          nullable: true
-        land_ownership_status:
-          type: string
-          nullable: true
-        soil_fertility_minerals:
-          type: string
-          nullable: true
-        moisture_levels:
-          type: string
-          nullable: true
-        certification_id:
-          type: string
-          nullable: true
-        certification_photo_url:
-          type: string
-          nullable: true
         supporting_documents:
           type: array
           description: Files uploaded under the application, same items as get_supporting_documents.

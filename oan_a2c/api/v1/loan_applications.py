@@ -461,13 +461,7 @@ def get_full_profile(**kwargs):
 		"lead_id": doc.lead_id,
 		"first_name": doc.first_name,
 		"last_name": doc.last_name,
-		"region": doc.region,
-		"woreda": doc.woreda,
-		"kebele": doc.kebele,
-		"language": doc.language,
 		"phone_number": doc.phone_number,
-		"id_type": doc.id_type,
-		"id_number": doc.id_number,
 		"farmer_id": doc.farmer_id,
 		"fayda_id": fayda_id,
 		"consent_id": doc.consent_id,
@@ -485,25 +479,6 @@ def get_full_profile(**kwargs):
 		"loan_officer_name": loan_officer_name,
 		"creation": to_tz_aware_iso(doc.creation),
 		"submitted_at": to_tz_aware_iso(doc.submitted_at) if doc.submitted_at else None,
-		"date_of_birth": str(doc.date_of_birth) if doc.date_of_birth else None,
-		"gender": doc.gender,
-		"marital_status": doc.marital_status,
-		"size_of_family": cint(doc.size_of_family),
-		"number_of_children": cint(doc.number_of_children),
-		"no_of_females_family": cint(doc.no_of_females_family),
-		"no_of_males_family": cint(doc.no_of_males_family),
-		"source_of_income": doc.source_of_income,
-		"education_level": doc.education_level,
-		"family_member_owns_land_independently": bool(doc.family_member_owns_land_independently),
-		"total_farmland_size_as_landowner": flt(doc.total_farmland_size_as_landowner),
-		"total_farmland_size_as_crop_sharing": flt(doc.total_farmland_size_as_crop_sharing),
-		"total_farmland_size_as_rented": flt(doc.total_farmland_size_as_rented),
-		"farmland_size_hectares": doc.farmland_size_hectares,
-		"land_ownership_status": doc.land_ownership_status,
-		"soil_fertility_minerals": doc.soil_fertility_minerals,
-		"moisture_levels": doc.moisture_levels,
-		"certification_id": doc.certification_id,
-		"certification_photo_url": doc.certification_photo_url,
 	}
 
 	user = frappe.session.user
@@ -1242,7 +1217,7 @@ def update_loan_status(**kwargs):
 		notify_status_change(doc, target_archetype, resolved["stage_label"], status_changed=status_changed)
 		# The bank team's and the Development Agent's bell. The stage was written with db_set,
 		# so on_update never sees it as a change.
-		doc.notify_status_changed()
+		doc.notify_status_changed(reason=reason)
 
 	return success_response(message=_("Loan status updated to {0}.").format(resolved["stage_label"]))
 
