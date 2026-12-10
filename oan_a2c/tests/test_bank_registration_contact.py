@@ -72,7 +72,8 @@ class TestPostalCodeAndWebsiteMessages(unittest.TestCase):
 			"1234567",
 			"12 34",
 			"-1000",
-			"".join(map(chr, range(0x0661, 0x0665))),
+			# Arabic-Indic 1234, built from code points to keep the source ASCII (RUF001).
+			"".join(chr(code) for code in range(0x0661, 0x0665)),
 			1000,
 		):
 			for call, kwargs in (
