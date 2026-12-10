@@ -4,7 +4,7 @@ from typing import Literal
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, sanitize_html
-from oan_auth_service.api.utils import require_permission
+from oan_auth_service.api.utils import api_doc, require_permission
 from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import MAX_LOAN_AMOUNT, MAX_QUERY_AMOUNT
@@ -275,6 +275,7 @@ def _get_consent_details(consent_id: str) -> dict:
 
 
 @validate_request(GetBasicProfileSchema)
+@api_doc(summary="Get the basic profile", tags=["Loan Underwriting"])
 @handle_api_errors
 def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | None = None):
 	"""
@@ -375,6 +376,7 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 
 
 @validate_request(UpdateBasicProfileSchema)
+@api_doc(summary="Update the basic profile", tags=["Loan Underwriting"])
 @handle_api_errors
 def update_basic_profile(
 	lead_id: str | None = None,
@@ -436,6 +438,7 @@ def update_basic_profile(
 
 
 @validate_request(LoanApplicationIDSchema)
+@api_doc(summary="Get the full underwriting profile", tags=["Loan Underwriting"])
 @handle_api_errors
 def get_full_profile(**kwargs):
 	"""
@@ -525,6 +528,7 @@ def get_full_profile(**kwargs):
 	return success_response(data=data, message="Full profile retrieved successfully")
 
 
+@api_doc(summary="Get loan totals by pipeline status", tags=["Loan Underwriting"])
 @handle_api_errors
 def get_loan_summary():
 	frappe.has_permission("A2C Loan Application", "read", throw=True)
@@ -589,6 +593,7 @@ def get_loan_summary():
 	return success_response(data=summary, message="Loan summary retrieved successfully")
 
 
+@api_doc(summary="Get loan status dropdown options", tags=["Loan Underwriting"])
 @handle_api_errors
 def get_loan_metadata():
 	"""
@@ -626,6 +631,7 @@ def get_loan_metadata():
 
 
 @validate_request(GetAllLoansSchema)
+@api_doc(summary="List loan applications", tags=["Loan Underwriting"])
 @handle_api_errors
 def get_all_loans(**kwargs):
 	"""
@@ -813,6 +819,7 @@ def get_all_loans(**kwargs):
 
 
 @validate_request(LoanApplicationIDSchema)
+@api_doc(summary="Upload a supporting document", tags=["Loan Underwriting"])
 @handle_api_errors
 def upload_supporting_documents(**kwargs):
 	"""
@@ -911,6 +918,7 @@ def upload_supporting_documents(**kwargs):
 
 
 @validate_request(LoanApplicationIDSchema)
+@api_doc(summary="List supporting documents", tags=["Loan Underwriting"])
 @handle_api_errors
 def get_supporting_documents(**kwargs):
 	"""
@@ -927,6 +935,7 @@ def get_supporting_documents(**kwargs):
 
 
 @validate_request(DownloadSupportingDocumentSchema)
+@api_doc(summary="Download a supporting document", tags=["Loan Underwriting"])
 @handle_api_errors
 def download_supporting_document(**kwargs):
 	"""
@@ -960,6 +969,7 @@ def download_supporting_document(**kwargs):
 
 
 @validate_request(DeleteSupportingDocumentSchema)
+@api_doc(summary="Delete a supporting document", tags=["Loan Underwriting"])
 @handle_api_errors
 def delete_supporting_document(**kwargs):
 	"""
@@ -998,6 +1008,7 @@ def delete_supporting_document(**kwargs):
 
 
 @validate_request(LeadIDSchema)
+@api_doc(summary="Convert a lead into a loan application", tags=["Loan Underwriting"])
 @handle_api_errors
 def create_loan_application(**kwargs):
 	"""
@@ -1143,6 +1154,7 @@ class UpdateLoanStatusSchema(BaseModel):
 
 
 @validate_request(UpdateLoanStatusSchema)
+@api_doc(summary="Move an application to a new pipeline stage", tags=["Loan Underwriting"])
 @handle_api_errors
 @require_permission("A2C Loan Application", "report")
 def update_loan_status(**kwargs):
@@ -1248,6 +1260,7 @@ def update_loan_status(**kwargs):
 
 
 @validate_request(UpdateLoanStepSchema)
+@api_doc(summary="Advance an application's processing step", tags=["Loan Underwriting"])
 @handle_api_errors
 def update_loan_step(**kwargs):
 	"""
@@ -1268,6 +1281,7 @@ def update_loan_step(**kwargs):
 
 
 @validate_request(AssignLoanOfficerSchema)
+@api_doc(summary="Assign a loan officer", tags=["Loan Underwriting"])
 @handle_api_errors
 def assign_loan_officer(**kwargs):
 	"""

@@ -77,6 +77,19 @@ def _resolve_endpoint(dotted: str) -> Any:
 
 def _apply_api_doc_overlays(doc: dict[str, Any]) -> None:
 	"""Overlay @api_doc and @validate_request metadata onto `doc` for migrated endpoints."""
+	try:
+		import frappe
+		from pypika import Table
+
+		if not hasattr(frappe.local, "qb"):
+			frappe.local.qb = type(
+				"_QB",
+				(),
+				{"DocType": staticmethod(lambda name, *a, **kw: Table(f"tab{name}"))},
+			)()
+	except Exception:
+		pass
+
 	schemas = doc.setdefault("components", {}).setdefault("schemas", {})
 	for _path, path_item in (doc.get("paths") or {}).items():
 		if not isinstance(path_item, dict):

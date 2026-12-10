@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 import frappe  # pyright: ignore[reportMissingImports]
 from frappe import _  # pyright: ignore[reportMissingImports]
 from frappe.utils import flt  # pyright: ignore[reportMissingImports]
+from oan_auth_service.api.utils import api_doc
 from pydantic import AfterValidator, BaseModel, BeforeValidator
 from pydantic import ValidationError as PydanticValidationError
 
@@ -228,32 +229,6 @@ def validate_request(schema: type[BaseModel]):
 
 		wrapper._request_schema = schema
 		wrapper.__pydantic_schema__ = schema
-		return wrapper
-
-	return decorator
-
-
-def api_doc(
-	summary: str | None = None,
-	description: str | None = None,
-	tags: list[str] | None = None,
-	response_model: type[BaseModel] | None = None,
-	deprecated: bool = False,
-):
-	"""Decorator to attach OpenAPI documentation metadata to an endpoint."""
-
-	def decorator(func):
-		@wraps(func)
-		def wrapper(*args, **kwargs):
-			return func(*args, **kwargs)
-
-		wrapper._api_doc = {
-			"summary": summary,
-			"description": description,
-			"tags": tags,
-			"response_model": response_model,
-			"deprecated": deprecated,
-		}
 		return wrapper
 
 	return decorator

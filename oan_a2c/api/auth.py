@@ -2,7 +2,7 @@ from typing import Annotated
 
 import frappe
 from frappe import _
-from oan_auth_service.api.utils import rate_limit_per_user, validate_mobile
+from oan_auth_service.api.utils import api_doc, rate_limit_per_user, validate_mobile
 from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
 from oan_a2c.a2c_marketplace.farmer_identity import get_own_fayda_id
@@ -202,6 +202,7 @@ def on_user_registered(user_doc, role=None, roles=None, **kwargs) -> None:
 
 
 @me_route("/profile", methods=("GET",), summary="Get user profile")
+@api_doc(summary="Get the current user's full profile", tags=["Identity & Access"])
 @handle_api_errors
 def get_user_profile():
 	"""
@@ -406,6 +407,7 @@ def _user_owned_file(file_url: str | None, user: str) -> str | None:
 
 @me_route("/profile", methods=("PATCH",), summary="Update user profile")
 @validate_request(UpdateProfileSchema)
+@api_doc(summary="Update the current user's profile", tags=["Identity & Access"])
 @handle_api_errors
 def update_profile(
 	full_name: str | None = None,
@@ -478,6 +480,7 @@ def update_profile(
 
 @me_route("/password", methods=("PATCH",), summary="Change password")
 @validate_request(ChangePasswordSchema)
+@api_doc(summary="Change the current user's password", tags=["Identity & Access"])
 @handle_api_errors
 @rate_limit_per_user(limit=5, window=300)
 def change_password(current_password: str, new_password: str):

@@ -2,6 +2,7 @@ from typing import Literal
 
 import frappe
 from frappe import _
+from oan_auth_service.api.utils import api_doc
 from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import (
@@ -296,6 +297,7 @@ def _enrich_products_with_application_counts(products: list[dict]) -> None:
 
 
 @validate_request(FarmerCatalogSchema)
+@api_doc(summary="Browse the marketplace catalog", tags=["Catalog Discovery"])
 @handle_api_errors
 def list_catalog(**kwargs):
 	"""Active loan products across every bank, for any signed-in user.
@@ -443,6 +445,7 @@ def list_catalog(**kwargs):
 
 
 @validate_request(SaveProductSchema)
+@api_doc(summary="Save a product", tags=["Catalog Discovery"])
 @handle_api_errors
 def save_product(**kwargs):
 	"""Bookmarks a loan product for the calling user.
@@ -483,6 +486,7 @@ def save_product(**kwargs):
 
 
 @validate_request(SaveProductSchema)
+@api_doc(summary="Remove a saved product", tags=["Catalog Discovery"])
 @handle_api_errors
 def unsave_product(**kwargs):
 	"""Removes a bookmarked loan product for the calling user."""
@@ -496,6 +500,7 @@ def unsave_product(**kwargs):
 
 
 @validate_request(PaginationSchema)
+@api_doc(summary="List the caller's saved products", tags=["Catalog Discovery"])
 @handle_api_errors
 def get_saved_products(**kwargs):
 	"""Returns the calling user's bookmarked loan products."""
@@ -579,6 +584,7 @@ def get_saved_products(**kwargs):
 	)
 
 
+@api_doc(summary="Get catalog filter options", tags=["Catalog Discovery"])
 @handle_api_errors
 def get_catalog_facets(**kwargs):
 	"""Static filter options for the discovery sidebar, using global definitions."""
@@ -694,6 +700,7 @@ _BANK_PUBLIC_FIELDS = (
 
 
 @validate_request(GetBankDetailsSchema)
+@api_doc(summary="Get a bank's storefront detail", tags=["Catalog Discovery"])
 @handle_api_errors
 def get_bank_details(**kwargs):
 	"""Storefront detail for one Active bank, for any signed-in user.

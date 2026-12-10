@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from oan_auth_service.api.utils import require_permission
+from oan_auth_service.api.utils import api_doc, require_permission
 from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace.permissions import (
@@ -71,6 +71,7 @@ def _resolve_bank(bank_arg: str | None = None) -> str:
 	return user_bank
 
 
+@api_doc(summary="List the bank's pipeline stages", tags=["Bank Cataloging"])
 @handle_api_errors
 @require_permission("A2C Loan Status Stage", "report")
 def get_stages(bank: str | None = None):
@@ -116,6 +117,7 @@ def get_stages(bank: str | None = None):
 
 @bank_scoped
 @validate_request(AddStageSchema)
+@api_doc(summary="Add a pipeline stage", tags=["Bank Cataloging"])
 @handle_api_errors
 @require_permission("A2C Loan Status Stage", "write")
 def add_stage(bank: str | None = None, **kwargs):
@@ -170,6 +172,7 @@ def add_stage(bank: str | None = None, **kwargs):
 
 @bank_scoped
 @validate_request(SyncStagesSchema)
+@api_doc(summary="Reorder or replace the pipeline", tags=["Bank Cataloging"])
 @handle_api_errors
 @require_permission("A2C Loan Status Stage", "write")
 def sync_stages(bank: str | None = None, **kwargs):

@@ -38,6 +38,7 @@ from frappe import _
 from frappe.query_builder import DocType
 from frappe.rate_limiter import rate_limit
 from frappe.utils import getdate
+from oan_auth_service.api.utils import api_doc
 from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace import dashboard_rollup as rollup
@@ -543,6 +544,7 @@ CHARTS = {
 
 
 @validate_request(ChartFilterSchema)
+@api_doc(summary="Get aggregate data for a dashboard chart", tags=["Programme Dashboards"])
 @handle_api_errors
 @rate_limit(limit=RATE_LIMIT_PER_MINUTE, seconds=60)
 def get_chart(**kwargs):

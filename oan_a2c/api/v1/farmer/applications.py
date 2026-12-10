@@ -3,7 +3,7 @@ import json
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, now_datetime
-from oan_auth_service.api.utils import require_permission
+from oan_auth_service.api.utils import api_doc, require_permission
 from pydantic import BaseModel, Field
 
 from oan_a2c.a2c_marketplace.farmer_identity import (
@@ -54,6 +54,7 @@ class UpdateFarmerApplicationSchema(BaseModel):
 
 
 @validate_request(GetAllLoansSchema)
+@api_doc(summary="List the farmer's applications", tags=["Applications (Farmer Self-Service)"])
 @handle_api_errors
 @require_farmer
 @require_permission("A2C Farmer Profile", "read")
@@ -128,6 +129,7 @@ def list_applications(**kwargs):
 
 
 @validate_request(LoanApplicationIDSchema)
+@api_doc(summary="Get an application", tags=["Applications (Farmer Self-Service)"])
 @handle_api_errors
 @require_farmer
 @require_permission("A2C Farmer Profile", "read")
@@ -205,6 +207,7 @@ def get_application(**kwargs):
 
 
 @validate_request(UpdateFarmerApplicationSchema)
+@api_doc(summary="Update a draft application", tags=["Applications (Farmer Self-Service)"])
 @handle_api_errors
 @require_farmer
 @require_permission("A2C Loan Application", "write")
@@ -234,6 +237,7 @@ def update_application(**kwargs):
 
 @validate_request(CreateFarmerApplicationSchema)
 @handle_api_errors
+@api_doc(summary="Create a draft application", tags=["Applications (Farmer Self-Service)"])
 @require_farmer
 @require_permission("A2C Loan Application", "create")
 @idempotent
@@ -317,6 +321,7 @@ def create_application(**kwargs):
 
 
 @validate_request(LoanApplicationIDSchema)
+@api_doc(summary="Submit an application to the bank", tags=["Applications (Farmer Self-Service)"])
 @handle_api_errors
 @require_permission("A2C Loan Application", "write")
 @idempotent

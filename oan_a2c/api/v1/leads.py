@@ -11,6 +11,7 @@ from typing import Literal, Optional
 import frappe
 from frappe import _
 from frappe.utils import sanitize_html, strip_html
+from oan_auth_service.api.utils import api_doc
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
@@ -151,6 +152,7 @@ class UpdateVisitScheduleStatusSchema(BaseModel):
 
 
 @validate_request(GetLeadsSchema)
+@api_doc(summary="List and search leads", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def get_leads(**kwargs):
 	"""
@@ -421,6 +423,7 @@ def get_leads(**kwargs):
 
 
 @validate_request(CreateLeadSchema)
+@api_doc(summary="Create a lead", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def create_lead(**kwargs):
 	"""
@@ -500,6 +503,7 @@ def create_lead(**kwargs):
 	)
 
 
+@api_doc(summary="Get lead counts by status", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def get_lead_summary():
 	"""
@@ -555,6 +559,7 @@ def get_lead_summary():
 	)
 
 
+@api_doc(summary="Get lead form dropdown options", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def get_lead_metadata():
 	"""
@@ -586,6 +591,7 @@ def get_lead_metadata():
 
 
 @validate_request(AddLeadCreditInfoSchema)
+@api_doc(summary="Add credit information for a lead", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def add_lead_credit_info(**kwargs):
 	"""
@@ -643,6 +649,7 @@ def add_lead_credit_info(**kwargs):
 
 
 @validate_request(LeadIDSchema)
+@api_doc(summary="List credit information for a lead", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def get_lead_credit_infos(**kwargs):
 	"""
@@ -674,6 +681,7 @@ def get_lead_credit_infos(**kwargs):
 
 
 @validate_request(UpdateLeadCreditInfoSchema)
+@api_doc(summary="Edit a lead's credit information", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def update_lead_credit_info(**kwargs):
 	"""
@@ -736,6 +744,7 @@ def update_lead_credit_info(**kwargs):
 
 
 @validate_request(UpdateLeadStatusSchema)
+@api_doc(summary="Update a lead's status", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def update_lead_status(**kwargs):
 	"""
@@ -785,6 +794,7 @@ def update_lead_status(**kwargs):
 
 
 @validate_request(GetAssignableUsersSchema)
+@api_doc(summary="List assignable agents", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def get_assignable_users(**kwargs):
 	"""
@@ -903,6 +913,7 @@ def get_assignable_users(**kwargs):
 
 
 @validate_request(AssignLeadSchema)
+@api_doc(summary="Assign a lead to an agent", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def assign_lead(**kwargs):
 	"""
@@ -961,6 +972,7 @@ def assign_lead(**kwargs):
 
 
 @validate_request(AddLeadCommentSchema)
+@api_doc(summary="Add a comment to a lead", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def add_lead_comment(**kwargs):
 	"""
@@ -986,6 +998,7 @@ def add_lead_comment(**kwargs):
 
 
 @validate_request(GetLeadTimelineSchema)
+@api_doc(summary="Get a lead's activity timeline", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def get_lead_timeline(**kwargs):
 	"""
@@ -1022,6 +1035,7 @@ def get_lead_timeline(**kwargs):
 
 
 @validate_request(LeadIDSchema)
+@api_doc(summary="Get a lead's call history", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def get_lead_call_logs(**kwargs):
 	"""
@@ -1068,6 +1082,7 @@ def get_lead_call_logs(**kwargs):
 
 
 @validate_request(ScheduleVisitSchema)
+@api_doc(summary="Schedule a field visit", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def schedule_visit(**kwargs):
 	"""
@@ -1122,6 +1137,7 @@ def schedule_visit(**kwargs):
 
 
 @validate_request(GetVisitSchedulesSchema)
+@api_doc(summary="List scheduled visits", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def get_visit_schedules(**kwargs):
 	"""
@@ -1198,6 +1214,7 @@ def get_visit_schedules(**kwargs):
 
 
 @validate_request(UpdateVisitScheduleStatusSchema)
+@api_doc(summary="Update a visit's status", tags=["CRM - Leads & Field Ops"])
 @handle_api_errors
 def update_visit_schedule_status(**kwargs):
 	"""

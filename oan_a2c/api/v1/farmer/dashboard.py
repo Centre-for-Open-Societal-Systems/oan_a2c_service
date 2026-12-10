@@ -1,5 +1,5 @@
 import frappe
-from oan_auth_service.api.utils import require_permission
+from oan_auth_service.api.utils import api_doc, require_permission
 
 from oan_a2c.a2c_marketplace.farmer_identity import FILLED_PROFILE_FILTER
 from oan_a2c.a2c_marketplace.permissions import require_farmer
@@ -26,6 +26,7 @@ _PROFILE_FIELDS = (
 )
 
 
+@api_doc(summary="Get the farmer's dashboard summary", tags=["Catalog Discovery"])
 @handle_api_errors
 @require_farmer
 @require_permission("A2C Farmer Profile", "read")

@@ -4,6 +4,7 @@ from typing import Any as DummyAny
 
 import frappe
 from frappe.utils import now_datetime
+from oan_auth_service.api.utils import api_doc
 from pydantic import BaseModel, Field, ValidationError
 
 from oan_a2c.api.utils import (
@@ -400,6 +401,7 @@ def validate_and_enqueue_consent(data, enforce_permission=True, sync=False, enqu
 
 
 @validate_request(ReceiveConsentDataSchema)
+@api_doc(summary="Receive a consent decision", tags=["Consent Management"])
 @handle_api_errors
 def receive_consent_data(**kwargs):
 	"""

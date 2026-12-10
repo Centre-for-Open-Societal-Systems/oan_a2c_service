@@ -1,5 +1,6 @@
 import frappe
 from frappe import _
+from oan_auth_service.api.utils import api_doc
 from pydantic import BaseModel, Field
 
 from oan_a2c.api.utils import handle_api_errors, success_response, validate_request
@@ -67,6 +68,7 @@ def add_product_terms(product_id: str, bank: str, term_type: str, term_ids) -> N
 		rel.insert(ignore_permissions=False)
 
 
+@api_doc(summary="List marketplace categories", tags=["Bank Cataloging"])
 @handle_api_errors
 def get_categories():
 	categories = frappe.get_all("A2C Term Category", fields=["name as term_id", "parent_category"])
@@ -76,6 +78,7 @@ def get_categories():
 	return success_response(data={"categories": categories})
 
 
+@api_doc(summary="List marketplace tags", tags=["Bank Cataloging"])
 @handle_api_errors
 def get_tags():
 	tags = frappe.get_all("A2C Term Tag", fields=["name as term_id"])
@@ -85,6 +88,7 @@ def get_tags():
 	return success_response(data={"tags": tags})
 
 
+@api_doc(summary="List marketplace attributes", tags=["Bank Cataloging"])
 @handle_api_errors
 def get_attributes():
 	claimed = frappe.get_all("A2C Term Category", pluck="term") + frappe.get_all("A2C Term Tag", pluck="term")
@@ -94,6 +98,7 @@ def get_attributes():
 
 
 @validate_request(SetTermsSchema)
+@api_doc(summary="Set a product's categories", tags=["Bank Cataloging"])
 @handle_api_errors
 def set_product_categories(product_id: str, term_ids: list):
 	if not frappe.has_permission("A2C Loan Product", "write", product_id):
@@ -132,6 +137,7 @@ def set_product_categories(product_id: str, term_ids: list):
 
 
 @validate_request(SetTermsSchema)
+@api_doc(summary="Set a product's tags", tags=["Bank Cataloging"])
 @handle_api_errors
 def set_product_tags(product_id: str, term_ids: list):
 	if not frappe.has_permission("A2C Loan Product", "write", product_id):
@@ -167,6 +173,7 @@ def set_product_tags(product_id: str, term_ids: list):
 
 
 @validate_request(SetAttributesSchema)
+@api_doc(summary="Set a product's attributes", tags=["Bank Cataloging"])
 @handle_api_errors
 def set_product_attributes(product_id: str, attributes: dict):
 	if not frappe.has_permission("A2C Loan Product", "write", product_id):
@@ -243,6 +250,7 @@ def _get_or_create_term(term_name: str) -> str:
 
 
 @validate_request(CreateCategorySchema)
+@api_doc(summary="Create a marketplace category", tags=["Bank Cataloging"])
 @handle_api_errors
 def create_category(term_name: str, description: str | None = None, parent_category: str | None = None):
 	if not frappe.has_permission("A2C Term Category", "create"):
@@ -267,6 +275,7 @@ def create_category(term_name: str, description: str | None = None, parent_categ
 
 
 @validate_request(CreateTagSchema)
+@api_doc(summary="Create a marketplace tag", tags=["Bank Cataloging"])
 @handle_api_errors
 def create_tag(term_name: str, description: str | None = None):
 	if not frappe.has_permission("A2C Term Tag", "create"):
@@ -284,6 +293,7 @@ def create_tag(term_name: str, description: str | None = None):
 
 
 @validate_request(CreateTermSchema)
+@api_doc(summary="Create a product attribute term", tags=["Bank Cataloging"])
 @handle_api_errors
 def create_attribute_term(term_name: str):
 	if not frappe.has_permission("A2C Term", "create"):

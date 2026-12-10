@@ -3,7 +3,7 @@ from typing import Annotated
 
 import frappe
 from frappe import _
-from oan_auth_service.api.utils import rate_limit_per_user, require_permission
+from oan_auth_service.api.utils import api_doc, rate_limit_per_user, require_permission
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, field_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import (
@@ -356,6 +356,7 @@ def normalize_tin(tin: str) -> str:
 
 
 @validate_request(RegisterBankSchema)
+@api_doc(summary="Register a new bank", tags=["Bank Onboarding & Administration"])
 @handle_api_errors
 @require_permission("A2C Participating Bank", "create")
 def register_bank(**kwargs):
@@ -455,6 +456,7 @@ def register_bank(**kwargs):
 # -----------------
 @bank_route("/me/contacts", methods=("PUT",), summary="Save bank contacts")
 @validate_request(SaveOrgContactsSchema)
+@api_doc(summary="Set GRO/OPS compliance contacts", tags=["Bank Onboarding & Administration"])
 @handle_api_errors
 def save_org_contacts(**kwargs):
 	user = frappe.session.user
@@ -482,6 +484,7 @@ def save_org_contacts(**kwargs):
 # -----------------
 @bank_route("/me/kyc-documents", methods=("POST",), summary="Upload KYC document")
 @validate_request(UploadKycSchema)
+@api_doc(summary="Upload the bank's KYC document", tags=["Bank Onboarding & Administration"])
 @handle_api_errors
 @require_permission("A2C Participating Bank", "write")
 def upload_kyc_document(**kwargs):
@@ -545,6 +548,7 @@ def upload_kyc_document(**kwargs):
 # -----------------
 @bank_route("/me/kyc-documents", methods=("GET",), summary="Download KYC document")
 @validate_request(DownloadKycSchema)
+@api_doc(summary="Download the bank's KYC document", tags=["Bank Onboarding & Administration"])
 @handle_api_errors
 @require_permission("A2C Participating Bank", "write")
 def download_kyc_document(**kwargs):
@@ -599,6 +603,7 @@ def download_kyc_document(**kwargs):
 # 3d. upload_image
 # -----------------
 @api_route("/images", methods=("POST",), summary="Upload an image")
+@api_doc(summary="Upload an image (bank logo or user avatar)", tags=["Bank Onboarding & Administration"])
 @handle_api_errors
 @validate_request(UploadImageSchema)
 def upload_image(**kwargs):
@@ -644,6 +649,7 @@ def upload_image(**kwargs):
 # 3c. get_bank_profile
 # -----------------
 @bank_route("/me", methods=("GET",), summary="Get bank profile")
+@api_doc(summary="Get the caller's bank profile", tags=["Bank Onboarding & Administration"])
 @handle_api_errors
 def get_bank_profile():
 	user = frappe.session.user
@@ -712,6 +718,7 @@ def _bank_owned_file(file_url: str | None, bank: str) -> str | None:
 # -----------------
 @bank_route("/me", methods=("PATCH",), summary="Update bank profile")
 @validate_request(UpdateBankProfileSchema)
+@api_doc(summary="Update the caller's bank profile", tags=["Bank Onboarding & Administration"])
 @handle_api_errors
 def update_bank_profile(**kwargs):
 	user = frappe.session.user
@@ -776,6 +783,7 @@ def update_bank_profile(**kwargs):
 # 4. update_bank_status
 # -----------------
 @bank_route("/me/status", methods=("PATCH",), summary="Update bank status")
+@api_doc(summary="Update the bank's onboarding status", tags=["Bank Onboarding & Administration"])
 @handle_api_errors
 @validate_request(UpdateBankStatusSchema)
 def update_bank_status(**kwargs):
@@ -830,6 +838,7 @@ def update_bank_status(**kwargs):
 # -----------------
 @bank_route("/me/team", methods=("POST",), summary="Invite team member")
 @validate_request(InviteTeamMemberSchema)
+@api_doc(summary="Invite a team member", tags=["Bank Onboarding & Administration"])
 @handle_api_errors
 @require_permission("A2C Participating Bank", "write")
 def invite_team_member(
@@ -969,6 +978,7 @@ def invite_team_member(
 # 6. list_users
 # -----------------
 @bank_route("/me/team", methods=("GET",), summary="List team members")
+@api_doc(summary="List the bank's team members", tags=["Bank Onboarding & Administration"])
 @handle_api_errors
 @require_permission("A2C Participating Bank", "write")
 def list_users():
@@ -1073,6 +1083,7 @@ def _assert_can_manage_member(email: str) -> tuple[bool, bool]:
 
 @bank_route("/me/team/<user_id>", methods=("PATCH",), summary="Update team member")
 @validate_request(UpdateUserSchema)
+@api_doc(summary="Update a team member", tags=["Bank Onboarding & Administration"])
 @handle_api_errors
 def update_user(
 	email: str, full_name: str | None = None, role: str | None = None, enabled: bool | None = None
@@ -1111,6 +1122,7 @@ def update_user(
 # -----------------
 @bank_route("/me/team/<user_id>/password-reset", methods=("POST",), summary="Reset member password")
 @validate_request(ResetMemberPasswordSchema)
+@api_doc(summary="Reset a team member's password", tags=["Bank Onboarding & Administration"])
 @handle_api_errors
 @require_permission("A2C Participating Bank", "write")
 @rate_limit_per_user(limit=10, window=300)

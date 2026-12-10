@@ -2,6 +2,7 @@ from typing import Annotated
 
 import frappe
 from frappe import _
+from oan_auth_service.api.utils import api_doc
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import (
@@ -154,6 +155,7 @@ class GetProductCommentSchema(BaseModel):
 
 
 @validate_request(CreateProductSchema)
+@api_doc(summary="Create one or more loan products", tags=["Bank Cataloging"])
 @handle_api_errors
 @bank_scoped
 def create_product(**kwargs):
@@ -197,6 +199,7 @@ def create_product(**kwargs):
 
 
 @validate_request(UpdateProductSchema)
+@api_doc(summary="Update a loan product", tags=["Bank Cataloging"])
 @handle_api_errors
 def update_product(**kwargs):
 	product_id = kwargs.get("product_id")
@@ -245,6 +248,7 @@ def update_product(**kwargs):
 
 
 @validate_request(SetProductStatusSchema)
+@api_doc(summary="Transition a product's status", tags=["Bank Cataloging"])
 @handle_api_errors
 def set_product_status(**kwargs):
 	product_id = kwargs.get("product_id")
@@ -311,6 +315,7 @@ def set_product_status(**kwargs):
 	)
 
 
+@api_doc(summary="List the bank's loan products", tags=["Bank Cataloging"])
 @handle_api_errors
 def list_products(
 	status: str | None = None,
@@ -483,6 +488,7 @@ def list_products(
 
 
 @validate_request(GetProductSchema)
+@api_doc(summary="Get a loan product", tags=["Bank Cataloging"])
 @handle_api_errors
 def get_product(**kwargs):
 	product_id = kwargs.get("product_id")
@@ -550,6 +556,7 @@ def get_product(**kwargs):
 
 
 @validate_request(GetProductCommentSchema)
+@api_doc(summary="Get a product's status-change history", tags=["Bank Cataloging"])
 @handle_api_errors
 def get_product_comment(**kwargs):
 	product_id = kwargs.get("product_id")

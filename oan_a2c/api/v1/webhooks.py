@@ -1,6 +1,7 @@
 import frappe
 from frappe import _
 from frappe.utils import sanitize_html
+from oan_auth_service.api.utils import api_doc
 
 from oan_a2c.api.utils import (
 	handle_api_errors,
@@ -45,6 +46,7 @@ def _combine_phone_and_country_code(phone_number: str, country_code: str | None)
 	return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
 
 
+@api_doc(summary="Receive a lead referral", tags=["Inbound Webhooks"])
 @handle_api_errors
 def lead_inbound(
 	phone_number: str | None = None,
