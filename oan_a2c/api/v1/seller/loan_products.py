@@ -1,37 +1,8 @@
+from typing import Annotated
+
 import frappe
 from frappe import _
-from pydantic import BaseModel, Field, field_validator, model_validator
-
-from oan_a2c.a2c_marketplace.permissions import (
-	BankNotActive,
-	bank_scoped,
-	get_user_bank,
-	is_bank_unbound,
-)
-from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE
-from oan_a2c.api.utils import handle_api_errors, success_response, to_tz_aware_iso, validate_request
-
-
-def assert_bank_active(bank: str | None) -> None:
-	"""Block catalog writes for a bank that isn't Active (e.g. In Review/Suspended).
-
-	Bank binding alone (enforced by @bank_scoped) only proves the user belongs to a
-	bank, not that the bank is approved to trade. A None bank is an unbound admin,
-	who is exempt. Raises BankNotActive (a PermissionError subclass) so the API
-	returns a distinct BANK_NOT_ACTIVE code with a KYC/approval hint instead of an
-	opaque "Permission denied".
-	"""
-	if not bank:
-		return
-	status = frappe.db.get_value("A2C Participating Bank", bank, "status")
-	if status != "Active":
-		frappe.throw(
-			_("Your bank is not active yet (currently {0}). Complete onboarding to manage products.").format(
-				_(status or "Unknown")
-			),
-			BankNotActive,
-		)
-
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import (
 	MAX_INTEREST_RATE,
@@ -40,6 +11,42 @@ from oan_a2c.a2c_marketplace.doctype_schemas import (
 	ProductMetaSchema,
 	SingleProductSchema,
 )
+from oan_a2c.a2c_marketplace.permissions import (
+	assert_bank_active,
+	bank_scoped,
+	get_user_bank,
+	is_bank_unbound,
+)
+from oan_a2c.api.utils import handle_api_errors, success_response, to_tz_aware_iso, validate_request
+from oan_a2c.api.v1.seller.taxonomy import LOAN_TYPE_REQUIRED, add_product_terms, assert_terms_exist
+
+TermId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=140)]
+
+
+def _unique(term_ids: list[str] | None) -> list[str] | None:
+	return list(dict.fromkeys(term_ids)) if term_ids else term_ids
+
+
+class CreateSingleProductSchema(SingleProductSchema):
+	"""One product of a bulk create: the product fields plus its Loan Type and tags.
+
+	Not added to SingleProductSchema itself, which A2CLoanProduct.validate() also
+	uses: categories and tags are relationship rows, not product fields.
+	"""
+
+	categories: list[TermId] | None = None
+	tags: list[TermId] | None = None
+
+	@field_validator("categories", "tags")
+	@classmethod
+	def dedupe_terms(cls, v):
+		return _unique(v)
+
+	@model_validator(mode="after")
+	def require_loan_type(self):
+		if not self.categories:
+			raise ValueError(LOAN_TYPE_REQUIRED)
+		return self
 
 
 class CreateProductSchema(BaseModel):
@@ -52,8 +59,10 @@ class CreateProductSchema(BaseModel):
 	description: str | None = Field(None, max_length=2000)
 	image: str | None = Field(None, max_length=500)
 	product_meta: list[ProductMetaSchema] | None = None
+	categories: list[TermId] | None = None
+	tags: list[TermId] | None = None
 
-	products: list[SingleProductSchema] | None = None
+	products: list[CreateSingleProductSchema] | None = None
 
 	@field_validator("min_interest_rate", "max_interest_rate")
 	@classmethod
@@ -62,19 +71,26 @@ class CreateProductSchema(BaseModel):
 			raise ValueError("Interest rate must have at most 2 decimal places.")
 		return v
 
+	@field_validator("categories", "tags")
+	@classmethod
+	def dedupe_terms(cls, v):
+		return _unique(v)
+
 	@model_validator(mode="after")
 	def check_payload(self):
 		if self.products:
 			if len(self.products) > 10:
 				raise ValueError("A maximum of 10 products can be created at once in bulk.")
 			return self
-		if (
-			not self.product_name
-			or self.min_interest_rate is None
-			or self.max_amount is None
-			or self.tenure_months is None
-		):
-			raise ValueError("Either 'products' array or single product required fields must be provided")
+		missing = [
+			field
+			for field in ("product_name", "min_interest_rate", "max_amount", "tenure_months")
+			if getattr(self, field) in (None, "")
+		]
+		if missing:
+			raise ValueError(
+				"Required fields missing: {0}. Send them, or a 'products' array.".format(", ".join(missing))
+			)
 
 		if self.min_interest_rate is not None and self.max_interest_rate is not None:
 			if self.min_interest_rate > self.max_interest_rate:
@@ -82,6 +98,8 @@ class CreateProductSchema(BaseModel):
 		if self.min_amount is not None and self.max_amount is not None:
 			if self.min_amount > self.max_amount:
 				raise ValueError("min_amount cannot be greater than max_amount.")
+		if not self.categories:
+			raise ValueError(LOAN_TYPE_REQUIRED)
 		return self
 
 
@@ -146,6 +164,12 @@ def create_product(**kwargs):
 	created_ids = []
 	bank = kwargs.get("bank")
 
+	# Check every category/tag id before inserting anything: handle_api_errors turns a
+	# later throw into an error response, and the rows already inserted would be kept.
+	for p_data in products_data:
+		assert_terms_exist("Category", p_data.get("categories") or [])
+		assert_terms_exist("Tag", p_data.get("tags") or [])
+
 	for p_data in products_data:
 		doc = frappe.new_doc("A2C Loan Product")
 		doc.product_name = p_data.get("product_name")
@@ -165,6 +189,8 @@ def create_product(**kwargs):
 				doc.append("product_meta", {"meta_key": meta["meta_key"], "meta_value": meta["meta_value"]})
 
 		doc.insert(ignore_permissions=False)
+		add_product_terms(doc.name, doc.bank, "Category", p_data.get("categories") or [])
+		add_product_terms(doc.name, doc.bank, "Tag", p_data.get("tags") or [])
 		created_ids.append(doc.name)
 
 	return success_response(data={"message": _("Products created"), "product_ids": created_ids})
@@ -227,11 +253,11 @@ def set_product_status(**kwargs):
 	if not frappe.has_permission("A2C Loan Product", "write", product_id):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
-	# Approval/lifecycle gate: activating or archiving a product is a Bank Admin /
-	# platform-admin action. Bank Agents can draft and edit products (write) but cannot
-	# approve or retire them — so these transitions need a role check beyond `write`.
-	if status in ("Active", "Archived", "Rejected") and not (
-		is_bank_unbound() or BANK_ADMIN_ROLE in frappe.get_roles()
+	# Approval/lifecycle gate: activating or archiving a product takes `delete` on the
+	# product. Bank Agents can draft and edit products (write) but cannot approve or
+	# retire them, and the roles that may are those holding `delete`.
+	if status in ("Active", "Archived", "Rejected") and not frappe.has_permission(
+		"A2C Loan Product", "delete"
 	):
 		action = "activate" if status == "Active" else status.lower()
 		frappe.throw(_("Only a Bank Admin can {0} a product.").format(action), frappe.PermissionError)

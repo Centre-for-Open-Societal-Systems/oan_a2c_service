@@ -4,11 +4,12 @@ from typing import Literal
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, sanitize_html
+from oan_auth_service.api.utils import require_permission
 from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import MAX_LOAN_AMOUNT, MAX_QUERY_AMOUNT
+from oan_a2c.a2c_marketplace.farmer_identity import is_filled_profile
 from oan_a2c.a2c_marketplace.permissions import can_see_onboarding_step, get_user_farmer_profile, is_farmer
-from oan_a2c.a2c_marketplace.roles import ADMIN_ROLE, BANK_ADMIN_ROLE, BANK_AGENT_ROLE, DEVELOPMENT_AGENT_ROLE
 from oan_a2c.a2c_marketplace.stages import (
 	SUCCESSFUL_ARCHETYPES,
 	TERMINAL_ARCHETYPES,
@@ -21,9 +22,9 @@ from oan_a2c.api.utils import (
 	SafeDate,
 	SafeEmail,
 	apply_status_transition,
+	assert_product_bank_active,
 	handle_api_errors,
 	parse_multi_value,
-	require_role,
 	success_response,
 	to_tz_aware_iso,
 	validate_request,
@@ -306,7 +307,13 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 		profile_name = get_user_farmer_profile(user)
 		consent_id = None
 		if profile_name:
-			consent_id = frappe.db.get_value("A2C Farmer Profile", profile_name, "consent_id")
+			consent_id, first_name = frappe.db.get_value(
+				"A2C Farmer Profile", profile_name, ["consent_id", "first_name"]
+			)
+			# A2C-563: the empty profile a first Fayda lookup creates is not the
+			# farmer's data yet; the client polls farmer_profile_created for that.
+			if not is_filled_profile(first_name):
+				profile_name = None
 		if not consent_id:
 			consent_id = frappe.db.get_value(
 				"A2C Consent Request",
@@ -346,7 +353,7 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 			frappe.db.get_value(
 				"A2C Consent Request",
 				consent_id,
-				["status", "otp_verified_at", "farmer_fayda_id"],
+				["status", "otp_verified_at", "data_fetched_at", "farmer_fayda_id"],
 				as_dict=True,
 			)
 			or {}
@@ -355,6 +362,8 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 			"name": consent_id,
 			"status": consent_doc_data.get("status"),
 			"otp_verified": bool(consent_doc_data.get("otp_verified_at")),
+			# Approved means granted; this says whether the farmer's data was also fetched.
+			"data_fetched": bool(consent_doc_data.get("data_fetched_at")),
 			"farmer_fayda_id": consent_doc_data.get("farmer_fayda_id"),
 		}
 		if include_consent_data:
@@ -389,7 +398,10 @@ def update_basic_profile(
 		if not is_farmer(user) or user == "Administrator":
 			frappe.throw(_("lead_id is required"), frappe.ValidationError)
 		profile_name = get_user_farmer_profile(user)
-		if not profile_name:
+		# The empty profile a first Fayda lookup creates (A2C-563) is not editable yet.
+		if not profile_name or not is_filled_profile(
+			frappe.db.get_value("A2C Farmer Profile", profile_name, "first_name")
+		):
 			frappe.throw(_("Farmer Profile not found"), frappe.ValidationError)
 
 	frappe.has_permission("A2C Farmer Profile", "write", doc=profile_name, throw=True)
@@ -449,13 +461,7 @@ def get_full_profile(**kwargs):
 		"lead_id": doc.lead_id,
 		"first_name": doc.first_name,
 		"last_name": doc.last_name,
-		"region": doc.region,
-		"woreda": doc.woreda,
-		"kebele": doc.kebele,
-		"language": doc.language,
 		"phone_number": doc.phone_number,
-		"id_type": doc.id_type,
-		"id_number": doc.id_number,
 		"farmer_id": doc.farmer_id,
 		"fayda_id": fayda_id,
 		"consent_id": doc.consent_id,
@@ -473,25 +479,6 @@ def get_full_profile(**kwargs):
 		"loan_officer_name": loan_officer_name,
 		"creation": to_tz_aware_iso(doc.creation),
 		"submitted_at": to_tz_aware_iso(doc.submitted_at) if doc.submitted_at else None,
-		"date_of_birth": str(doc.date_of_birth) if doc.date_of_birth else None,
-		"gender": doc.gender,
-		"marital_status": doc.marital_status,
-		"size_of_family": cint(doc.size_of_family),
-		"number_of_children": cint(doc.number_of_children),
-		"no_of_females_family": cint(doc.no_of_females_family),
-		"no_of_males_family": cint(doc.no_of_males_family),
-		"source_of_income": doc.source_of_income,
-		"education_level": doc.education_level,
-		"family_member_owns_land_independently": bool(doc.family_member_owns_land_independently),
-		"total_farmland_size_as_landowner": flt(doc.total_farmland_size_as_landowner),
-		"total_farmland_size_as_crop_sharing": flt(doc.total_farmland_size_as_crop_sharing),
-		"total_farmland_size_as_rented": flt(doc.total_farmland_size_as_rented),
-		"farmland_size_hectares": doc.farmland_size_hectares,
-		"land_ownership_status": doc.land_ownership_status,
-		"soil_fertility_minerals": doc.soil_fertility_minerals,
-		"moisture_levels": doc.moisture_levels,
-		"certification_id": doc.certification_id,
-		"certification_photo_url": doc.certification_photo_url,
 	}
 
 	user = frappe.session.user
@@ -1058,6 +1045,9 @@ def create_loan_application(**kwargs):
 		frappe.throw(
 			_("Loan Product {0} is not linked to a bank.").format(loan_product), frappe.ValidationError
 		)
+	# The credit information may predate the bank's suspension; an application
+	# must not be raised against a bank that cannot trade.
+	assert_product_bank_active(loan_product, bank=bank)
 
 	loan_app = frappe.new_doc("A2C Loan Application")
 	loan_app.lead_id = lead_id
@@ -1129,7 +1119,7 @@ class UpdateLoanStatusSchema(BaseModel):
 
 @validate_request(UpdateLoanStatusSchema)
 @handle_api_errors
-@require_role([ADMIN_ROLE, BANK_ADMIN_ROLE, BANK_AGENT_ROLE, DEVELOPMENT_AGENT_ROLE, "System Manager"])
+@require_permission("A2C Loan Application", "report")
 def update_loan_status(**kwargs):
 	"""
 	Updates the status of a loan application. Cannot update if current status is terminal.
@@ -1227,7 +1217,7 @@ def update_loan_status(**kwargs):
 		notify_status_change(doc, target_archetype, resolved["stage_label"], status_changed=status_changed)
 		# The bank team's and the Development Agent's bell. The stage was written with db_set,
 		# so on_update never sees it as a change.
-		doc.notify_status_changed()
+		doc.notify_status_changed(reason=reason)
 
 	return success_response(message=_("Loan status updated to {0}.").format(resolved["stage_label"]))
 

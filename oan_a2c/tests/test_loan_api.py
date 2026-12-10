@@ -17,7 +17,7 @@ from oan_a2c.api.v1.loan_applications import (
 	update_loan_status,
 	update_loan_step,
 )
-from oan_a2c.tests.api_case import ApiTestCase, force_delete_loan, set_column
+from oan_a2c.tests.api_case import ApiTestCase, composite_message, force_delete_loan, set_column
 
 
 class TestLoansV1API(ApiTestCase):
@@ -120,6 +120,7 @@ class TestLoansV1API(ApiTestCase):
 					"reference_doctype": "A2C Lead",
 					"reference_name": "TEST_LEAD_999",
 					"status": "Approved",
+					"data_fetched_at": frappe.utils.now_datetime(),
 					"otp_verified_at": "2026-06-11 12:00:00",
 					"consent_receipt": "{'signed': true}",
 					"websub_delivered_at": "2026-06-11 13:00:00",
@@ -728,45 +729,12 @@ class TestLoansV1API(ApiTestCase):
 		farmer.save(ignore_permissions=True)
 
 		# 3. Ensure a test bank + loan product exist so create_loan_application can resolve the bank
-		test_bank = frappe.db.get_value("A2C Participating Bank", {"bank_code": "TEST_LOAN_API_BANK"}, "name")
-		if not test_bank:
-			bank_doc = frappe.get_doc(
-				{
-					"doctype": "A2C Participating Bank",
-					"registered_city": "Test City",
-					"kyc_document": "/private/files/test_kyc.pdf",
-					"gro_name": "Test GRO",
-					"ops_name": "Test Ops",
-					"bank_name": "Test Loan API Bank",
-					"bank_code": "TEST_LOAN_API_BANK",
-					"status": "In Review",
-					"entity_type": "Commercial Bank",
-					"registered_email": "loanapi@test.com",
-					"registered_phone": "+251911000000",
-					"registered_region": "Addis Ababa",
-					"registered_country": "Ethiopia",
-				}
-			).insert(ignore_permissions=True)
-			test_bank = bank_doc.name
+		_test_bank, test_product = self._loan_api_bank_and_product()
 
-		test_product = frappe.db.get_value(
-			"A2C Loan Product", {"bank": test_bank, "status": "Active"}, "name"
-		)
-		if not test_product:
-			prod_doc = frappe.get_doc(
-				{
-					"doctype": "A2C Loan Product",
-					"product_name": "Test Loan API Product",
-					"bank": test_bank,
-					"min_interest_rate": 5,
-					"max_amount": 100000,
-					"tenure_months": 12,
-					"status": "Active",
-				}
-			).insert(ignore_permissions=True)
-			test_product = prod_doc.name
-
-		# 3. Create Credit Info with loan_product so bank can be resolved
+		# 3. Create Credit Info with loan_product so bank can be resolved. Credit info can only
+		# be added before verification (A2C-561), so add it while the lead is Active and then
+		# put the lead back to Verified, as in the real flow.
+		frappe.db.set_value("A2C Lead", "TEST_LEAD_999", {"status": "Active", "workflow_state": "Active"})
 		credit_info = frappe.get_doc(
 			{
 				"doctype": "A2C Credit Information",
@@ -778,6 +746,7 @@ class TestLoansV1API(ApiTestCase):
 			}
 		)
 		credit_info.insert(ignore_permissions=True)
+		frappe.db.set_value("A2C Lead", "TEST_LEAD_999", {"status": "Verified", "workflow_state": "Verified"})
 
 		# 4. Call create_loan_application API
 		res = create_loan_application(lead_id="TEST_LEAD_999")
@@ -798,17 +767,102 @@ class TestLoansV1API(ApiTestCase):
 		self.assertEqual(float(loan_app.loan_amount), 12000.0)
 		self.assertEqual(loan_app.loan_reason, "Test loan purpose")
 
-		# 6. Call get_full_profile API and verify response includes these fields
+		# 6. Call get_full_profile API and verify response omits removed farmer/farm profile fields
 		profile_res = get_full_profile(application_id=app_id)
 		self.assertEqual(profile_res["status"], "success")
-		self.assertEqual(profile_res["data"]["gender"], "Male")
-		self.assertEqual(profile_res["data"]["marital_status"], "Married")
-		self.assertEqual(profile_res["data"]["education_level"], "Degree and above")
-		self.assertEqual(float(profile_res["data"]["total_farmland_size_as_landowner"]), 15.5)
+		for removed_field in (
+			"gender",
+			"marital_status",
+			"education_level",
+			"total_farmland_size_as_landowner",
+		):
+			self.assertNotIn(removed_field, profile_res["data"])
 
 		# Clean up
 		frappe.delete_doc("A2C Loan Application", app_id, ignore_permissions=True, force=True)
 		frappe.delete_doc("A2C Credit Information", credit_info.name, ignore_permissions=True, force=True)
+
+	def test_8b_create_loan_application_refuses_a_suspended_banks_product(self):
+		"""Credit info saved while the bank was Active cannot become an application once
+		the bank is Suspended (A2C-575)."""
+		app_name = frappe.db.exists("A2C Loan Application", {"lead_id": "TEST_LEAD_999"})
+		if app_name:
+			force_delete_loan(app_name)
+		frappe.db.delete("A2C Credit Information", {"lead": "TEST_LEAD_999"})
+
+		test_bank, test_product = self._loan_api_bank_and_product()
+		# Credit info can only be added before verification (A2C-561), as in test_8.
+		frappe.db.set_value("A2C Lead", "TEST_LEAD_999", {"status": "Active", "workflow_state": "Active"})
+		frappe.get_doc(
+			{
+				"doctype": "A2C Credit Information",
+				"lead": "TEST_LEAD_999",
+				"loan_type": "Input loan (seeds, agrochemicals)",
+				"loan_amount": 12000,
+				"purpose_message": "Saved before the bank was suspended",
+				"loan_product": test_product,
+			}
+		).insert(ignore_permissions=True)
+		frappe.db.set_value("A2C Lead", "TEST_LEAD_999", {"status": "Verified", "workflow_state": "Verified"})
+		frappe.db.set_value("A2C Participating Bank", test_bank, "status", "Suspended")
+
+		res = create_loan_application(lead_id="TEST_LEAD_999")
+
+		self.assertEqual(res["status"], "error")
+		self.assertIn("bank is not active", res["message"])
+		self.assertFalse(frappe.db.exists("A2C Loan Application", {"lead_id": "TEST_LEAD_999"}))
+
+	def _loan_api_bank_and_product(self):
+		"""An Active bank with an Active product, reused across runs.
+
+		The status is forced every time: a row left over from an older run may still be
+		In Review, and test_8b suspends it.
+		"""
+		test_bank = frappe.db.get_value("A2C Participating Bank", {"bank_code": "TEST_LOAN_API_BANK"}, "name")
+		if not test_bank:
+			test_bank = (
+				frappe.get_doc(
+					{
+						"doctype": "A2C Participating Bank",
+						"registered_city": "Test City",
+						"kyc_document": "/private/files/test_kyc.pdf",
+						"gro_name": "Test GRO",
+						"ops_name": "Test Ops",
+						"bank_name": "Test Loan API Bank",
+						"bank_code": "TEST_LOAN_API_BANK",
+						"status": "Active",
+						"entity_type": "Commercial Bank",
+						"registered_email": "loanapi@test.com",
+						"registered_phone": "+251911000000",
+						"registered_region": "Addis Ababa",
+						"registered_country": "Ethiopia",
+					}
+				)
+				.insert(ignore_permissions=True)
+				.name
+			)
+		frappe.db.set_value("A2C Participating Bank", test_bank, "status", "Active")
+
+		test_product = frappe.db.get_value(
+			"A2C Loan Product", {"bank": test_bank, "status": "Active"}, "name"
+		)
+		if not test_product:
+			test_product = (
+				frappe.get_doc(
+					{
+						"doctype": "A2C Loan Product",
+						"product_name": "Test Loan API Product",
+						"bank": test_bank,
+						"min_interest_rate": 5,
+						"max_amount": 100000,
+						"tenure_months": 12,
+						"status": "Active",
+					}
+				)
+				.insert(ignore_permissions=True)
+				.name
+			)
+		return test_bank, test_product
 
 
 class TestLoanStatusReadPath(ApiTestCase):
@@ -817,6 +871,8 @@ class TestLoanStatusReadPath(ApiTestCase):
 		super().setUpClass()
 		frappe.set_user("Administrator")
 		cls.h = frappe.generate_hash(length=6)
+		# The hash is hex; a phone needs digits (A2C Participating Bank checks it, A2C-596).
+		digits = f"{int(cls.h, 16) % 1_000_000:06d}"
 
 		# Create 2 test banks
 		cls.bank_1 = frappe.get_doc(
@@ -824,7 +880,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 				"doctype": "A2C Participating Bank",
 				"bank_name": f"ReadPath Bank 1 {cls.h}",
 				"bank_code": f"RP_BANK_1_{cls.h}",
-				"registered_phone": f"+251911{cls.h[:6]}",
+				"registered_phone": f"+251911{digits}",
 				"kyc_document": "/private/files/test_kyc.pdf",
 				"gro_name": "Test GRO 1",
 				"ops_name": "Test Ops 1",
@@ -838,7 +894,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 				"doctype": "A2C Participating Bank",
 				"bank_name": f"ReadPath Bank 2 {cls.h}",
 				"bank_code": f"RP_BANK_2_{cls.h}",
-				"registered_phone": f"+251912{cls.h[:6]}",
+				"registered_phone": f"+251912{digits}",
 				"kyc_document": "/private/files/test_kyc.pdf",
 				"gro_name": "Test GRO 2",
 				"ops_name": "Test Ops 2",
@@ -941,6 +997,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 				"farmer": f"openg2p-rp-{cls.h}",
 				"farmer_fayda_id": f"fayda-rp-{cls.h}",
 				"status": "Approved",
+				"data_fetched_at": frappe.utils.now_datetime(),
 				"owner": cls.farmer_user,
 			}
 		).insert(ignore_permissions=True, ignore_mandatory=True)
@@ -1497,37 +1554,19 @@ class TestLoanStatusReadPath(ApiTestCase):
 				"status": "approved",
 			},
 			"farmer": {"id": 12345, "name": "Dynamic TestFarmer"},
-			# selected_data is the Aggregation Layer's beneficiary360 record; anything else
-			# it carries is kept verbatim in farmer_data_json.
-			"selected_data": {
-				"beneficiary": {"foundationalId": f"FAYDA-{self.h}"},
-				"registries": [
-					{
-						"registryCode": "FARMER_REGISTRY",
-						"registers": [
-							{
-								"attributes": {
-									"farmer_personal_details": {
-										"demographic_info": {
-											"name": {"given_name": "Dynamic", "surname": "TestFarmer"},
-											"phone_number": "+251911999888",
-										}
-									},
-									"Custom Dynamic Field": "Custom Dynamic Value",
-									"Soil Mineral Analysis": {"nitrogen": 45, "ph": 6.5},
-									"Irrigation Methods": ["Drip", "Rainfed"],
-								},
-								"tables": [
-									{
-										"tableMnemonic": "FARM",
-										"attributes": {"place": {"name": "Ambo Kebele"}},
-									}
-								],
-							}
-						],
-					}
-				],
-			},
+			# selected_data is the composite's farmer-profile message; anything else it carries
+			# is kept verbatim in farmer_data_json.
+			"selected_data": composite_message(
+				f"FAYDA-{self.h}",
+				"Dynamic",
+				"TestFarmer",
+				"+251911999888",
+				**{
+					"Custom Dynamic Field": "Custom Dynamic Value",
+					"Soil Mineral Analysis": {"nitrogen": 45, "ph": 6.5},
+					"Irrigation Methods": ["Drip", "Rainfed"],
+				},
+			),
 		}
 
 		# Process the webhook

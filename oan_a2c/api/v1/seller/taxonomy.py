@@ -30,6 +30,43 @@ class CreateTermSchema(BaseModel):
 	term_name: str = Field(..., min_length=1, max_length=140)
 
 
+# A2C-570: every product needs a Loan Type (a category), on create and on edit.
+LOAN_TYPE_REQUIRED = "Loan Type is required: give at least one category id."
+
+# term_type on A2C Term Relationship -> (term doctype, link field on the relationship)
+_PRODUCT_TERM_TYPES = {
+	"Category": ("A2C Term Category", "term_category"),
+	"Tag": ("A2C Term Tag", "term_tag"),
+}
+
+
+def assert_terms_exist(term_type: str, term_ids) -> None:
+	"""Throw a ValidationError naming the first category/tag id that does not exist (1 query)."""
+	term_ids = list(term_ids)
+	if not term_ids:
+		return
+	doctype, _field = _PRODUCT_TERM_TYPES[term_type]
+	valid_ids = set(frappe.get_all(doctype, filters={"name": ["in", term_ids]}, pluck="name"))
+	missing = [term_id for term_id in term_ids if term_id not in valid_ids]
+	if not missing:
+		return
+	if term_type == "Category":
+		frappe.throw(_("Category '{0}' does not exist.").format(missing[0]), frappe.ValidationError)
+	frappe.throw(_("Tag '{0}' does not exist.").format(missing[0]), frappe.ValidationError)
+
+
+def add_product_terms(product_id: str, bank: str, term_type: str, term_ids) -> None:
+	"""Link categories or tags to a product. The ids must already be validated."""
+	_doctype, field = _PRODUCT_TERM_TYPES[term_type]
+	for term_id in term_ids:
+		rel = frappe.new_doc("A2C Term Relationship")
+		rel.loan_product = product_id
+		rel.term_type = term_type
+		rel.set(field, term_id)
+		rel.bank = bank
+		rel.insert(ignore_permissions=False)
+
+
 @handle_api_errors
 def get_categories():
 	categories = frappe.get_all("A2C Term Category", fields=["name as term_id", "parent_category"])
@@ -63,17 +100,9 @@ def set_product_categories(product_id: str, term_ids: list):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
 	target_ids = set(term_ids)
-
-	# Bulk validate all category IDs in 1 query
-	if target_ids:
-		valid_ids = set(
-			frappe.get_all("A2C Term Category", filters={"name": ["in", list(target_ids)]}, pluck="name")
-		)
-		missing = target_ids - valid_ids
-		if missing:
-			frappe.throw(
-				_("Category '{0}' does not exist.").format(next(iter(missing))), frappe.ValidationError
-			)
+	if not target_ids:
+		frappe.throw(_(LOAN_TYPE_REQUIRED), frappe.ValidationError)
+	assert_terms_exist("Category", target_ids)
 
 	product = frappe.get_doc("A2C Loan Product", product_id)
 
@@ -97,14 +126,7 @@ def set_product_categories(product_id: str, term_ids: list):
 		names_to_delete = [existing_map[cat] for cat in to_delete]
 		frappe.db.delete("A2C Term Relationship", {"name": ["in", names_to_delete]})
 
-	# Insert only newly added categories
-	for term_id in to_insert:
-		rel = frappe.new_doc("A2C Term Relationship")
-		rel.loan_product = product_id
-		rel.term_type = "Category"
-		rel.term_category = term_id
-		rel.bank = product.bank
-		rel.insert(ignore_permissions=False)
+	add_product_terms(product_id, product.bank, "Category", to_insert)
 
 	return success_response(data={"message": _("Categories updated")})
 
@@ -116,15 +138,7 @@ def set_product_tags(product_id: str, term_ids: list):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
 	target_ids = set(term_ids)
-
-	# Bulk validate all tag IDs in 1 query
-	if target_ids:
-		valid_ids = set(
-			frappe.get_all("A2C Term Tag", filters={"name": ["in", list(target_ids)]}, pluck="name")
-		)
-		missing = target_ids - valid_ids
-		if missing:
-			frappe.throw(_("Tag '{0}' does not exist.").format(next(iter(missing))), frappe.ValidationError)
+	assert_terms_exist("Tag", target_ids)
 
 	product = frappe.get_doc("A2C Loan Product", product_id)
 
@@ -147,14 +161,7 @@ def set_product_tags(product_id: str, term_ids: list):
 		names_to_delete = [existing_map[tag] for tag in to_delete]
 		frappe.db.delete("A2C Term Relationship", {"name": ["in", names_to_delete]})
 
-	# Insert only newly added tags
-	for term_id in to_insert:
-		rel = frappe.new_doc("A2C Term Relationship")
-		rel.loan_product = product_id
-		rel.term_type = "Tag"
-		rel.term_tag = term_id
-		rel.bank = product.bank
-		rel.insert(ignore_permissions=False)
+	add_product_terms(product_id, product.bank, "Tag", to_insert)
 
 	return success_response(data={"message": _("Tags updated")})
 

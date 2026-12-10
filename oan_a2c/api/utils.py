@@ -1,16 +1,19 @@
 import inspect
+import unicodedata
 from functools import wraps
-from typing import Annotated
+from typing import Annotated, Literal
 
 import frappe  # pyright: ignore[reportMissingImports]
 from frappe import _  # pyright: ignore[reportMissingImports]
 from frappe.utils import flt  # pyright: ignore[reportMissingImports]
-from pydantic import BaseModel, BeforeValidator
+from pydantic import AfterValidator, BaseModel, BeforeValidator
 from pydantic import ValidationError as PydanticValidationError
 
 from oan_a2c.a2c_marketplace.permissions import (  # pyright: ignore[reportMissingTypeStubs]
 	BankNotActive,
 	BankNotOnboarded,
+	NotOwnFaydaId,
+	is_bank_active,
 )
 
 _INCR_WITH_WINDOW = """
@@ -107,6 +110,25 @@ class PasswordChangeRequired(frappe.AuthenticationError):
 	"""
 
 
+class FieldValidationError(frappe.ValidationError):
+	"""A ValidationError that names the request field it is about.
+
+	handle_api_errors returns it as a 400 whose ``details`` maps ``field`` to the
+	message -- the same shape as a schema (pydantic) failure -- so a client can show
+	the message under the input that caused it instead of a bare error.
+
+	For several fields at once, pass ``errors`` ({field: message}); ``field`` and the
+	message are then those of the first entry.
+	"""
+
+	def __init__(self, message: str | None = None, field: str | None = None, errors: dict | None = None):
+		if errors:
+			field, message = next(iter(errors.items()))
+		super().__init__(message)
+		self.field = field
+		self.errors = errors or {field: message}
+
+
 def validate_password_complexity(value: str) -> str:
 	"""Shared password rule: at least one letter, one digit and one symbol.
 
@@ -121,6 +143,46 @@ def validate_password_complexity(value: str) -> str:
 	if not any(not c.isalnum() for c in value):
 		raise ValueError("Password must contain at least one special character.")
 	return value
+
+
+PERSON_NAME_MIN_LENGTH = 2
+PERSON_NAME_MAX_LENGTH = 100
+PERSON_NAME_CHARACTERS_ERROR = (
+	"Full Name can contain only letters, spaces, hyphens, apostrophes and full stops"
+)
+# Besides letters and combining marks. U+2019 is the typographic apostrophe phone keyboards insert.
+_PERSON_NAME_PUNCTUATION = frozenset(" '\u2019.-")
+
+
+def _is_letter_or_mark(char: str) -> bool:
+	# Unicode categories L* (letters) and M* (combining marks): the regex \p{L}\p{M},
+	# which Python's re module does not support. Covers Ge'ez (Amharic, Tigrinya) and
+	# every other script, not only A-Z.
+	return unicodedata.category(char)[0] in ("L", "M")
+
+
+def validate_person_name(value: str) -> str:
+	"""Shared rule for a person's full name (A2C-566); returns the trimmed name.
+
+	Used by the profile edit, team-member invite and edit, and A2C self-registration,
+	so a name one of them accepts is never refused by another. Mirrors the UI's
+	src/lib/validation/personName.ts, messages included, so the text the API returns
+	is the text the form shows: letters from any script and combining marks, spaces,
+	hyphens, apostrophes (' and U+2019) and full stops; first character a letter; 2 to
+	100 characters after trimming.
+	"""
+	name = value.strip()
+	if not name:
+		raise ValueError("Full Name is required")
+	if len(name) < PERSON_NAME_MIN_LENGTH:
+		raise ValueError(f"Full Name must be at least {PERSON_NAME_MIN_LENGTH} characters")
+	if len(name) > PERSON_NAME_MAX_LENGTH:
+		raise ValueError(f"Full Name must be at most {PERSON_NAME_MAX_LENGTH} characters")
+	if not _is_letter_or_mark(name[0]) or not all(
+		_is_letter_or_mark(c) or c in _PERSON_NAME_PUNCTUATION for c in name
+	):
+		raise ValueError(PERSON_NAME_CHARACTERS_ERROR)
+	return name
 
 
 def validate_request(schema: type[BaseModel]):
@@ -516,11 +578,26 @@ def validate_required_phone_string(v):
 	return validate_phone_string(v)
 
 
+# The values the profile screen's gender list offers. Shared by the profile update and
+# the team invite (A2C-565) so the two accept the same set.
+GenderValue = Literal[
+	"Male",
+	"Female",
+	"Other",
+	"Transgender",
+	"Genderqueer",
+	"Non-Conforming",
+	"Prefer not to say",
+]
+
+
 SafeDate = Annotated[str | None, BeforeValidator(validate_date_string)]
 SafeEmail = Annotated[str | None, BeforeValidator(validate_email_string)]
 UserEmail = Annotated[str, BeforeValidator(validate_user_email_string)]
 SafePhone = Annotated[str | None, BeforeValidator(validate_phone_string)]
 RequiredPhone = Annotated[str, BeforeValidator(validate_required_phone_string)]
+# After, not Before: the rule runs only on a string, so `PersonName | None` still takes None.
+PersonName = Annotated[str, AfterValidator(validate_person_name)]
 
 
 def assert_amount_within_product_range(amount, min_amount=None, max_amount=None):
@@ -549,6 +626,59 @@ def assert_amount_within_product_range(amount, min_amount=None, max_amount=None)
 	if min_amount and amount < flt(min_amount):
 		frappe.throw(
 			_("Requested amount is below the minimum of {0} for this product.").format(flt(min_amount)),
+			frappe.ValidationError,
+		)
+
+
+def assert_product_selectable(loan_product, status, bank):
+	"""Reject a loan product that cannot be chosen now: the write-side twin of the
+	catalog rule in permissions.MARKETPLACE_PRODUCT_CONDITION.
+
+	The one place that answers "is this product selectable" for the paths where a
+	product is chosen: add_lead_credit_info, the A2C Credit Information doctype and
+	the farmer's create_application.
+
+	Args:
+		loan_product: A2C Loan Product id.
+		status: the product's status.
+		bank: the product's bank.
+
+	Raises:
+		frappe.ValidationError: when the product or its bank is not Active.
+	"""
+	assert_product_active(loan_product, status)
+	assert_product_bank_active(loan_product, bank=bank)
+
+
+def assert_product_active(loan_product, status):
+	"""Reject a loan product whose own status is not Active.
+
+	The status is left out of the message on purpose: a farmer can name a product
+	they cannot see, and Pending Approval / Rejected are the bank's business.
+	"""
+	if status != "Active":
+		frappe.throw(_("Loan Product {0} is not active.").format(loan_product), frappe.ValidationError)
+
+
+def assert_product_bank_active(loan_product, bank=None):
+	"""Reject a loan product whose bank is not Active (In Review or Suspended).
+
+	The catalog already hides these products, but the id can still be sent
+	directly, or have been picked before the bank was suspended -- which is why
+	create_loan_application checks this on its own: the product was chosen earlier.
+
+	Args:
+		loan_product: A2C Loan Product id.
+		bank: the product's bank, when the caller already has it.
+
+	Raises:
+		frappe.ValidationError: when the bank is missing or not Active.
+	"""
+	if bank is None:
+		bank = frappe.db.get_value("A2C Loan Product", loan_product, "bank")
+	if not is_bank_active(bank):
+		frappe.throw(
+			_("This bank is not active, so its loan products cannot be selected."),
 			frappe.ValidationError,
 		)
 
@@ -679,6 +809,10 @@ def handle_api_errors(func):
 			if getattr(frappe.local, "response", None) and frappe.local.response.get("type") == "download":
 				return res
 
+			# Pass through error envelopes returned by a delegated @handle_api_errors handler
+			if isinstance(res, dict) and res.get("status") == "error":
+				return res
+
 			message = "Success"
 			pagination = None
 			meta = None
@@ -710,6 +844,12 @@ def handle_api_errors(func):
 				str(e) or "Your bank is not active yet. Complete onboarding to manage products.",
 				"BANK_NOT_ACTIVE",
 			)
+		except NotOwnFaydaId as e:
+			# A2C-563: the farmer needs to know why, but the message is the same for
+			# "someone else's ID" and "not in the registry".
+			frappe.local.message_log = []
+			frappe.response["http_status_code"] = 403
+			return error_response(str(e) or "You can only apply for yourself.", "NOT_OWN_FAYDA_ID")
 		except frappe.PermissionError:
 			frappe.local.message_log = []
 			frappe.response["http_status_code"] = 403
@@ -739,6 +879,11 @@ def handle_api_errors(func):
 			frappe.local.message_log = []
 			frappe.response["http_status_code"] = 400
 			return error_response(message="Validation failed", code="VALIDATION_ERROR", details=errors)
+		except FieldValidationError as e:
+			# Must precede the ValidationError branch below — this subclasses it.
+			frappe.local.message_log = []
+			frappe.response["http_status_code"] = 400
+			return error_response(str(e), "VALIDATION_ERROR", details=dict(e.errors))
 		except frappe.DoesNotExistError as e:
 			error_msg = get_error_message(e, "Resource not found")
 			frappe.local.message_log = []

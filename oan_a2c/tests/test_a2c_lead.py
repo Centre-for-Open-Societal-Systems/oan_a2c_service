@@ -22,7 +22,8 @@ def _make_lead_verifiable(lead_id):
 			"ops_name": "Test Ops",
 			"bank_name": f"Verifiable Test Bank {suffix}",
 			"bank_code": f"VTB{suffix}",
-			"status": "In Review",
+			# Active: credit information refuses a product of a bank that is not (A2C-575).
+			"status": "Active",
 			"entity_type": "Commercial Bank",
 			"registered_email": f"vtb{suffix}@test.com",
 			"registered_phone": "+251911000000",
@@ -60,6 +61,7 @@ def _make_lead_verifiable(lead_id):
 			"reference_doctype": "A2C Lead",
 			"reference_name": lead_id,
 			"status": "Approved",
+			"data_fetched_at": frappe.utils.now_datetime(),
 		}
 	).insert(ignore_permissions=True)
 
@@ -1179,7 +1181,8 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 				"ops_name": "Test Ops",
 				"bank_name": f"XSS Test Bank {suffix}",
 				"bank_code": f"XSS{suffix}",
-				"status": "In Review",
+				# Active: credit information refuses a product of a bank that is not (A2C-575).
+				"status": "Active",
 				"entity_type": "Commercial Bank",
 				"registered_email": f"xss{suffix}@test.com",
 				"registered_phone": "+251911000000",
@@ -1266,6 +1269,8 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 		)
 		self.assertEqual(res["status"], "success")
 		credit_info_id = res["data"]["credit_info_id"]
+		# The class shares one lead, which holds at most one credit entry (A2C-561).
+		self._verifiable_cleanup.append(("A2C Credit Information", credit_info_id))
 
 		doc = frappe.get_doc("A2C Credit Information", credit_info_id)
 		self.assertNotIn("onerror", doc.purpose_message)

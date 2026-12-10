@@ -8,13 +8,16 @@ from frappe.utils import get_first_day, now_datetime
 from oan_auth_service.api.v1.notifications import notify_users
 
 from oan_a2c.a2c_marketplace.permissions import get_bank_members
-from oan_a2c.a2c_marketplace.roles import BANK_ROLES
+from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
+	CONSENT_WITH_DATA,
+	has_farmer_data,
+)
 
 
 class A2CLoanApplication(Document):
 	def _bank_recipients(self):
 		"""Bank Admins + Agents of this application's bank (actor excluded downstream)."""
-		return get_bank_members(self.bank, roles=BANK_ROLES)
+		return get_bank_members(self.bank, permission=("A2C Participating Bank", "read"))
 
 	def before_insert(self):
 		# Stored, not derived at query time: month truncation is a different function on
@@ -30,12 +33,12 @@ class A2CLoanApplication(Document):
 	def _enforce_submission_prerequisites(self):
 		"""
 		A loan application may only transition to 'In Transition' (submitted to a bank)
-		if an approved consent request exists and is linked.
+		if an approved consent request, with the farmer's data fetched under it, exists
+		and is linked.
 		"""
 		consent_name = self.consent_id
 		if consent_name:
-			status = frappe.db.get_value("A2C Consent Request", consent_name, "status")
-			if status == "Approved":
+			if has_farmer_data(consent_name):
 				return
 			frappe.throw(
 				_("Loan Application cannot be submitted because the linked consent request is not approved."),
@@ -45,8 +48,7 @@ class A2CLoanApplication(Document):
 		if self.farmer_profile:
 			profile_consent = frappe.db.get_value("A2C Farmer Profile", self.farmer_profile, "consent_id")
 			if profile_consent:
-				status = frappe.db.get_value("A2C Consent Request", profile_consent, "status")
-				if status == "Approved":
+				if has_farmer_data(profile_consent):
 					self.consent_id = profile_consent
 					return
 				frappe.throw(
@@ -61,7 +63,7 @@ class A2CLoanApplication(Document):
 			if profile_user:
 				owned = frappe.db.get_value(
 					"A2C Consent Request",
-					{"owner": profile_user, "status": "Approved"},
+					{"owner": profile_user, **CONSENT_WITH_DATA},
 					"name",
 					order_by="creation desc",
 				)
@@ -71,15 +73,12 @@ class A2CLoanApplication(Document):
 
 		if self.lead_id:
 			lead_consent = frappe.db.get_value("A2C Lead", self.lead_id, "consent_id")
-			if (
-				lead_consent
-				and frappe.db.get_value("A2C Consent Request", lead_consent, "status") == "Approved"
-			):
+			if has_farmer_data(lead_consent):
 				self.consent_id = lead_consent
 				return
 			approved_by_lead_ref = frappe.db.get_value(
 				"A2C Consent Request",
-				{"reference_doctype": "A2C Lead", "reference_name": self.lead_id, "status": "Approved"},
+				{"reference_doctype": "A2C Lead", "reference_name": self.lead_id, **CONSENT_WITH_DATA},
 				"name",
 			)
 			if approved_by_lead_ref:
@@ -116,7 +115,7 @@ class A2CLoanApplication(Document):
 			docname=self.name,
 		)
 
-	def notify_status_changed(self):
+	def notify_status_changed(self, reason=None):
 		"""Tell the bank's team and the Development Agent the application moved on.
 
 		Called by the API functions that move the application: a stage or status written with
@@ -126,13 +125,13 @@ class A2CLoanApplication(Document):
 			return
 		self.flags.status_notified = True
 		stage_name = self.stage_label or self.status
+		message = f"Loan Application {self.name} for {self.lead_id or self.name} has been {stage_name}"
+		if reason:
+			message += f"\nReason: {reason}"
 		notify_users(
 			self._bank_recipients() + self._agent_recipients(),
 			subject=f"Loan application {self.name} is now {stage_name}",
-			message=(
-				f"Loan Application {self.name} for {self.lead_id or self.name} "
-				f"has been {stage_name} by {frappe.session.user}"
-			),
+			message=message,
 			doctype="A2C Loan Application",
 			docname=self.name,
 		)

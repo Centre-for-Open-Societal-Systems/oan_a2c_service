@@ -3,9 +3,16 @@ import json
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, now_datetime
+from oan_auth_service.api.utils import require_permission
 from pydantic import BaseModel, Field
 
-from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE, FARMER_ROLE
+from oan_a2c.a2c_marketplace.farmer_identity import (
+	FILLED_PROFILE_FILTER,
+	assert_own_fayda_id,
+	bind_fayda_id,
+	get_own_fayda_id,
+)
+from oan_a2c.a2c_marketplace.permissions import require_farmer
 from oan_a2c.a2c_marketplace.stages import (
 	build_status_payloads,
 	resolve_status_filter,
@@ -13,9 +20,9 @@ from oan_a2c.a2c_marketplace.stages import (
 )
 from oan_a2c.api.utils import (
 	apply_status_transition,
+	assert_product_selectable,
 	handle_api_errors,
 	idempotent,
-	require_role,
 	success_response,
 	to_tz_aware_iso,
 	validate_request,
@@ -27,6 +34,9 @@ from oan_a2c.api.v1.loan_applications import (
 	_batch_resolve_loan_types,
 	_get_app,
 	_resolve_loan_type,
+)
+from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
+	has_farmer_data,
 )
 
 
@@ -45,7 +55,8 @@ class UpdateFarmerApplicationSchema(BaseModel):
 
 @validate_request(GetAllLoansSchema)
 @handle_api_errors
-@require_role([FARMER_ROLE])
+@require_farmer
+@require_permission("A2C Farmer Profile", "read")
 def list_applications(**kwargs):
 	"""Returns the farmer's own applications.
 
@@ -118,7 +129,8 @@ def list_applications(**kwargs):
 
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
-@require_role([FARMER_ROLE])
+@require_farmer
+@require_permission("A2C Farmer Profile", "read")
 def get_application(**kwargs):
 	"""Returns details of a specific application owned by the farmer."""
 	application_id = kwargs.get("application_id")
@@ -132,13 +144,7 @@ def get_application(**kwargs):
 		"bank": doc.bank,
 		"first_name": doc.first_name,
 		"last_name": doc.last_name,
-		"region": doc.region,
-		"woreda": doc.woreda,
-		"kebele": doc.kebele,
-		"language": doc.language,
 		"phone_number": doc.phone_number,
-		"id_type": doc.id_type,
-		"id_number": doc.id_number,
 		"farmer_id": doc.farmer_id,
 		"fayda_id": doc.id_number if doc.id_type == "uid" else None,
 		"consent_id": doc.consent_id,
@@ -157,25 +163,6 @@ def get_application(**kwargs):
 		"loan_officer": doc.loan_officer,
 		"creation": to_tz_aware_iso(doc.creation),
 		"submitted_at": to_tz_aware_iso(doc.submitted_at) if doc.submitted_at else None,
-		"date_of_birth": str(doc.date_of_birth) if doc.date_of_birth else None,
-		"gender": doc.gender,
-		"marital_status": doc.marital_status,
-		"size_of_family": cint(doc.size_of_family),
-		"number_of_children": cint(doc.number_of_children),
-		"no_of_females_family": cint(doc.no_of_females_family),
-		"no_of_males_family": cint(doc.no_of_males_family),
-		"source_of_income": doc.source_of_income,
-		"education_level": doc.education_level,
-		"family_member_owns_land_independently": bool(doc.family_member_owns_land_independently),
-		"total_farmland_size_as_landowner": flt(doc.total_farmland_size_as_landowner),
-		"total_farmland_size_as_crop_sharing": flt(doc.total_farmland_size_as_crop_sharing),
-		"total_farmland_size_as_rented": flt(doc.total_farmland_size_as_rented),
-		"farmland_size_hectares": doc.farmland_size_hectares,
-		"land_ownership_status": doc.land_ownership_status,
-		"soil_fertility_minerals": doc.soil_fertility_minerals,
-		"moisture_levels": doc.moisture_levels,
-		"certification_id": doc.certification_id,
-		"certification_photo_url": doc.certification_photo_url,
 	}
 
 	raw_data = doc.get("farmer_data_json")
@@ -194,7 +181,8 @@ def get_application(**kwargs):
 
 @validate_request(UpdateFarmerApplicationSchema)
 @handle_api_errors
-@require_role([FARMER_ROLE])
+@require_farmer
+@require_permission("A2C Loan Application", "write")
 def update_application(**kwargs):
 	"""Allows a farmer to update their Active application."""
 	application_id = kwargs.get("application_id")
@@ -221,18 +209,20 @@ def update_application(**kwargs):
 
 @validate_request(CreateFarmerApplicationSchema)
 @handle_api_errors
-@require_role([FARMER_ROLE])
+@require_farmer
+@require_permission("A2C Loan Application", "create")
 @idempotent
 def create_application(**kwargs):
 	"""Creates an Active application for the farmer."""
 	user = frappe.session.user
-	profile_name = frappe.db.get_value("A2C Farmer Profile", {"user": user}, "name")
+	# The empty profile a first Fayda lookup creates (A2C-563) does not count: the
+	# application copies the farmer's details from it, which consent has not filled yet.
+	profile_name = frappe.db.get_value("A2C Farmer Profile", {"user": user, **FILLED_PROFILE_FILTER}, "name")
 	if not profile_name:
 		frappe.throw(_("You must have a Farmer Profile to create an application."), frappe.ValidationError)
 
 	product = frappe.get_doc("A2C Loan Product", kwargs["loan_product"])
-	if product.status != "Active":
-		frappe.throw(_("This loan product is not active."), frappe.ValidationError)
+	assert_product_selectable(product.name, product.status, product.bank)
 
 	profile = frappe.get_doc("A2C Farmer Profile", profile_name)
 
@@ -247,10 +237,24 @@ def create_application(**kwargs):
 			frappe.throw(_("Consent Request not found."), frappe.DoesNotExistError)
 		if consent.owner != user:
 			frappe.throw(_("Consent Request does not belong to you."), frappe.PermissionError)
-		if consent.status != "Approved":
-			frappe.throw(_("Consent Request is not approved."), frappe.ValidationError)
+		if not has_farmer_data(consent_id):
+			frappe.throw(
+				_("Consent Request is not approved, or the farmer's data has not been fetched under it."),
+				frappe.ValidationError,
+			)
 	else:
 		consent_id = profile.consent_id
+
+	# A2C-563: the consent has to be for the farmer's own Fayda ID. A consent
+	# approved by OTP proves the ID belongs to whoever answered it, so a farmer with
+	# no recorded ID yet takes the ID of their own approved consent.
+	if consent_id:
+		consent_fayda_id, consent_status = frappe.db.get_value(
+			"A2C Consent Request", consent_id, ["farmer_fayda_id", "status"]
+		) or (None, None)
+		if not get_own_fayda_id(user) and consent_status == "Approved" and consent_fayda_id:
+			bind_fayda_id(consent_fayda_id, user)
+		assert_own_fayda_id(consent_fayda_id, user)
 
 	# Self-service applications carry no lead. A lead is the Development Agent's
 	# CRM record for a farmer they are working, and everything hanging off it --
@@ -289,7 +293,7 @@ def create_application(**kwargs):
 
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
-@require_role([FARMER_ROLE, DEVELOPMENT_AGENT_ROLE])
+@require_permission("A2C Loan Application", "write")
 @idempotent
 def submit_application(**kwargs):
 	"""Submits an Active application to the bank (transitions to In Transition)."""

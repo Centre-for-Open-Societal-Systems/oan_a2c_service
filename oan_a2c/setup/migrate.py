@@ -1,7 +1,7 @@
 import frappe
 from frappe.installer import install_app, update_site_config
 
-from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, FARMER_ROLE
+from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_APPLICANT_ROLE, FARMER_ROLE
 from oan_a2c.setup.administrative_areas import seed_administrative_areas
 from oan_a2c.setup.custom_fields import setup_custom_fields
 from oan_a2c.setup.notifications import seed_notifications
@@ -10,10 +10,13 @@ from oan_a2c.setup.service_users import ensure_partner_service_user
 
 
 def setup_self_registerable_roles():
-	"""Ensure jwt_self_registerable_roles in site_config.json includes A2C Bank Admin and A2C Farmer."""
+	"""Ensure jwt_self_registerable_roles in site_config.json includes A2C Bank Applicant and A2C
+	Farmer, and not A2C Bank Admin: that role comes with a bank binding (register_bank), and
+	holding it without one would mean seeing every bank."""
 	current_roles = list(frappe.conf.get("jwt_self_registerable_roles") or [])
-	required_roles = [BANK_ADMIN_ROLE, FARMER_ROLE]
-	updated = False
+	required_roles = [BANK_APPLICANT_ROLE, FARMER_ROLE]
+	updated = BANK_ADMIN_ROLE in current_roles
+	current_roles = [r for r in current_roles if r != BANK_ADMIN_ROLE]
 	for role in required_roles:
 		if role not in current_roles:
 			current_roles.append(role)

@@ -1,31 +1,46 @@
-import re
+from typing import Annotated
 
 import frappe
 from frappe import _
-from oan_auth_service.api.utils import rate_limit_per_user
+from oan_auth_service.api.utils import rate_limit_per_user, require_permission
 from pydantic import BaseModel, Field, field_validator
 
-from oan_a2c.a2c_marketplace.doctype_schemas import (
-	POSTAL_CODE_MAX_LENGTH,
-	POSTAL_CODE_MIN_LENGTH,
-	POSTAL_CODE_REGEX,
-	WEBSITE_REGEX,
+from oan_a2c.a2c_marketplace.bank_profile import (
+	ENTITY_TYPE,
+	LEGAL_ENTITY_NAME,
+	STREET_ADDRESS,
+	BankProfileFields,
+	org_text_input,
+	postal_code,
+	required_on_register,
+	tax_registration_number,
 )
-from oan_a2c.a2c_marketplace.permissions import require_bank_role
-from oan_a2c.a2c_marketplace.roles import (
-	ADMIN_ROLE,
-	BANK_ADMIN_ROLE,
-	BANK_AGENT_ROLE,
-	DEVELOPMENT_AGENT_ROLE,
-	FARMER_ROLE,
+from oan_a2c.a2c_marketplace.permissions import (
+	assert_bank_active,
+	bank_staff_roles,
+	grants_of,
+	holds,
+	is_platform_admin,
+	role_grants,
+)
+from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_AGENT_ROLE, BANK_APPLICANT_ROLE
+from oan_a2c.api.auth import (
+	_phone_in_use,
+	_resolve_gender,
+	_resolve_language,
+	account_email,
 )
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
+	FieldValidationError,
+	GenderValue,
+	PersonName,
 	RequiredPhone,
 	SafeEmail,
 	UserEmail,
 	handle_api_errors,
 	success_response,
+	validate_phone_string,
 	validate_request,
 )
 from oan_a2c.api.v1.auth import create_user_account
@@ -35,92 +50,52 @@ bank_route = prefixed("/api/v1/banks")
 # (bank logos and user avatars both go through it), so it sits at /v1/images.
 api_route = prefixed("/api/v1")
 
-ROLE_LEVELS: dict[str, int] = {
-	ADMIN_ROLE: 1,
-	"System Manager": 1,
-	BANK_ADMIN_ROLE: 2,
-	BANK_AGENT_ROLE: 3,
-	DEVELOPMENT_AGENT_ROLE: 3,
-	FARMER_ROLE: 4,
-}
-_ALL_A2C_ROLES = frozenset(ROLE_LEVELS)
 
+def assert_can_assign(role: str) -> str:
+	"""Validate a client-supplied role against what the caller may grant, or reject it.
 
-def _get_user_level(user: str) -> int:
-	levels = [ROLE_LEVELS[r] for r in frappe.get_roles(user) if r in ROLE_LEVELS]
-	return min(levels) if levels else 99
-
-
-def resolve_assignable_role(role: str, allowed: set[str]) -> str:
-	"""Validate a client-supplied role against an allowlist, or reject it.
-
-	Canonical `Role` names only (from a2c_marketplace.roles). This is the ONLY
-	gate on the client-supplied `role` in invite_team_member — never append a raw client
-	string to User.roles, or a caller can hand themselves System Manager /
-	A2C Administrator, or resurrect a retired plain-named role. (update_user does
-	its own level-based role check; see ROLE_LEVELS.)
+	A role is assignable when it is one of this app's roles and grants strictly less than
+	the caller holds: nobody can hand out their own rights or more, so a Bank Admin can
+	grant Bank Agent but not Bank Admin, a platform role or the Administrator. This is the
+	ONLY gate on a client-supplied `role` -- never append a raw client string to
+	User.roles.
 	"""
-	if role not in allowed:
+	table = role_grants()
+	if role not in table:
 		frappe.throw(_("Invalid role."), frappe.ValidationError)
+	if not table[role] < grants_of(frappe.get_roles(frappe.session.user)):
+		frappe.throw(_("You can only assign roles that grant less than your own."), frappe.PermissionError)
 	return role
 
 
-class RegisterBankSchema(BaseModel):
-	bank_name: str = Field(..., min_length=2, max_length=140)
-	bank_code: str = Field(..., min_length=2, max_length=140)
-	entity_type: str = Field(..., min_length=2, max_length=140)
-	registered_street: str = Field(..., min_length=2, max_length=255)
-	registered_kebele_village: str | None = Field(None, max_length=140)
-	registered_woreda_district: str | None = Field(None, max_length=140)
-	registered_zone: str | None = Field(None, max_length=140)
+class RegisterBankSchema(BankProfileFields):
+	"""POST /v1/banks. Inherits every profile rule; re-declares only what registration
+	requires."""
+
+	bank_name: Annotated[str, org_text_input("Legal entity name", allow_none=False), LEGAL_ENTITY_NAME] = (
+		required_on_register()
+	)
+	bank_code: Annotated[str, tax_registration_number(allow_none=False)] = required_on_register()
+	entity_type: Annotated[str, org_text_input("Entity type", allow_none=False), ENTITY_TYPE] = (
+		required_on_register()
+	)
+	registered_street: Annotated[str, org_text_input("Street address", allow_none=False), STREET_ADDRESS] = (
+		required_on_register()
+	)
 	registered_region: str = Field(..., min_length=2, max_length=140)
 	registered_country: str = Field(..., min_length=2, max_length=140)
-	registered_postal_code: str = Field(
-		...,
-		min_length=POSTAL_CODE_MIN_LENGTH,
-		max_length=POSTAL_CODE_MAX_LENGTH,
-		pattern=POSTAL_CODE_REGEX,
-	)
+	registered_postal_code: Annotated[str, postal_code(allow_none=False)] = required_on_register()
+	# Work email and phone: register_bank requires them to equal the caller's account
+	# email and mobile number (A2C-596).
 	registered_email: SafeEmail
 	registered_phone: RequiredPhone
-	website: str | None = Field(
-		None,
-		max_length=255,
-		pattern=WEBSITE_REGEX,
-	)
 
 
-class UpdateBankProfileSchema(BaseModel):
-	bank_name: str | None = Field(None, max_length=140)
-	bank_code: str | None = Field(None, max_length=140)
-	brand_name: str | None = Field(None, max_length=140)
-	website: str | None = Field(
-		None,
-		max_length=255,
-		pattern=WEBSITE_REGEX,
-	)
-	registered_street: str | None = Field(None, max_length=255)
-	registered_kebele_village: str | None = Field(None, max_length=140)
-	registered_woreda_district: str | None = Field(None, max_length=140)
-	registered_zone: str | None = Field(None, max_length=140)
-	registered_region: str | None = Field(None, max_length=140)
-	registered_country: str | None = Field(None, max_length=140)
-	registered_postal_code: str | None = Field(
-		None,
-		min_length=POSTAL_CODE_MIN_LENGTH,
-		max_length=POSTAL_CODE_MAX_LENGTH,
-		pattern=POSTAL_CODE_REGEX,
-	)
-	registered_email: SafeEmail | None = None
-	registered_phone: RequiredPhone | None = None
+class UpdateBankProfileSchema(BankProfileFields):
+	"""PUT /v1/banks/me/profile. A field left out (None) stays unchanged; a required
+	one sent blank is refused."""
+
 	logo: str | None = Field(None, max_length=255)
-
-	@field_validator("bank_code")
-	@classmethod
-	def bank_code_not_blank(cls, v: str | None) -> str | None:
-		if v is not None and not re.sub(r"[^A-Za-z0-9]", "", v):
-			raise ValueError("Registration number is required.")
-		return v
 
 	@field_validator("registered_zone")
 	@classmethod
@@ -137,10 +112,26 @@ class SaveOrgContactsSchema(BaseModel):
 	ops_mobile: RequiredPhone
 
 
+def base64_length(size: int) -> int:
+	"""Length of the padded Base64 text for `size` bytes. Valid Base64 that is longer
+	than this always decodes to more than `size` bytes."""
+	return 4 * -(-size // 3)
+
+
+# A2C-564: the one KYC document limit. The KYC & Compliance page states the same
+# number ("smaller than 10 MB"); change both together.
+KYC_MAX_FILE_SIZE_MB = 10
+KYC_MAX_FILE_SIZE = KYC_MAX_FILE_SIZE_MB * 1024 * 1024
+
+IMAGE_MAX_FILE_SIZE = 5 * 1024 * 1024
+IMAGE_FILE_TOO_LARGE_MESSAGE = "File size exceeds 5MB limit."
+
+
 class UploadKycSchema(BaseModel):
 	filename: str = Field(..., min_length=4, max_length=255, pattern=r"^.+\.pdf$")
-	# Max length approx 15MB for base64
-	filedata: str = Field(..., min_length=10, max_length=15000000)
+	# No max_length: upload_kyc_document checks the size itself, so a file that is
+	# too large gets a readable message instead of a character count (A2C-564).
+	filedata: str = Field(..., min_length=10)
 
 
 class DownloadKycSchema(BaseModel):
@@ -149,21 +140,25 @@ class DownloadKycSchema(BaseModel):
 
 class UploadImageSchema(BaseModel):
 	filename: str = Field(..., min_length=4, max_length=100, pattern=r"^.+\.(?i)(png|jpe?g|webp)$")
-	# Max length approx 5MB for base64
-	filedata: str = Field(..., min_length=10, max_length=7000000)
+	# No max_length: the validator below reports an oversized image in plain words.
+	filedata: str = Field(..., min_length=10)
 
 	@field_validator("filedata")
 	@classmethod
 	def validate_image_data(cls, v: str) -> str:
 		import base64
 
+		# Cheap guard before decoding: this much Base64 is over the limit for sure.
+		if len(v) > base64_length(IMAGE_MAX_FILE_SIZE):
+			raise ValueError(IMAGE_FILE_TOO_LARGE_MESSAGE)
+
 		try:
 			decoded = base64.b64decode(v, validate=True)
 		except Exception:
 			raise ValueError("Content is not valid Base64.")
 
-		if len(decoded) > 5 * 1024 * 1024:
-			raise ValueError("File size exceeds 5MB limit.")
+		if len(decoded) > IMAGE_MAX_FILE_SIZE:
+			raise ValueError(IMAGE_FILE_TOO_LARGE_MESSAGE)
 
 		is_png = decoded.startswith(b"\x89PNG\r\n\x1a\n")
 		is_jpeg = decoded.startswith(b"\xff\xd8")
@@ -213,7 +208,13 @@ def _validate_temp_password(v: str) -> str:
 
 class InviteTeamMemberSchema(BaseModel):
 	email: UserEmail
-	full_name: str = Field(..., min_length=2, max_length=140)
+	full_name: PersonName
+	# A2C-565: mandatory for a Bank Agent, checked as on the profile update. Whether
+	# gender and language name a Gender / Language record is checked in
+	# invite_team_member, against the database.
+	phone_number: RequiredPhone
+	gender: GenderValue
+	language: str
 	# Bank Admins may only create Bank Agents. The field stays in the contract so
 	# an explicit role is validated and rejected rather than silently ignored.
 	role: str = Field(default=BANK_AGENT_ROLE, min_length=2, max_length=140)
@@ -223,6 +224,16 @@ class InviteTeamMemberSchema(BaseModel):
 	@classmethod
 	def validate_pwd(cls, v: str) -> str:
 		return _validate_temp_password(v)
+
+	@field_validator("gender", "language", mode="before")
+	@classmethod
+	def refuse_blank(cls, v, info):
+		# invite_team_member passes a missing field as None, so this answers both a
+		# missing and a blank value with "Gender is required" rather than "Field
+		# required" or the Literal's "Input should be 'Male', ...".
+		if v is None or (isinstance(v, str) and not v.strip()):
+			raise ValueError(f"{info.field_name.capitalize()} is required")
+		return v.strip() if isinstance(v, str) else v
 
 
 class ResetMemberPasswordSchema(BaseModel):
@@ -238,21 +249,57 @@ class ResetMemberPasswordSchema(BaseModel):
 # -----------------
 # 2. register_bank
 # -----------------
-def normalize_tin(tin: str) -> str:
-	return re.sub(r"[^A-Z0-9]", "", str(tin).upper())
+WORK_EMAIL_MISMATCH_MESSAGE = "Work email must match your account email."
+PHONE_MISMATCH_MESSAGE = "Phone number must match your account phone number."
 
 
 @validate_request(RegisterBankSchema)
 @handle_api_errors
+@require_permission("A2C Participating Bank", "create")
 def register_bank(**kwargs):
+	"""Register the caller's bank and make the caller its Bank Admin.
+
+	Open to whoever may create a bank: an applicant who signed up for it. The Bank Admin
+	role is granted here, with the binding, and never before: bank permissions without a
+	binding would mean seeing every bank.
+	"""
 	user = frappe.session.user
-	if user == "Guest":
-		frappe.throw(_("Authentication required"), frappe.AuthenticationError)
+	if is_platform_admin(user):
+		frappe.throw(_("Platform administrators do not register banks of their own."), frappe.PermissionError)
 
 	if frappe.db.exists("User Permission", {"user": user, "allow": "A2C Participating Bank"}):
 		frappe.throw(_("User is already associated with an organization."))
 
-	bank_code = normalize_tin(kwargs.get("bank_code"))
+	# A2C-596: Work Email and Phone must be the caller's own. The registration form
+	# fills both in from the account and does not let the Bank Admin change them, so a
+	# different value did not come from that form: refuse it with a field error. The
+	# account's values are saved (lower-case email, E.164 phone). A value the account
+	# does not have (signed up with only a phone number, or only an email) cannot be
+	# compared, so the submitted one is kept.
+	user_doc = frappe.get_doc("User", user)
+	registered_email = kwargs.get("registered_email")
+	registered_phone = kwargs.get("registered_phone")
+	own_email = account_email(user_doc)
+	try:
+		# registered_phone is E.164 (RequiredPhone), so compare in E.164 too.
+		own_phone = validate_phone_string((user_doc.mobile_no or user_doc.phone or "").strip()) or None
+	except ValueError:
+		# A legacy number that is not valid E.164 cannot be compared with the submitted
+		# one; treated like a missing one rather than refusing the user's own number.
+		own_phone = None
+
+	errors = {}
+	if own_email and (registered_email or "").strip().lower() != own_email:
+		errors["registered_email"] = WORK_EMAIL_MISMATCH_MESSAGE
+	if own_phone and registered_phone != own_phone:
+		errors["registered_phone"] = PHONE_MISMATCH_MESSAGE
+	if errors:
+		raise FieldValidationError(errors=errors)
+	registered_email = own_email or registered_email
+	registered_phone = own_phone or registered_phone
+
+	# Already checked and trimmed by the schema (A2C-597); saved exactly as entered.
+	bank_code = kwargs["bank_code"]
 
 	existing_bank = frappe.db.exists("A2C Participating Bank", {"bank_code": bank_code})
 	if existing_bank:
@@ -274,7 +321,7 @@ def register_bank(**kwargs):
 			}
 		)
 
-	# Create Bank, Role Profile, and User Permission in one transaction
+	# Create Bank, User Permission and the Bank Admin role in one transaction
 	try:
 		# 1. Create Bank
 		bank = frappe.get_doc(
@@ -283,6 +330,7 @@ def register_bank(**kwargs):
 				"registered_city": "Test City",
 				"bank_code": bank_code,
 				"bank_name": kwargs.get("bank_name"),
+				"brand_name": kwargs.get("brand_name"),
 				"entity_type": kwargs.get("entity_type"),
 				"registered_street": kwargs.get("registered_street"),
 				"registered_kebele_village": kwargs.get("registered_kebele_village"),
@@ -291,8 +339,8 @@ def register_bank(**kwargs):
 				"registered_region": kwargs.get("registered_region"),
 				"registered_country": kwargs.get("registered_country"),
 				"registered_postal_code": kwargs.get("registered_postal_code"),
-				"registered_email": kwargs.get("registered_email"),
-				"registered_phone": kwargs.get("registered_phone"),
+				"registered_email": registered_email,
+				"registered_phone": registered_phone,
 				"website": kwargs.get("website"),
 				"status": "In Review",
 			}
@@ -310,6 +358,12 @@ def register_bank(**kwargs):
 			}
 		)
 		perm.insert(ignore_permissions=True)
+
+		# 3. Applicant becomes the bank's admin
+		user_doc = frappe.get_doc("User", user)
+		user_doc.roles = [r for r in user_doc.roles if r.role != BANK_APPLICANT_ROLE]
+		user_doc.append_roles(BANK_ADMIN_ROLE)
+		user_doc.save(ignore_permissions=True)
 	except Exception as e:
 		frappe.db.rollback()
 		frappe.throw(_("Failed to register bank: {0}").format(str(e)))
@@ -356,7 +410,7 @@ def save_org_contacts(**kwargs):
 @bank_route("/me/kyc-documents", methods=("POST",), summary="Upload KYC document")
 @validate_request(UploadKycSchema)
 @handle_api_errors
-@require_bank_role(BANK_ADMIN_ROLE)
+@require_permission("A2C Participating Bank", "write")
 def upload_kyc_document(**kwargs):
 	user = frappe.session.user
 	bank = frappe.db.get_value(
@@ -368,10 +422,23 @@ def upload_kyc_document(**kwargs):
 
 	import base64
 
+	filedata = kwargs.get("filedata")
+	too_large = _("The file is too large. Please upload a PDF smaller than {0} MB.").format(
+		KYC_MAX_FILE_SIZE_MB
+	)
+
+	# Cheap guard before decoding: this much Base64 is over the limit for sure.
+	if len(filedata) > base64_length(KYC_MAX_FILE_SIZE):
+		frappe.throw(too_large, frappe.ValidationError)
+
 	try:
-		decoded = base64.b64decode(kwargs.get("filedata"), validate=True)
+		decoded = base64.b64decode(filedata, validate=True)
 	except Exception:
 		frappe.throw(_("Invalid file: content is not valid Base64."), frappe.ValidationError)
+
+	# The limit is on the file itself, not on its Base64 text (A2C-564).
+	if len(decoded) > KYC_MAX_FILE_SIZE:
+		frappe.throw(too_large, frappe.ValidationError)
 
 	if not decoded.startswith(b"%PDF-"):
 		frappe.throw(_("Invalid file: only PDF documents are accepted."), frappe.ValidationError)
@@ -406,7 +473,7 @@ def upload_kyc_document(**kwargs):
 @bank_route("/me/kyc-documents", methods=("GET",), summary="Download KYC document")
 @validate_request(DownloadKycSchema)
 @handle_api_errors
-@require_bank_role(BANK_ADMIN_ROLE)
+@require_permission("A2C Participating Bank", "write")
 def download_kyc_document(**kwargs):
 	"""
 	Streams the bank's stored KYC document back to the caller.
@@ -465,7 +532,7 @@ def upload_image(**kwargs):
 	"""Store a public image and return its URL. Attaching it to a record is the
 	caller's next step (bank logo via update_bank_profile, avatar via update_profile).
 
-	Deliberately has no @require_bank_role, unlike its neighbours in this module:
+	Deliberately has no @require_permission, unlike its neighbours in this module:
 	farmers and development agents upload avatars through it too. It only creates an
 	unattached public File, so authentication is the appropriate bar.
 	"""
@@ -538,8 +605,7 @@ def get_bank_profile():
 
 	# KYC (compliance) and GRO/ops contacts are Bank Admin only.
 	# Agents get the basic bank profile without them.
-	user_doc = frappe.get_doc("User", user)
-	if any(d.role == BANK_ADMIN_ROLE for d in user_doc.roles):
+	if frappe.has_permission("A2C Participating Bank", "write"):
 		data.update(
 			{
 				"gro_name": doc.gro_name,
@@ -582,15 +648,14 @@ def update_bank_profile(**kwargs):
 	if not bank:
 		frappe.throw(_("No bank associated with the current user."))
 
-	user_doc = frappe.get_doc("User", user)
-	if not any(d.role == BANK_ADMIN_ROLE for d in user_doc.roles):
+	if not frappe.has_permission("A2C Participating Bank", "write"):
 		frappe.throw(_("Only Bank Admins can update the organization profile."), frappe.PermissionError)
 
 	doc = frappe.get_doc("A2C Participating Bank", bank)
 
 	new_bank_code = kwargs.get("bank_code")
 	if new_bank_code is not None:
-		new_bank_code = normalize_tin(new_bank_code)
+		# Already checked and trimmed by the schema (A2C-597); saved exactly as entered.
 		if new_bank_code != doc.bank_code:
 			if frappe.db.exists(
 				"A2C Participating Bank", {"bank_code": new_bank_code, "name": ["!=", doc.name]}
@@ -601,6 +666,7 @@ def update_bank_profile(**kwargs):
 	editable_fields = [
 		"bank_name",
 		"brand_name",
+		"entity_type",
 		"website",
 		"registered_street",
 		"registered_kebele_village",
@@ -652,14 +718,14 @@ def update_bank_status(**kwargs):
 	  *operator*; it has no authority over any bank's standing.
 
 	So the gate is a single tier: only a platform admin -- A2C Administrator or
-	System Manager (ROLE_LEVELS level 1) -- may call this. Bank Admins (level 2),
-	Bank Agents and Development Agents (level 3) are all denied. The transition
+	System Manager -- may call this. Bank Admins, Bank Agents and Development Agents
+	are all denied. The transition
 	itself is then validated against the bank's lifecycle state machine.
 	"""
 	bank_code = kwargs["bank_code"]
 	new_status = kwargs["new_status"]
 
-	if _get_user_level(frappe.session.user) != 1:
+	if not is_platform_admin(frappe.session.user):
 		frappe.throw(
 			_("Only platform administrators can change a bank's status."),
 			frappe.PermissionError,
@@ -692,9 +758,22 @@ def update_bank_status(**kwargs):
 @bank_route("/me/team", methods=("POST",), summary="Invite team member")
 @validate_request(InviteTeamMemberSchema)
 @handle_api_errors
-@require_bank_role(BANK_ADMIN_ROLE)
-def invite_team_member(email: str, full_name: str, password: str, role: str = BANK_AGENT_ROLE):
+@require_permission("A2C Participating Bank", "write")
+def invite_team_member(
+	email: str,
+	full_name: str,
+	password: str,
+	phone_number: str | None = None,
+	gender: str | None = None,
+	language: str | None = None,
+	role: str = BANK_AGENT_ROLE,
+):
 	"""Add a Bank Agent to the caller's bank with a temporary password.
+
+	Phone number, gender and language are required (A2C-565) and saved on the new
+	account, so the agent's profile shows them from the first login. The None
+	defaults only let InviteTeamMemberSchema answer a missing field with its own
+	message ("Gender is required") instead of pydantic's "Field required".
 
 	Bank Agent only: a Bank Admin cannot mint another Bank Admin. New admins come
 	from self-registration (oan_auth_service's POST /api/v1/auth/register, which
@@ -703,7 +782,7 @@ def invite_team_member(email: str, full_name: str, password: str, role: str = BA
 	The password is admin-chosen, so it is flagged must-change — the agent cannot
 	open a session with it, only rotate it (oan_auth_service's POST /api/v1/auth/password/initial).
 	"""
-	role = resolve_assignable_role(role, {BANK_AGENT_ROLE})
+	role = assert_can_assign(role)
 
 	user = frappe.session.user
 	bank = frappe.db.get_value(
@@ -712,6 +791,19 @@ def invite_team_member(email: str, full_name: str, password: str, role: str = BA
 
 	if not bank:
 		frappe.throw(_("No bank associated with the current user."))
+
+	# A2C-574: an In Review or Suspended bank cannot staff up. Checked before the
+	# email is looked at, so nothing is created and no account state is revealed.
+	assert_bank_active(
+		bank,
+		_("Your bank must be Active before you can invite team members (currently {0})."),
+	)
+
+	# Same checks as the profile update. A missing Gender record is a 400 on the field,
+	# not "Failed to invite team member: Could not find Gender" from user.insert().
+	gender = _resolve_gender(gender)
+	# A code ("am"), native name or English name.
+	language = _resolve_language(language)
 
 	is_new_user = not frappe.db.exists("User", email)
 
@@ -722,23 +814,34 @@ def invite_team_member(email: str, full_name: str, password: str, role: str = BA
 		if is_in_this_bank:
 			return success_response(data={"message": _("Team member has already joined.")})
 
-		is_in_other_bank = frappe.db.exists(
-			"User Permission", {"user": email, "allow": "A2C Participating Bank"}
-		)
-		if is_in_other_bank:
-			# Fake success to prevent info leak
-			return success_response(data={"message": _("Team member invited successfully.")})
-	else:
-		create_user_account(
-			email=email,
-			full_name=full_name,
-			password=password,
-			phone_number="",
-			role=role,
-			must_change_password=True,
-		)
+		# Any other existing account is refused (A2C-577). That covers another bank's
+		# admin or agent, an admin who signed up but has not registered a bank yet,
+		# and DA/farmer accounts. The old fake success for other-bank users read as
+		# "created", and for users with no bank yet it granted the Bank Agent role and
+		# joined them to this bank. An invitation only ever creates a new account.
+		frappe.throw(_("Email already in use"), frappe.ValidationError)
+
+	# User.mobile_no is unique. Without this check create_user_account returns None and
+	# the invite fails later with a bare "User ... not found".
+	if frappe.db.exists("User", {"mobile_no": phone_number}):
+		raise _phone_in_use()
 
 	try:
+		if is_new_user:
+			created = create_user_account(
+				email=email,
+				full_name=full_name,
+				password=password,
+				phone_number=phone_number,
+				role=role,
+				must_change_password=True,
+				gender=gender,
+				language=language,
+			)
+			if created is None:
+				# Another request took the number after the check above.
+				raise _phone_in_use()
+
 		user_doc = frappe.get_doc("User", email)
 		if not any(d.role == role for d in user_doc.roles):
 			user_doc.append("roles", {"role": role})
@@ -778,6 +881,10 @@ def invite_team_member(email: str, full_name: str, password: str, role: str = BA
 				add_unsubscribe_link=0,
 				redact_message_after_send=True,
 			)
+	except FieldValidationError:
+		# Already names its field; wrapping it below would drop that.
+		frappe.db.rollback()
+		raise
 	except Exception as e:
 		frappe.db.rollback()
 		frappe.throw(_("Failed to invite team member: {0}").format(str(e)))
@@ -790,7 +897,7 @@ def invite_team_member(email: str, full_name: str, password: str, role: str = BA
 # -----------------
 @bank_route("/me/team", methods=("GET",), summary="List team members")
 @handle_api_errors
-@require_bank_role(BANK_ADMIN_ROLE)
+@require_permission("A2C Participating Bank", "write")
 def list_users():
 	user = frappe.session.user
 	bank = frappe.db.get_value(
@@ -814,7 +921,7 @@ def list_users():
 
 	roles = frappe.get_all(
 		"Has Role",
-		filters={"parent": ("in", bank_users), "role": ("in", (BANK_ADMIN_ROLE, BANK_AGENT_ROLE))},
+		filters={"parent": ("in", bank_users), "role": ("in", bank_staff_roles())},
 		fields=["parent", "role"],
 	)
 
@@ -834,16 +941,16 @@ def list_users():
 # -----------------
 class UpdateUserSchema(BaseModel):
 	email: UserEmail
-	full_name: str | None = Field(None, max_length=140)
+	full_name: PersonName | None = None
 	role: str | None = Field(None, max_length=140)
 	enabled: bool | None = None
 
 
-def _assert_can_manage_member(email: str) -> tuple[int, bool, bool]:
+def _assert_can_manage_member(email: str) -> tuple[bool, bool]:
 	"""Authorization gate for acting on another user's account. Fails closed.
 
-	Returns (caller_level, is_platform_admin, is_bank_admin) so callers can layer
-	on their own action-specific rules.
+	Returns (is_platform_admin, is_bank_admin) so callers can layer on their own
+	action-specific rules.
 
 	Shared by update_user and reset_member_password: both hand one user power
 	over another's account, so they have to agree on exactly who may reach whom.
@@ -851,15 +958,13 @@ def _assert_can_manage_member(email: str) -> tuple[int, bool, bool]:
 	leaving a cross-bank hole in the other.
 	"""
 	caller = frappe.session.user
-	caller_roles = set(frappe.get_roles(caller))
-	caller_level = _get_user_level(caller)
 
-	# Only two tiers may manage users at all. Platform admins (level 1) act
-	# across banks; Bank Admins act only within their own bank. Everyone else
-	# (Bank Agent, Dev Agent, Farmer) is denied even toward a lower level.
-	is_platform_admin = caller_level == 1
-	is_bank_admin = BANK_ADMIN_ROLE in caller_roles
-	if not (is_platform_admin or is_bank_admin):
+	# Only two tiers may manage users at all. Platform admins act across banks; Bank
+	# Admins (bank staff that may change their bank) act only within their own bank.
+	# Everyone else is denied even toward a lower tier.
+	platform_admin = is_platform_admin(caller)
+	bank_admin = not platform_admin and holds(caller, "A2C Participating Bank", "write")
+	if not (platform_admin or bank_admin):
 		frappe.throw(_("You do not have permission to manage users."), frappe.PermissionError)
 
 	if email == caller:
@@ -868,22 +973,17 @@ def _assert_can_manage_member(email: str) -> tuple[int, bool, bool]:
 	if not frappe.db.exists("User", email):
 		frappe.throw(_("User not found."), frappe.DoesNotExistError)
 
-	target_roles = set(frappe.get_roles(email))
-	target_level = _get_user_level(email)
-
-	# Guard against reaching a peer or a superior (strictly-lower rule).
-	if caller_level >= target_level:
+	# Guard against reaching a peer or a superior: the target must hold strictly less.
+	if not grants_of(frappe.get_roles(email)) < grants_of(frappe.get_roles(caller)):
 		frappe.throw(
-			_("You can only manage users with a lower privilege level than your own."),
+			_("You can only manage users who hold less than you do."),
 			frappe.PermissionError,
 		)
 
-	# Bank Admins (when not also a platform admin) may only manage Bank Agents,
-	# and only within their own bank. Farmers / Dev Agents are platform-managed.
-	if is_bank_admin and not is_platform_admin:
-		if BANK_AGENT_ROLE not in target_roles:
-			frappe.throw(_("Bank Admins can only manage Bank Agents."), frappe.PermissionError)
-
+	# Bank Admins (when not also a platform admin) may only manage users of their own
+	# bank. Farmers / Dev Agents hold rights a Bank Admin does not, so they are out of
+	# reach above.
+	if bank_admin and not platform_admin:
 		caller_bank = frappe.db.get_value(
 			"User Permission", {"user": caller, "allow": "A2C Participating Bank"}, "for_value"
 		)
@@ -895,7 +995,7 @@ def _assert_can_manage_member(email: str) -> tuple[int, bool, bool]:
 		if target_bank != caller_bank:
 			frappe.throw(_("Not permitted to manage a user from another bank."), frappe.PermissionError)
 
-	return caller_level, is_platform_admin, is_bank_admin
+	return platform_admin, bank_admin
 
 
 @bank_route("/me/team/<user_id>", methods=("PATCH",), summary="Update team member")
@@ -904,20 +1004,17 @@ def _assert_can_manage_member(email: str) -> tuple[int, bool, bool]:
 def update_user(
 	email: str, full_name: str | None = None, role: str | None = None, enabled: bool | None = None
 ):
-	caller_level, is_platform_admin, is_bank_admin = _assert_can_manage_member(email)
+	_assert_can_manage_member(email)
 
 	if role is not None:
-		if role not in ROLE_LEVELS:
-			frappe.throw(_("Invalid role."), frappe.ValidationError)
-		if ROLE_LEVELS[role] <= caller_level:
+		assert_can_assign(role)
+		if role in bank_staff_roles() and not frappe.db.exists(
+			"User Permission", {"user": email, "allow": "A2C Participating Bank"}
+		):
 			frappe.throw(
-				_("You can only assign roles with a lower privilege level than your own."),
-				frappe.PermissionError,
+				_("Cannot assign a bank role to a user who has no bank binding."),
+				frappe.ValidationError,
 			)
-		# A Bank Admin's only assignable role is Bank Agent — never move a user
-		# into a platform role (Dev Agent / Farmer) from the bank console.
-		if is_bank_admin and not is_platform_admin and role != BANK_AGENT_ROLE:
-			frappe.throw(_("Bank Admins can only assign the Bank Agent role."), frappe.PermissionError)
 
 	target_user = frappe.get_doc("User", email)
 
@@ -925,7 +1022,7 @@ def update_user(
 		target_user.first_name = full_name
 
 	if role is not None:
-		target_user.roles = [r for r in target_user.roles if r.role not in _ALL_A2C_ROLES]
+		target_user.roles = [r for r in target_user.roles if r.role not in role_grants()]
 		target_user.append("roles", {"role": role})
 
 	if enabled is not None:
@@ -942,7 +1039,7 @@ def update_user(
 @bank_route("/me/team/<user_id>/password-reset", methods=("POST",), summary="Reset member password")
 @validate_request(ResetMemberPasswordSchema)
 @handle_api_errors
-@require_bank_role(BANK_ADMIN_ROLE)
+@require_permission("A2C Participating Bank", "write")
 @rate_limit_per_user(limit=10, window=300)
 def reset_member_password(email: str, password: str):
 	"""Issue a fresh temporary password for a Bank Agent (forgotten-password path).

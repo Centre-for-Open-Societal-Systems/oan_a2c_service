@@ -22,3 +22,7 @@ oan_a2c.patches.migrate_must_change_password
 oan_a2c.patches.remove_legacy_auth_artifacts
 oan_a2c.patches.backfill_loan_application_creation_month
 oan_a2c.patches.backfill_registry_farmer_id
+oan_a2c.patches.dedupe_lead_credit_information
+oan_a2c.patches.consent_approved_at_otp_verify
+oan_a2c.patches.migrate_legacy_beneficiary360_to_composite
+oan_a2c.patches.bank_admins_without_bank_to_applicants

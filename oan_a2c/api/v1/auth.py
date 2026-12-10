@@ -8,12 +8,20 @@ def create_user_account(
 	phone_number: str,
 	role: str | None = None,
 	must_change_password: bool = False,
+	gender: str | None = None,
+	language: str | None = None,
 ):
 	"""Create a User with a password.
 
 	`must_change_password` marks the password as admin-issued and temporary: the
 	account authenticates but cannot open a session until the user rotates it
 	through oan_auth_service's POST /api/v1/auth/password/initial.
+
+	`gender` and `language` must already be valid Gender and Language names (a
+	Language code, see oan_a2c.api.auth._resolve_language).
+
+	Returns None, without creating anything, when the phone number belongs to
+	another account.
 	"""
 	if frappe.db.exists("User", email):
 		return frappe.get_doc("User", email)
@@ -34,6 +42,10 @@ def create_user_account(
 		"new_password": password,
 		"oan_must_change_password": 1 if must_change_password else 0,
 	}
+	if gender:
+		user_data["gender"] = gender
+	if language:
+		user_data["language"] = language
 	if role:
 		user_data["roles"] = [{"role": role}]
 

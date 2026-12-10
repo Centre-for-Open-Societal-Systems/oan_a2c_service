@@ -29,6 +29,7 @@ from frappe.query_builder.functions import Coalesce, Count, Sum
 from frappe.utils import getdate, now_datetime
 from pypika.functions import NullIf, Trim
 
+from oan_a2c.a2c_marketplace.farmer_identity import FILLED_PROFILE_FILTER
 from oan_a2c.a2c_marketplace.stages import get_stage_map
 
 SNAPSHOT = "A2C Dashboard Snapshot"
@@ -63,7 +64,6 @@ CONSENT_OUTCOME = {
 	"Approved": APPROVED,
 	"Draft": PENDING,
 	"Pending OTP": PENDING,
-	"OTP Verified": PENDING,
 	"Rejected": DECLINED,
 	"Failed": DECLINED,
 }
@@ -291,10 +291,15 @@ def _application_rows() -> list[dict]:
 
 def _farmer_rows() -> list[dict]:
 	"""Enrolled farmers per place, programme-wide and per bank they applied to."""
+	# Only profiles consent has filled: the empty one a farmer's first Fayda lookup
+	# creates (A2C-563) is not an enrolled farmer.
 	places = {
 		p.name: _place(p.region, p.woreda)
 		for p in frappe.get_all(
-			"A2C Farmer Profile", fields=["name", "region", "woreda"], ignore_permissions=True
+			"A2C Farmer Profile",
+			filters=FILLED_PROFILE_FILTER,
+			fields=["name", "region", "woreda"],
+			ignore_permissions=True,
 		)
 	}
 	counts: dict[tuple, int] = defaultdict(int)

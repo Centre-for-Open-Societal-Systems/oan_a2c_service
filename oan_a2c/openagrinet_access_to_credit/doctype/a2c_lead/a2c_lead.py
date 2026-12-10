@@ -2,6 +2,10 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
+	CONSENT_WITH_DATA,
+)
+
 
 class A2CLead(Document):
 	# Committed/terminal states are read-only via a normal save. Legitimate status
@@ -9,6 +13,9 @@ class A2CLead(Document):
 	# which bypasses before_save, so any before_save hit on these states is an
 	# unintended field edit and is rejected.
 	LOCKED_STATUSES = ("Processed", "Granted", "Rejected")
+	# From verification onward the lead's inputs are settled: no new credit information
+	# and no new consent request may be added to it (A2C-561).
+	VERIFIED_OR_LATER_STATUSES = ("Verified", *LOCKED_STATUSES)
 
 	def before_save(self):
 		if not self.is_new():
@@ -33,7 +40,7 @@ class A2CLead(Document):
 		"""
 		A lead may only become 'Verified' once both exist and are linked to it:
 		  - at least one A2C Credit Information, and
-		  - an A2C Consent Request with status 'Approved', and
+		  - an A2C Consent Request with status 'Approved' and the farmer's data fetched, and
 		  - an A2C Visit Schedule with status 'Completed'.
 		This guarantees credit info and an approved consent are in place before
 		verification, on every path (API, Desk, bulk edit).
@@ -41,7 +48,7 @@ class A2CLead(Document):
 		has_credit = frappe.db.exists("A2C Credit Information", {"lead": self.name})
 		has_approved_consent = frappe.db.exists(
 			"A2C Consent Request",
-			{"reference_doctype": "A2C Lead", "reference_name": self.name, "status": "Approved"},
+			{"reference_doctype": "A2C Lead", "reference_name": self.name, **CONSENT_WITH_DATA},
 		)
 		has_completed_visit = frappe.db.exists(
 			"A2C Visit Schedule", {"lead": self.name, "status": "Completed"}

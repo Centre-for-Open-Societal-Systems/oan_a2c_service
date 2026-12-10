@@ -2647,6 +2647,52 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AddLeadCreditInfoRequest'
+  /v1/leads/{id}/credit-info/{credit_info_id}:
+    patch:
+      summary: Edit a lead's credit information
+      tags:
+      - CRM - Leads & Field Ops
+      operationId: patch_v1_leads_id_credit-info_credit_info_id
+      x-legacy-rpc-method: oan_a2c.api.v1.leads.update_lead_credit_info
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Lead document id
+      - name: credit_info_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Credit Information document id
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/StandardSuccessResponse'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/LeadCreditInfoCreatedData'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '429': *id005
+        '500': *id006
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateLeadCreditInfoRequest'
   /v1/visit-schedules:
     get:
       summary: List scheduled visits
@@ -3703,11 +3749,169 @@ paths:
               $ref: '#/components/schemas/ResendOtpRequest'
   /v1/consent/requests:
     post:
-      summary: Submit a signed consent request
+      summary: Open a consent request (the farmer is sent an OTP)
+      description: Mirrors the Consent Manager's POST /consent-requests. A body with `consent_request` and no `fayda_id` is the older submit call and still fetches the farmer's data; new clients use POST /v1/consent/requests/{consentRequestId}/farmer-data.
       tags:
       - Consent Management
       operationId: post_v1_consent_requests
-      x-legacy-rpc-method: oan_a2c.api.v1.consent.consent.submit_consent
+      x-legacy-rpc-method: oan_a2c.api.v1.consent.consent.create_consent_request
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/StandardSuccessResponse'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/OtpRequestData'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '429': *id005
+        '500': *id006
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateConsentRequest'
+  /v1/consent/requests/{consentRequestId}:
+    get:
+      summary: Get a consent request and its next step
+      tags:
+      - Consent Management
+      operationId: get_v1_consent_requests_consentRequestId
+      x-legacy-rpc-method: oan_a2c.api.v1.consent.consent.get_consent_request
+      parameters:
+      - name: consentRequestId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Consent request id (A2C Consent Request name)
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/StandardSuccessResponse'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/ConsentRequestData'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '429': *id005
+        '500': *id006
+      security:
+      - BearerAuth: []
+  /v1/consent/requests/{consentRequestId}/verify-otp:
+    post:
+      summary: Verify the farmer's OTP, which approves the consent
+      description: Mirrors the Consent Manager's POST /consent-requests/{id}/verify-otp.
+      tags:
+      - Consent Management
+      operationId: post_v1_consent_requests_consentRequestId_verify_otp
+      x-legacy-rpc-method: oan_a2c.api.v1.consent.consent.verify_consent_otp
+      parameters:
+      - name: consentRequestId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Consent request id (A2C Consent Request name)
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/StandardSuccessResponse'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/OtpVerifyData'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '429': *id005
+        '500': *id006
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsentOtpVerifyRequest'
+  /v1/consent/requests/{consentRequestId}/resend-otp:
+    post:
+      summary: Resend the farmer's OTP
+      description: Mirrors the Consent Manager's POST /consent-requests/{id}/resend-otp.
+      tags:
+      - Consent Management
+      operationId: post_v1_consent_requests_consentRequestId_resend_otp
+      x-legacy-rpc-method: oan_a2c.api.v1.consent.consent.resend_consent_otp
+      parameters:
+      - name: consentRequestId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Consent request id (A2C Consent Request name)
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/StandardSuccessResponse'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/OtpRequestData'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '429': *id005
+        '500': *id006
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsentOtpResendRequest'
+  /v1/consent/requests/{consentRequestId}/farmer-data:
+    post:
+      summary: Fetch the farmer's registry data under the approved consent
+      description: Calls the Aggregation Layer beneficiary360 fetch with the granted consent and stores the data on the lead and farmer profile. Calling it again returns the stored result.
+      tags:
+      - Consent Management
+      operationId: post_v1_consent_requests_consentRequestId_farmer_data
+      x-legacy-rpc-method: oan_a2c.api.v1.consent.consent.fetch_consent_farmer_data
+      parameters:
+      - name: consentRequestId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Consent request id (A2C Consent Request name)
       responses:
         '200':
           description: Successful operation.
@@ -3733,7 +3937,49 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/SubmitConsentRequest'
+              $ref: '#/components/schemas/FetchConsentFarmerDataRequest'
+  /v1/consent/requests/{consentRequestId}/evidence:
+    post:
+      summary: Upload signed evidence for a pending consent request
+      description: Mirrors the Consent Manager's POST /consent-requests/{id}/evidence.
+      tags:
+      - Consent Management
+      operationId: post_v1_consent_requests_consentRequestId_evidence
+      x-legacy-rpc-method: oan_a2c.api.v1.consent.consent.upload_consent_evidence
+      parameters:
+      - name: consentRequestId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Consent request id (A2C Consent Request name)
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/StandardSuccessResponse'
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      additionalProperties: true
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '429': *id005
+        '500': *id006
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UploadEvidenceRequest'
   /v1/webhooks/consent-data:
     post:
       summary: Receive a consent decision
@@ -4143,6 +4389,7 @@ components:
           - PERMISSION_DENIED
           - BANK_NOT_ACTIVE
           - BANK_NOT_ONBOARDED
+          - NOT_OWN_FAYDA_ID
           - PASSWORD_CHANGE_REQUIRED
           - NOT_FOUND
           - RATE_LIMITED
@@ -4362,8 +4609,13 @@ components:
       type: object
       properties:
         full_name:
+          maxLength: 100
+          minLength: 2
           type: string
           nullable: true
+          description: "Person's name (A2C-566): letters from any script, spaces, hyphens,
+            apostrophes (' and ’) and full stops; must start with a letter; 2-100 characters
+            after trimming."
         phone_number:
           type: string
           nullable: true
@@ -4388,22 +4640,38 @@ components:
       type: object
       properties:
         bank_name:
+          description: Legal entity name. Trimmed before the length check; the trimmed
+            value is saved.
           maxLength: 140
           minLength: 2
           title: Bank Name
           type: string
-        bank_code:
+        brand_name:
+          description: Brand / display name. Trimmed before the length check; blank
+            is saved as empty.
           maxLength: 140
           minLength: 2
+          type: string
+          nullable: true
+        bank_code:
+          description: 'Required. Tax registration number (TIN): 9 to 10 digits (0-9), no spaces or special
+            characters; surrounding spaces trimmed, saved as entered. Invalid: 400 VALIDATION_ERROR with
+            details.bank_code "Tax registration number must be 9–10 digits, with no spaces or special
+            characters."; missing or blank: "Tax registration number is required."'
+          maxLength: 10
+          minLength: 9
+          pattern: ^[0-9]{9,10}$
           title: Bank Code
           type: string
         entity_type:
+          description: Trimmed before the length check; the trimmed value is saved.
           maxLength: 140
           minLength: 2
           title: Entity Type
           type: string
         registered_street:
-          maxLength: 255
+          description: Trimmed before the length check; the trimmed value is saved.
+          maxLength: 140
           minLength: 2
           title: Registered Street
           type: string
@@ -4430,19 +4698,28 @@ components:
           title: Registered Country
           type: string
         registered_postal_code:
+          description: 'Required. 4 to 6 digits (0-9), surrounding spaces trimmed. Invalid:
+            "Postal code must be 4–6 digits."; missing or blank: "Postal code is required."'
           maxLength: 6
           minLength: 4
           pattern: ^\d{4,6}$
           title: Registered Postal Code
           type: string
         registered_email:
+          description: Work email. Must equal the email of the caller's account (case
+            ignored), else 400 VALIDATION_ERROR with details.registered_email "Work email
+            must match your account email." The account's value is saved.
           type: string
           nullable: true
         registered_phone:
+          description: Phone number (E.164). Must equal the caller's account mobile number,
+            else 400 VALIDATION_ERROR with details.registered_phone "Phone number must match
+            your account phone number."
           title: Registered Phone
           type: string
         website:
-          maxLength: 255
+          description: Trimmed before the length check; the trimmed value is saved.
+          maxLength: 140
           pattern: ^(https?:\/\/)?(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{2,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)$
           type: string
           nullable: true
@@ -4459,21 +4736,50 @@ components:
     UpdateBankProfileRequest:
       type: object
       properties:
+        bank_code:
+          description: 'Left out means unchanged. Tax registration number (TIN): 9 to 10 digits (0-9),
+            no spaces or special characters; surrounding spaces trimmed, saved as entered. Invalid: 400
+            VALIDATION_ERROR with details.bank_code "Tax registration number must be 9–10 digits, with
+            no spaces or special characters."; blank: "Tax registration number is required." A TIN already
+            used by another bank: "This registration number is already in use."'
+          maxLength: 10
+          minLength: 9
+          pattern: ^[0-9]{9,10}$
+          type: string
+          nullable: true
         bank_name:
+          description: Legal entity name. Left out means unchanged; blank is refused.
+            Trimmed before the length check.
           maxLength: 140
+          minLength: 2
           type: string
           nullable: true
         brand_name:
+          description: Trimmed before the length check; the trimmed value is saved.
+            Blank clears the field.
           maxLength: 140
+          minLength: 2
+          type: string
+          nullable: true
+        entity_type:
+          description: Left out means unchanged; blank is refused. Trimmed before the
+            length check.
+          maxLength: 140
+          minLength: 2
           type: string
           nullable: true
         website:
-          maxLength: 255
+          description: Trimmed before the length check; the trimmed value is saved.
+            Blank clears the field.
+          maxLength: 140
           pattern: ^(https?:\/\/)?(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{2,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)$
           type: string
           nullable: true
         registered_street:
-          maxLength: 255
+          description: Left out means unchanged; blank is refused. Trimmed before the
+            length check.
+          maxLength: 140
+          minLength: 2
           type: string
           nullable: true
         registered_kebele_village:
@@ -4497,6 +4803,8 @@ components:
           type: string
           nullable: true
         registered_postal_code:
+          description: 'Left out means unchanged. 4 to 6 digits (0-9), surrounding spaces
+            trimmed. Invalid: "Postal code must be 4–6 digits."; blank: "Postal code is required."'
           maxLength: 6
           minLength: 4
           pattern: ^\d{4,6}$
@@ -4531,7 +4839,9 @@ components:
           title: Filename
           type: string
         filedata:
-          maxLength: 15000000
+          description: Base64 of the PDF. The PDF may be at most 10 MB (10485760 bytes);
+            a larger one is refused with 400 "The file is too large. Please upload a PDF
+            smaller than 10 MB."
           minLength: 10
           title: Filedata
           type: string
@@ -4548,7 +4858,7 @@ components:
           title: Filename
           type: string
         filedata:
-          maxLength: 7000000
+          description: Base64 of the image. The image may be at most 5 MB (5242880 bytes).
           minLength: 10
           title: Filedata
           type: string
@@ -4586,10 +4896,13 @@ components:
           type: string
           nullable: true
         full_name:
-          maxLength: 140
+          maxLength: 100
           minLength: 2
           title: Full Name
           type: string
+          description: "Person's name (A2C-566): letters from any script, spaces, hyphens,
+            apostrophes (' and ’) and full stops; must start with a letter; 2-100 characters
+            after trimming."
         role:
           default: A2C Bank Agent
           maxLength: 140
@@ -4601,17 +4914,42 @@ components:
           minLength: 8
           title: Password
           type: string
+        phone_number:
+          type: string
+          description: Mobile number with dial code, e.g. +251911000000 (A2C-565). Must
+            not belong to another account.
+        gender:
+          enum:
+          - Male
+          - Female
+          - Other
+          - Transgender
+          - Genderqueer
+          - Non-Conforming
+          - Prefer not to say
+          type: string
+        language:
+          type: string
+          description: Language code (e.g. en, am), native name or English name, as on
+            the profile update.
       required:
       - email
       - full_name
       - password
+      - phone_number
+      - gender
+      - language
     UpdateTeamMemberRequest:
       type: object
       properties:
         full_name:
-          maxLength: 140
+          maxLength: 100
+          minLength: 2
           type: string
           nullable: true
+          description: "Person's name (A2C-566): letters from any script, spaces, hyphens,
+            apostrophes (' and ’) and full stops; must start with a letter; 2-100 characters
+            after trimming."
         role:
           maxLength: 140
           type: string
@@ -4673,6 +5011,22 @@ components:
         product_meta:
           items:
             $ref: '#/components/schemas/ProductMetaSchema'
+          type: array
+          nullable: true
+        categories:
+          items:
+            maxLength: 140
+            minLength: 1
+            type: string
+          description: 'Loan Type: A2C Term Category ids. Required, at least one.'
+          type: array
+          nullable: true
+        tags:
+          items:
+            maxLength: 140
+            minLength: 1
+            type: string
+          description: A2C Term Tag ids.
           type: array
           nullable: true
         products:
@@ -4746,6 +5100,7 @@ components:
             type: string
           title: Term Ids
           type: array
+          minItems: 1
       required:
       - term_ids
     SetProductTagsRequest:
@@ -4993,6 +5348,30 @@ components:
       - loan_amount
       - purpose_message
       - loan_product
+    UpdateLeadCreditInfoRequest:
+      type: object
+      properties:
+        loan_type:
+          type: string
+          maxLength: 140
+          nullable: true
+        loan_amount:
+          type: number
+          maximum: 999999999999.0
+          minimum: 0
+          exclusiveMinimum: true
+          nullable: true
+        purpose_message:
+          type: string
+          maxLength: 2000
+          minLength: 1
+          nullable: true
+        loan_product:
+          type: string
+          maxLength: 140
+          minLength: 1
+          nullable: true
+      description: Send only the fields to change; at least one is required.
     ScheduleVisitRequest:
       type: object
       properties:
@@ -5154,6 +5533,25 @@ components:
         idempotency_key:
           type: string
           nullable: true
+        consent_type:
+          type: string
+          enum:
+          - specific
+          - baseline
+          nullable: true
+        consent_reason_id:
+          type: integer
+          nullable: true
+        validity_months:
+          type: integer
+          minimum: 1
+          maximum: 120
+          nullable: true
+        allowed_data_field_ids:
+          type: array
+          items:
+            type: integer
+          nullable: true
       required:
       - fayda_id
     VerifyOtpRequest:
@@ -5222,6 +5620,64 @@ components:
           nullable: true
       required:
       - consent_request
+    CreateConsentRequest:
+      oneOf:
+      - $ref: '#/components/schemas/RequestOtpRequest'
+      - $ref: '#/components/schemas/SubmitConsentRequest'
+      description: '`fayda_id` opens a consent request. `consent_request` without `fayda_id`
+        is the older submit call, kept for existing clients.'
+    ConsentOtpVerifyRequest:
+      type: object
+      properties:
+        lead_id:
+          type: string
+          nullable: true
+        otp_code:
+          minLength: 1
+          title: Otp Code
+          type: string
+      required:
+      - otp_code
+    ConsentOtpResendRequest:
+      type: object
+      properties:
+        lead_id:
+          type: string
+          nullable: true
+    UploadEvidenceRequest:
+      type: object
+      properties:
+        lead_id:
+          type: string
+          nullable: true
+        filename:
+          type: string
+          minLength: 1
+        content_base64:
+          type: string
+          minLength: 1
+        kind:
+          type: string
+          default: signed_form
+      required:
+      - filename
+      - content_base64
+    FetchConsentFarmerDataRequest:
+      type: object
+      properties:
+        lead_id:
+          type: string
+          nullable: true
+        consent_type:
+          type: string
+          nullable: true
+        consent_form_filename:
+          type: string
+          nullable: true
+        consent_form_base64:
+          type: string
+          nullable: true
+          description: Optional signed consent form, a base64 PDF of at most 10 MB.
     ReceiveConsentDataRequest:
       type: object
       properties:
@@ -6448,26 +6904,8 @@ components:
           type: string
         last_name:
           type: string
-        region:
-          type: string
-          nullable: true
-        woreda:
-          type: string
-          nullable: true
-        kebele:
-          type: string
-          nullable: true
-        language:
-          type: string
-          nullable: true
         phone_number:
           type: string
-        id_type:
-          type: string
-          nullable: true
-        id_number:
-          type: string
-          nullable: true
         farmer_id:
           type: string
           nullable: true
@@ -6505,64 +6943,6 @@ components:
         creation:
           type: string
           format: date-time
-        date_of_birth:
-          type: string
-          format: date
-          nullable: true
-        gender:
-          type: string
-          nullable: true
-        marital_status:
-          type: string
-          nullable: true
-        size_of_family:
-          type: integer
-          nullable: true
-        number_of_children:
-          type: integer
-          nullable: true
-        no_of_females_family:
-          type: integer
-          nullable: true
-        no_of_males_family:
-          type: integer
-          nullable: true
-        source_of_income:
-          type: string
-          nullable: true
-        education_level:
-          type: string
-          nullable: true
-        family_member_owns_land_independently:
-          type: boolean
-          nullable: true
-        total_farmland_size_as_landowner:
-          type: number
-          nullable: true
-        total_farmland_size_as_crop_sharing:
-          type: number
-          nullable: true
-        total_farmland_size_as_rented:
-          type: number
-          nullable: true
-        farmland_size_hectares:
-          type: number
-          nullable: true
-        land_ownership_status:
-          type: string
-          nullable: true
-        soil_fertility_minerals:
-          type: string
-          nullable: true
-        moisture_levels:
-          type: string
-          nullable: true
-        certification_id:
-          type: string
-          nullable: true
-        certification_photo_url:
-          type: string
-          nullable: true
         supporting_documents:
           type: array
           description: Files uploaded under the application, same items as get_supporting_documents.
@@ -6700,64 +7080,155 @@ components:
           type: integer
         name:
           type: string
-        code:
+        data_controller:
           type: string
+        allowed_purposes:
+          type: array
+          items:
+            type: string
+        max_validity_duration:
+          type: string
+          nullable: true
       required:
       - id
       - name
-      - code
+      - data_controller
     OtpRequestData:
       type: object
       properties:
+        consent_request:
+          type: string
         transaction_id:
           type: string
-        masked_mobile:
+          description: The Consent Manager's consent request id.
+        masked_phone:
           type: string
           nullable: true
-        masked_email:
+        otp_expires_at:
           type: string
-          nullable: true
-        identifier_type:
-          type: string
-          nullable: true
-        identifier_source:
-          type: string
+          format: date-time
           nullable: true
       required:
+      - consent_request
       - transaction_id
     OtpVerifyData:
       type: object
       properties:
-        transaction_id:
-          type: string
-        masked_mobile:
+        lead_id:
           type: string
           nullable: true
-        verified_at:
+        consent_request:
           type: string
-          format: date-time
+        transaction_id:
+          type: string
+        openg2p_consent_id:
+          type: string
+        status:
+          type: string
+          example: Approved
+        validity_from:
+          type: string
+          format: date
+          nullable: true
+        validity_to:
+          type: string
+          format: date
+          nullable: true
       required:
-      - transaction_id
-      - verified_at
+      - consent_request
+      - openg2p_consent_id
+      - status
     ConsentSubmitData:
       type: object
       properties:
-        consent_id:
-          type: integer
-        status:
-          type: string
-        auto_approved:
-          type: boolean
-        auto_approval_failed:
-          type: boolean
-        auto_approve_method:
+        lead_id:
           type: string
           nullable: true
-        error_details:
+        consent_request:
+          type: string
+        status:
+          type: string
+          example: Approved
+        openg2p_consent_id:
+          type: string
+        consent_receipt:
+          type: string
+          nullable: true
+        data_fetched_at:
+          type: string
+          format: date-time
+        farmer_preview:
+          type: object
+          properties:
+            given_name:
+              type: string
+            family_name:
+              type: string
+            email:
+              type: string
+            phone_no:
+              type: array
+              items:
+                type: string
+      required:
+      - consent_request
+      - status
+      - data_fetched_at
+    ConsentRequestData:
+      type: object
+      properties:
+        consent_request:
+          type: string
+        status:
+          type: string
+          enum:
+          - Draft
+          - Pending OTP
+          - Approved
+          - Rejected
+          - Failed
+        next_step:
+          type: string
+          nullable: true
+          enum:
+          - verify_otp
+          - fetch_farmer_data
+          - null
+          description: What the client calls next; null once the flow is complete or has ended.
+        lead_id:
+          type: string
+          nullable: true
+        purpose:
+          type: string
+          nullable: true
+        data_scopes:
+          type: array
+          items:
+            type: string
+        openg2p_consent_id:
+          type: string
+          nullable: true
+        validity_from:
+          type: string
+          format: date
+          nullable: true
+        validity_to:
+          type: string
+          format: date
+          nullable: true
+        otp_verified_at:
+          type: string
+          format: date-time
+          nullable: true
+        data_fetched_at:
+          type: string
+          format: date-time
+          nullable: true
+        consent_receipt:
           type: string
           nullable: true
       required:
-      - consent_id
+      - consent_request
       - status
     ConsentWebhookAckData:
       type: object
@@ -6959,11 +7430,28 @@ components:
             $ref: '#/components/schemas/ProductMetaSchema'
           type: array
           nullable: true
+        categories:
+          items:
+            maxLength: 140
+            minLength: 1
+            type: string
+          description: 'Loan Type: A2C Term Category ids. Required, at least one.'
+          type: array
+          minItems: 1
+        tags:
+          items:
+            maxLength: 140
+            minLength: 1
+            type: string
+          description: A2C Term Tag ids.
+          type: array
+          nullable: true
       required:
       - product_name
       - min_interest_rate
       - max_amount
       - tenure_months
+      - categories
   responses:
     400ValidationError:
       description: Request failed validation.

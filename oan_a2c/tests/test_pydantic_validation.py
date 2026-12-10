@@ -101,8 +101,19 @@ class TestPydanticValidation(unittest.TestCase):
 			min_amount=1000.0,
 			max_amount=50000.0,
 			tenure_months=12,
+			categories=["crop-loan"],
 		)
 		self.assertEqual(valid.product_name, "Test Loan")
+
+		# A2C-570: Loan Type (categories) is mandatory
+		with self.assertRaises(ValidationError) as ctx:
+			CreateProductSchema(
+				product_name="Test Loan",
+				min_interest_rate=5.0,
+				max_amount=5000.0,
+				tenure_months=12,
+			)
+		self.assertIn("Loan Type is required", str(ctx.exception))
 
 		# Negative interest rate
 		with self.assertRaises(ValidationError) as ctx:
@@ -201,7 +212,7 @@ class TestPydanticValidation(unittest.TestCase):
 		with self.assertRaises(ValidationError) as ctx:
 			RegisterBankSchema(
 				bank_name="Test Bank",
-				bank_code="TB01",
+				bank_code="0012345678",
 				entity_type="X",
 				registered_street="Street 1",
 				registered_region="Addis",

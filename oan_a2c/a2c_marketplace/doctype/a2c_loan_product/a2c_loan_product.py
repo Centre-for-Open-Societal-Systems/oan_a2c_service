@@ -7,14 +7,13 @@ from oan_auth_service.api.v1.notifications import notify_users
 
 from oan_a2c.a2c_marketplace.lookups import refresh_product_lookups
 from oan_a2c.a2c_marketplace.permissions import get_bank_members
-from oan_a2c.a2c_marketplace.roles import ADMIN_ROLE, BANK_ADMIN_ROLE, BANK_ROLES
 
 
 class A2CLoanProduct(Document):
 	def after_insert(self):
 		"""Notify Bank Admins that a new (Pending Approval) product needs activation."""
 		notify_users(
-			get_bank_members(self.bank, roles=[BANK_ADMIN_ROLE]),
+			get_bank_members(self.bank, permission=("A2C Loan Product", "delete")),
 			subject="New loan product created",
 			message=f"New loan product created: {self.product_name} ({self.bank})",
 			doctype="A2C Loan Product",
@@ -63,10 +62,8 @@ class A2CLoanProduct(Document):
 	)
 
 	def before_save(self):
-		user_roles = frappe.get_roles()
-		is_bank_admin = (
-			BANK_ADMIN_ROLE in user_roles or ADMIN_ROLE in user_roles or "System Manager" in user_roles
-		)
+		# `delete` marks who may approve a product without review (Bank Admin and up).
+		is_bank_admin = frappe.has_permission("A2C Loan Product", "delete")
 
 		if self.is_new():
 			if is_bank_admin:
@@ -144,7 +141,7 @@ class A2CLoanProduct(Document):
 					msg += f". Reason: {reason}"
 
 				notify_users(
-					get_bank_members(self.bank, roles=BANK_ROLES),
+					get_bank_members(self.bank, permission=("A2C Participating Bank", "read")),
 					subject=f"Loan product {self.product_name} is now {self.status}",
 					message=msg,
 					doctype="A2C Loan Product",

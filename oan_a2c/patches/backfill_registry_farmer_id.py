@@ -1,8 +1,8 @@
 """Store the shared farmer-registry id (`FR-...`) as `farmer_id` on existing records.
 
 The consent webhook used to keep the registry record id (a UUID or a plain number) as
-`farmer_id`. It now keeps the `FR-` id carried in the stored beneficiary360 record, so
-rows captured before that change are rewritten from their own `farmer_data_json`.
+`farmer_id`. It now keeps the `FR-` id carried in the stored beneficiary360 / composite record,
+so rows captured before that change are rewritten from their own `farmer_data_json`.
 
 Idempotent: rows already holding an `FR-` id, and rows whose record carries none, are
 left alone.
@@ -15,6 +15,23 @@ import frappe
 from oan_a2c.api.v1.consent.bene360 import extract_farmer_id
 
 DOCTYPES = ("A2C Farmer Profile", "A2C Loan Application")
+
+
+def _legacy_farmer_id(record) -> str | None:
+	"""Fallback for pre-composite beneficiary360 rows if this patch runs before migration."""
+	for registry in (record or {}).get("registries") or []:
+		code = registry.get("registryCode")
+		for reg in registry.get("registers") or []:
+			attrs = reg.get("attributes") or {}
+			if code == "FARMER_REGISTRY":
+				val = (attrs.get("farmer_personal_details") or {}).get("farmer_id")
+			elif code == "CROPSOWN_REGISTRY":
+				val = ((attrs.get("crop_sown_details") or {}).get("farmer_info") or {}).get("farmer_id")
+			else:
+				val = None
+			if val not in (None, "", False):
+				return str(val)
+	return None
 
 
 def execute():
@@ -35,6 +52,8 @@ def execute():
 					record = json.loads(record)
 				except ValueError:
 					continue
-			farmer_id = extract_farmer_id(record)
+			if not isinstance(record, dict):
+				continue
+			farmer_id = extract_farmer_id(record) or _legacy_farmer_id(record)
 			if farmer_id:
 				frappe.db.set_value(doctype, row.name, "farmer_id", farmer_id, update_modified=False)

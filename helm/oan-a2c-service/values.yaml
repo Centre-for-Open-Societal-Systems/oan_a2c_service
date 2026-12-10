@@ -74,7 +74,7 @@ iamServices:
 openg2pSettings:
   keycloak_url: "https://keycloak.{{ .Values.global.baseDomain }}"
   consent_manager_url: "https://consent-manager.{{ .Values.global.baseDomain }}"
-  aggregation_url: "https://aggregation.{{ .Values.global.baseDomain }}"
+  composite_url: "https://agri-composite.{{ .Values.global.baseDomain }}"
   agent_api_url: "https://staff-farmer.{{ .Values.global.baseDomain }}"
   # Must equal the partner_id claim of the partner token.
   partner_id: a2c_service
@@ -137,7 +137,7 @@ frappe:
       jwt_private_keys:
         v1: keys/jwt_v1.pem
       jwt_self_registerable_roles:
-      - A2C Bank Admin
+      - A2C Bank Applicant
       - A2C Farmer
     secretValues:
       # generate_consent_receipt signs consent receipts with it and throws without it.

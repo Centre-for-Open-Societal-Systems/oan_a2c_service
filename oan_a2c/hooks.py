@@ -301,6 +301,8 @@ before_request = ["oan_a2c.api.router.ensure_routes_registered"]
 # user type to every access token.
 on_user_profile = ["oan_a2c.api.auth.on_user_profile"]
 on_access_token_claims = ["oan_a2c.api.auth.access_token_claims"]
+# Applies the A2C full-name rule to self-registration (A2C-566).
+on_user_registered = ["oan_a2c.api.auth.on_user_registered"]
 
 # Scopes oan_auth_service's /v1/admin/* endpoints (users, roles, permissions) to the roles and
 # doctypes named "A2C" or "A2C <...>". Without it those endpoints answer 400.

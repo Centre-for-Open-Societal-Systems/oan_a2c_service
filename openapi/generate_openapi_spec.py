@@ -825,13 +825,7 @@ full_profile_props = {
 	"lead_id": S(),
 	"first_name": S(),
 	"last_name": S(),
-	"region": S(nullable=True),
-	"woreda": S(nullable=True),
-	"kebele": S(nullable=True),
-	"language": S(nullable=True),
 	"phone_number": S(),
-	"id_type": S(nullable=True),
-	"id_number": S(nullable=True),
 	"farmer_id": S(nullable=True),
 	"consent_id": S(nullable=True),
 	"loan_type": S(nullable=True),
@@ -847,25 +841,6 @@ full_profile_props = {
 	"current_step": I(),
 	"loan_officer": S(nullable=True),
 	"creation": S(format="date-time"),
-	"date_of_birth": S(format="date", nullable=True),
-	"gender": S(nullable=True),
-	"marital_status": S(nullable=True),
-	"size_of_family": I(nullable=True),
-	"number_of_children": I(nullable=True),
-	"no_of_females_family": I(nullable=True),
-	"no_of_males_family": I(nullable=True),
-	"source_of_income": S(nullable=True),
-	"education_level": S(nullable=True),
-	"family_member_owns_land_independently": B(nullable=True),
-	"total_farmland_size_as_landowner": N(nullable=True),
-	"total_farmland_size_as_crop_sharing": N(nullable=True),
-	"total_farmland_size_as_rented": N(nullable=True),
-	"farmland_size_hectares": N(nullable=True),
-	"land_ownership_status": S(nullable=True),
-	"soil_fertility_minerals": S(nullable=True),
-	"moisture_levels": S(nullable=True),
-	"certification_id": S(nullable=True),
-	"certification_photo_url": S(nullable=True),
 }
 data(
 	"LoanApplicationFullProfileData",
@@ -1195,6 +1170,50 @@ REQ["UpdateProfileRequest"] = adapt_request_schema("UpdateProfileSchema")
 
 REQ["RegisterBankRequest"] = adapt_request_schema("RegisterBankSchema")
 REQ["UpdateBankProfileRequest"] = adapt_request_schema("UpdateBankProfileSchema")
+
+# A2C-596: the messages the bank profile rules return (a2c_marketplace/bank_profile.py).
+# Added here because the original-spec snapshot predates them.
+_POSTAL_CODE_RULE = (
+	f'4 to 6 digits (0-9), surrounding spaces trimmed. Invalid: "Postal code must be 4{chr(0x2013)}6 digits."'
+)
+REQ["RegisterBankRequest"]["properties"]["registered_postal_code"]["description"] = (
+	f'Required. {_POSTAL_CODE_RULE}; missing or blank: "Postal code is required."'
+)
+REQ["UpdateBankProfileRequest"]["properties"]["registered_postal_code"]["description"] = (
+	f'Left out means unchanged. {_POSTAL_CODE_RULE}; blank: "Postal code is required."'
+)
+# A2C-597: the tax registration number (bank_code) rule. Set in full because the
+# snapshot has the old 2-140 limits and no bank_code on the profile update at all.
+_TIN_RULE = (
+	"Tax registration number (TIN): 9 to 10 digits (0-9), no spaces or special characters; "
+	"surrounding spaces trimmed, saved as entered. Invalid: 400 VALIDATION_ERROR with "
+	f'details.bank_code "Tax registration number must be 9{chr(0x2013)}10 digits, with no '
+	'spaces or special characters."'
+)
+_TIN_SCHEMA = {"type": "string", "minLength": 9, "maxLength": 10, "pattern": "^[0-9]{9,10}$"}
+REQ["RegisterBankRequest"]["properties"]["bank_code"] = {
+	**_TIN_SCHEMA,
+	"title": "Bank Code",
+	"description": f'Required. {_TIN_RULE}; missing or blank: "Tax registration number is required."',
+}
+_TIN_UPDATE_DESCRIPTION = (
+	f'Left out means unchanged. {_TIN_RULE}; blank: "Tax registration number is required." '
+	'A TIN already used by another bank: "This registration number is already in use."'
+)
+REQ["UpdateBankProfileRequest"]["properties"] = {
+	"bank_code": {**_TIN_SCHEMA, "nullable": True, "description": _TIN_UPDATE_DESCRIPTION},
+	**REQ["UpdateBankProfileRequest"]["properties"],
+}
+REQ["RegisterBankRequest"]["properties"]["registered_email"]["description"] = (
+	"Work email. Must equal the email of the caller's account (case ignored), else 400 "
+	'VALIDATION_ERROR with details.registered_email "Work email must match your account '
+	"email.\" The account's value is saved."
+)
+REQ["RegisterBankRequest"]["properties"]["registered_phone"]["description"] = (
+	"Phone number (E.164). Must equal the caller's account mobile number, else 400 "
+	'VALIDATION_ERROR with details.registered_phone "Phone number must match your account '
+	'phone number."'
+)
 REQ["UpdateBankStatusRequest"] = adapt_request_schema("UpdateBankStatusSchema", strip_fields=["bank_code"])
 REQ["UploadKycRequest"] = adapt_request_schema("UploadKycSchema")
 REQ["UploadImageRequest"] = adapt_request_schema("UploadImageSchema")
@@ -1204,10 +1223,34 @@ REQ["UpdateTeamMemberRequest"] = adapt_request_schema("UpdateUserSchema", strip_
 REQ["ResetMemberPasswordRequest"] = adapt_request_schema("ResetMemberPasswordSchema", strip_fields=["email"])
 
 REQ["CreateProductRequest"] = adapt_request_schema("CreateProductSchema")
+
+
+# A2C-570: Loan Type (categories, at least one) and tags are sent with the product.
+# Added here because the original-spec snapshot predates these fields.
+def _product_term_props():
+	return {
+		"categories": ARR(
+			S(maxLength=140, minLength=1),
+			description="Loan Type: A2C Term Category ids. Required, at least one.",
+			nullable=True,
+		),
+		"tags": ARR(S(maxLength=140, minLength=1), description="A2C Term Tag ids.", nullable=True),
+	}
+
+
+REQ["CreateProductRequest"]["properties"].update(_product_term_props())
+SUBSCHEMAS["SingleProductSchema"]["properties"].update(_product_term_props())
+SUBSCHEMAS["SingleProductSchema"]["properties"]["categories"].pop("nullable")
+SUBSCHEMAS["SingleProductSchema"]["properties"]["categories"]["minItems"] = 1
+SUBSCHEMAS["SingleProductSchema"]["required"].append("categories")
 REQ["UpdateProductRequest"] = adapt_request_schema("UpdateProductSchema", strip_fields=["product_id"])
 REQ["SetProductStatusRequest"] = adapt_request_schema("SetProductStatusSchema", strip_fields=["product_id"])
 REQ["SetProductCategoriesRequest"] = adapt_request_schema("SetTermsSchema", strip_fields=["product_id"])
 REQ["SetProductTagsRequest"] = adapt_request_schema("SetTermsSchema", strip_fields=["product_id"])
+# A2C-570: the Loan Type cannot be cleared on edit either (tags can). Copy first:
+# both requests come from SetTermsSchema and may share the property dict.
+_category_ids = REQ["SetProductCategoriesRequest"]["properties"]["term_ids"]
+REQ["SetProductCategoriesRequest"]["properties"]["term_ids"] = {**_category_ids, "minItems": 1}
 REQ["SetProductAttributesRequest"] = adapt_request_schema("SetAttributesSchema", strip_fields=["product_id"])
 REQ["CreateCategoryRequest"] = adapt_request_schema("CreateCategorySchema")
 REQ["CreateTagRequest"] = adapt_request_schema("CreateTagSchema")
@@ -1249,6 +1292,16 @@ REQ["UpdateLeadStatusRequest"] = adapt_request_schema("UpdateLeadStatusSchema", 
 REQ["AssignLeadRequest"] = adapt_request_schema("AssignLeadSchema", strip_fields=["lead_id"])
 REQ["AddLeadCommentRequest"] = adapt_request_schema("AddLeadCommentSchema", strip_fields=["lead_id"])
 REQ["AddLeadCreditInfoRequest"] = adapt_request_schema("AddLeadCreditInfoSchema", strip_fields=["lead_id"])
+# Written out rather than adapted: UpdateLeadCreditInfoSchema post-dates docs/openapi.json.
+REQ["UpdateLeadCreditInfoRequest"] = OBJ(
+	{
+		"loan_type": S(maxLength=140, nullable=True),
+		"loan_amount": N(maximum=999999999999.0, minimum=0, exclusiveMinimum=True, nullable=True),
+		"purpose_message": S(maxLength=2000, minLength=1, nullable=True),
+		"loan_product": S(maxLength=140, minLength=1, nullable=True),
+	},
+	description="Send only the fields to change; at least one is required.",
+)
 REQ["ScheduleVisitRequest"] = adapt_request_schema("ScheduleVisitSchema")
 REQ["UpdateVisitStatusRequest"] = adapt_request_schema(
 	"UpdateVisitScheduleStatusSchema", strip_fields=["schedule_id"]
@@ -2248,6 +2301,17 @@ ROUTES = [
 		legacy="oan_a2c.api.v1.leads.add_lead_credit_info",
 	),
 	R(
+		"patch",
+		"/v1/leads/{id}/credit-info/{credit_info_id}",
+		"Edit a lead's credit information",
+		"CRM - Leads & Field Ops",
+		"bearer",
+		"UpdateLeadCreditInfoRequest",
+		response="LeadCreditInfoCreatedData",
+		path_params=[("id", "Lead document id"), ("credit_info_id", "Credit Information document id")],
+		legacy="oan_a2c.api.v1.leads.update_lead_credit_info",
+	),
+	R(
 		"get",
 		"/v1/visit-schedules",
 		"List scheduled visits",
@@ -2776,6 +2840,7 @@ components_schemas = {
 					"PERMISSION_DENIED",
 					"BANK_NOT_ACTIVE",
 					"BANK_NOT_ONBOARDED",
+					"NOT_OWN_FAYDA_ID",
 					"PASSWORD_CHANGE_REQUIRED",
 					"NOT_FOUND",
 					"RATE_LIMITED",

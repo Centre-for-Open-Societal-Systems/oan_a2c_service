@@ -3,6 +3,7 @@ from typing import Annotated, Any, Optional
 from typing import Any as DummyAny
 
 import frappe
+from frappe.utils import now_datetime
 from pydantic import BaseModel, Field, ValidationError
 
 from oan_a2c.api.utils import (
@@ -152,6 +153,10 @@ def process_consent_data(data, consent_doc_name, consent_request_id):
 		# overwrite the previously captured blob with "{}".
 		if validated.selected_data is not None:
 			updates_dict["raw_consent_data"] = raw_consent_data_str
+			# A pushed record is the farmer's data arriving under the consent, same as
+			# submit_consent fetching it. Keep the first time it arrived.
+			if not frappe.db.get_value("A2C Consent Request", consent_doc_name, "data_fetched_at"):
+				updates_dict["data_fetched_at"] = now_datetime()
 
 		if updates_dict:
 			frappe.db.set_value("A2C Consent Request", consent_doc_name, updates_dict)
@@ -160,8 +165,9 @@ def process_consent_data(data, consent_doc_name, consent_request_id):
 		# Both `farmer` and its `id` are required by the schema, so this is always a
 		# populated block by the time validation has passed.
 		farmer_data = validated.farmer
-		# selected_data is the Aggregation Layer's beneficiary360 record.
-		profile_fields = extract_profile_fields(raw_selected_data)
+		# selected_data is the composite's farmer-profile message; absent on a status-only redelivery.
+		has_data = validated.selected_data is not None
+		profile_fields = extract_profile_fields(raw_selected_data) if has_data else {}
 		if not profile_fields.get("first_name"):
 			name_parts = (farmer_data.name or "").split(" ")
 			profile_fields["first_name"] = name_parts[0]
@@ -179,12 +185,14 @@ def process_consent_data(data, consent_doc_name, consent_request_id):
 		updates = {
 			**profile_fields,
 			# The shared farmer-registry id (FR-...); the webhook's own id is the registry
-			# record id, kept only when the beneficiary360 record carries no farmer id.
-			"farmer_id": extract_farmer_id(raw_selected_data) or farmer_data.id,
+			# record id, kept only on a status-only redelivery that carries no record.
+			"farmer_id": (extract_farmer_id(raw_selected_data) or farmer_data.id)
+			if has_data
+			else farmer_data.id,
 			"consent_id": consent_doc_name,
 			# None on a status-only redelivery, which the loop below skips, so the
 			# blob captured by an earlier delivery survives.
-			"farmer_data_json": raw_consent_data_str if validated.selected_data is not None else None,
+			"farmer_data_json": raw_consent_data_str if has_data else None,
 		}
 		if not updates.get("id_number") and consent_doc.farmer_fayda_id:
 			updates["id_type"] = "uid"

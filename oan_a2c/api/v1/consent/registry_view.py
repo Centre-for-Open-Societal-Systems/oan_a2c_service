@@ -1,6 +1,6 @@
-"""Turn a stored Aggregation Layer beneficiary360 record into a generic display view.
+"""Turn the stored composite farmer-profile message into a generic display view.
 
-The record (see bene360.py for its shape) is kept as it arrived in `farmer_data_json` /
+The message (see bene360.py for its shape) is kept as it arrived in `farmer_data_json` /
 `raw_consent_data`. This module walks it without knowing any scope or field name, so a
 scope the Aggregation Layer starts returning shows up on every screen with no code change:
 
@@ -142,37 +142,30 @@ def _register_view(register):
 	}
 
 
-def build_registry_view(record) -> dict:
-	"""The display view of a beneficiary360 record (dict or JSON string). Never raises: a
-	missing or unreadable record gives an empty view."""
-	if isinstance(record, str):
-		try:
-			record = json.loads(record)
-		except ValueError:
-			record = None
-	if not isinstance(record, dict):
+def build_registry_view(message) -> dict:
+	"""The display view of the stored composite message (dict or JSON string); empty before any data is fetched."""
+	if not message:
 		return {"registries": [], "warnings": []}
-
-	registries = []
-	for registry in record.get("registries") or []:
-		registers = [
-			view
-			for view in (_register_view(r) for r in registry.get("registers") or [])
-			if view["sections"] or view["tables"]
-		]
-		if registers:
-			code = registry.get("registryCode") or ""
-			registries.append(
-				{
-					"code": code,
-					"title": registry.get("registryName") or _humanize(code),
-					"registers": registers,
-				}
-			)
-
+	if isinstance(message, str):
+		message = json.loads(message)
+	data = message["data"]
+	records = {
+		"farmer": [data["farmer"]["record"]],
+		"crops": data.get("crops", {}).get("records", []),
+		"livestock": data.get("livestock", {}).get("records", []),
+	}
+	registries = [
+		{
+			"code": source,
+			"title": _humanize(source),
+			"registers": [_register_view({"registerMnemonic": source, "attributes": r}) for r in rows],
+		}
+		for source, rows in records.items()
+		if rows
+	]
 	warnings = [
-		{"system": w.get("system"), "code": w.get("code"), "message": w.get("message")}
-		for w in (record.get("meta") or {}).get("warnings") or []
-		if isinstance(w, dict)
+		{"system": source, "code": info["status"], "message": info.get("message")}
+		for source, info in message["sources"].items()
+		if info["status"] != "ok"
 	]
 	return {"registries": registries, "warnings": warnings}
