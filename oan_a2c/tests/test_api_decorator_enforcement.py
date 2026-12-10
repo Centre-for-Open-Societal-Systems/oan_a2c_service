@@ -1,8 +1,11 @@
 import ast
+import importlib
 import os
 import unittest
 
-from oan_a2c.api.router import get_routes_spec
+from oan_auth_service.api import router as auth_router
+
+from oan_a2c.api.router import _ROUTE_MODULES, get_routes_spec
 
 
 class TestApiDecoratorEnforcement(unittest.TestCase):
@@ -114,3 +117,27 @@ class TestApiDecoratorEnforcement(unittest.TestCase):
 				"The following API endpoints in route spec are missing `@handle_api_errors`:\n"
 				+ "\n".join(missing_decorator)
 			)
+
+	def test_route_serves_the_fully_decorated_function(self):
+		"""`@route` registers the function directly below it, so it must sit above every other decorator.
+
+		Anything stacked above `@route` is skipped on real HTTP calls (permission, bank scope and
+		request validation checks included). The registered function has to be the module attribute,
+		i.e. the outermost decorated callable.
+		"""
+		for module in _ROUTE_MODULES:
+			importlib.import_module(module)
+
+		misplaced = []
+		for rule in auth_router._rules:
+			registered = getattr(rule.endpoint, "__wrapped__", None)
+			if registered is None or not registered.__module__.startswith("oan_a2c."):
+				continue
+			served = getattr(importlib.import_module(registered.__module__), registered.__name__, None)
+			if served is not registered:
+				misplaced.append(f"{rule.rule} -> {registered.__module__}.{registered.__name__}")
+
+		self.assertFalse(
+			misplaced,
+			"Decorators sit above @route on these endpoints, so they never run:\n" + "\n".join(misplaced),
+		)
