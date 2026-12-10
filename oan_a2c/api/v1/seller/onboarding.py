@@ -20,9 +20,13 @@ from oan_a2c.a2c_marketplace.permissions import (
 	role_grants,
 )
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_AGENT_ROLE, BANK_APPLICANT_ROLE
+from oan_a2c.api.auth import _phone_in_use, _resolve_language
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
+	FieldValidationError,
 	PersonName,
+	RequiredGender,
+	RequiredLanguage,
 	RequiredPhone,
 	SafeEmail,
 	UserEmail,
@@ -224,6 +228,11 @@ def _validate_temp_password(v: str) -> str:
 class InviteTeamMemberSchema(BaseModel):
 	email: UserEmail
 	full_name: PersonName
+	# A2C-565: mandatory for a Bank Agent, checked as on the profile update. Whether the
+	# language names a Language record is checked in invite_team_member.
+	phone_number: RequiredPhone
+	gender: RequiredGender
+	language: RequiredLanguage
 	# Bank Admins may only create Bank Agents. The field stays in the contract so
 	# an explicit role is validated and rejected rather than silently ignored.
 	role: str = Field(default=BANK_AGENT_ROLE, min_length=2, max_length=140)
@@ -727,8 +736,21 @@ def update_bank_status(**kwargs):
 @validate_request(InviteTeamMemberSchema)
 @handle_api_errors
 @require_permission("A2C Participating Bank", "write")
-def invite_team_member(email: str, full_name: str, password: str, role: str = BANK_AGENT_ROLE):
+def invite_team_member(
+	email: str,
+	full_name: str,
+	password: str,
+	phone_number: str | None = None,
+	gender: str | None = None,
+	language: str | None = None,
+	role: str = BANK_AGENT_ROLE,
+):
 	"""Add a Bank Agent to the caller's bank with a temporary password.
+
+	Phone number, gender and language are required (A2C-565) and saved on the new
+	account, so the agent's profile shows them from the first login. The None
+	defaults only let InviteTeamMemberSchema answer a missing field with its own
+	message ("Gender is required") instead of pydantic's "Field required".
 
 	Bank Agent only: a Bank Admin cannot mint another Bank Admin. New admins come
 	from self-registration (oan_auth_service's POST /api/v1/auth/register, which
@@ -754,6 +776,9 @@ def invite_team_member(email: str, full_name: str, password: str, role: str = BA
 		_("Your bank must be Active before you can invite team members (currently {0})."),
 	)
 
+	# Same resolution as the profile update: a code ("am"), native name or English name.
+	language = _resolve_language(language)
+
 	is_new_user = not frappe.db.exists("User", email)
 
 	if not is_new_user:
@@ -769,16 +794,27 @@ def invite_team_member(email: str, full_name: str, password: str, role: str = BA
 		# "created", and for users with no bank yet it granted the Bank Agent role and
 		# joined them to this bank. An invitation only ever creates a new account.
 		frappe.throw(_("Email already in use"), frappe.ValidationError)
+
+	# User.mobile_no is unique. Without this check create_user_account returns None and
+	# the invite fails later with a bare "User ... not found".
+	if frappe.db.exists("User", {"mobile_no": phone_number}):
+		raise _phone_in_use()
+
 	try:
 		if is_new_user:
-			create_user_account(
+			created = create_user_account(
 				email=email,
 				full_name=full_name,
 				password=password,
-				phone_number="",
+				phone_number=phone_number,
 				role=role,
 				must_change_password=True,
+				gender=gender,
+				language=language,
 			)
+			if created is None:
+				# Another request took the number after the check above.
+				raise _phone_in_use()
 
 		user_doc = frappe.get_doc("User", email)
 		if not any(d.role == role for d in user_doc.roles):
@@ -819,6 +855,10 @@ def invite_team_member(email: str, full_name: str, password: str, role: str = BA
 				add_unsubscribe_link=0,
 				redact_message_after_send=True,
 			)
+	except FieldValidationError:
+		# Already names its field; wrapping it below would drop that.
+		frappe.db.rollback()
+		raise
 	except Exception as e:
 		frappe.db.rollback()
 		frappe.throw(_("Failed to invite team member: {0}").format(str(e)))

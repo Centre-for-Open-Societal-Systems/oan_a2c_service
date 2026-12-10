@@ -4858,10 +4858,31 @@ components:
           minLength: 8
           title: Password
           type: string
+        phone_number:
+          type: string
+          description: Mobile number with dial code, e.g. +251911000000 (A2C-565). Must
+            not belong to another account.
+        gender:
+          enum:
+          - Male
+          - Female
+          - Other
+          - Transgender
+          - Genderqueer
+          - Non-Conforming
+          - Prefer not to say
+          type: string
+        language:
+          type: string
+          description: Language code (e.g. en, am), native name or English name, as on
+            the profile update.
       required:
       - email
       - full_name
       - password
+      - phone_number
+      - gender
+      - language
     UpdateTeamMemberRequest:
       type: object
       properties:

@@ -1,4 +1,4 @@
-from typing import Annotated, Literal
+from typing import Annotated
 
 import frappe
 from frappe import _
@@ -18,6 +18,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
 	FieldValidationError,
+	GenderValue,
 	PersonName,
 	handle_api_errors,
 	success_response,
@@ -51,16 +52,7 @@ class UpdateProfileSchema(BaseModel):
 	language: str | None = Field(default=None)
 	user_image: str | None = Field(default=None)
 	gender: Annotated[
-		Literal[
-			"Male",
-			"Female",
-			"Other",
-			"Transgender",
-			"Genderqueer",
-			"Non-Conforming",
-			"Prefer not to say",
-		]
-		| None,
+		GenderValue | None,
 		BeforeValidator(_blank_gender_is_required),
 	] = Field(default=None)
 

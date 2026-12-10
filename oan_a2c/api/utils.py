@@ -1,7 +1,7 @@
 import inspect
 import unicodedata
 from functools import wraps
-from typing import Annotated
+from typing import Annotated, Literal
 
 import frappe  # pyright: ignore[reportMissingImports]
 from frappe import _  # pyright: ignore[reportMissingImports]
@@ -578,11 +578,46 @@ def validate_required_phone_string(v):
 	return validate_phone_string(v)
 
 
+# The values the profile screen's gender list offers. Shared by the profile update and
+# the team invite (A2C-565) so the two accept the same set.
+GenderValue = Literal[
+	"Male",
+	"Female",
+	"Other",
+	"Transgender",
+	"Genderqueer",
+	"Non-Conforming",
+	"Prefer not to say",
+]
+
+
+def validate_required_gender(v):
+	"""Refuse a missing or blank gender with a plain message.
+
+	Without it a blank or absent value fails the Literal check with
+	"Input should be 'Male', 'Female', ...".
+	"""
+	if v is None or (isinstance(v, str) and not v.strip()):
+		raise ValueError("Gender is required")
+	return v.strip() if isinstance(v, str) else v
+
+
+def validate_required_language(v):
+	"""Refuse a missing or blank language. Whether it names a Language record is a
+	database question, so the endpoint checks that (oan_a2c.api.auth._resolve_language).
+	"""
+	if v is None or (isinstance(v, str) and not v.strip()):
+		raise ValueError("Language is required")
+	return v.strip() if isinstance(v, str) else v
+
+
 SafeDate = Annotated[str | None, BeforeValidator(validate_date_string)]
 SafeEmail = Annotated[str | None, BeforeValidator(validate_email_string)]
 UserEmail = Annotated[str, BeforeValidator(validate_user_email_string)]
 SafePhone = Annotated[str | None, BeforeValidator(validate_phone_string)]
 RequiredPhone = Annotated[str, BeforeValidator(validate_required_phone_string)]
+RequiredGender = Annotated[GenderValue, BeforeValidator(validate_required_gender)]
+RequiredLanguage = Annotated[str, BeforeValidator(validate_required_language)]
 # After, not Before: the rule runs only on a string, so `PersonName | None` still takes None.
 PersonName = Annotated[str, AfterValidator(validate_person_name)]
 

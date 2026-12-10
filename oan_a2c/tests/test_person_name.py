@@ -20,7 +20,12 @@ from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_AGENT_ROLE, FARM
 from oan_a2c.api.auth import on_user_registered, update_profile
 from oan_a2c.api.utils import PERSON_NAME_CHARACTERS_ERROR, validate_person_name
 from oan_a2c.api.v1.seller.onboarding import invite_team_member, update_user
-from oan_a2c.tests.test_users_api import _create_test_bank, _create_test_user
+from oan_a2c.tests.test_users_api import (
+	_agent_details,
+	_create_test_bank,
+	_create_test_user,
+	_ensure_genders,
+)
 
 AMHARIC_NAME = "አበበ ከበደ"
 ACCEPTED = ("Abebe Kebede", "Meron Tesfaye-Bekele", "O'Brien", "O\u2019Brien", AMHARIC_NAME, "Dr. Abebe")
@@ -134,6 +139,7 @@ class TestTeamMemberFullName(unittest.TestCase):
 	def setUpClass(cls):
 		frappe.set_user("Administrator")
 		suffix = frappe.generate_hash(length=6)
+		_ensure_genders("Female")
 		cls.bank = _create_test_bank(f"A2C566_{suffix}", "A2C-566 Bank")
 		# Only an Active bank may invite (A2C-574).
 		frappe.db.set_value("A2C Participating Bank", cls.bank, "status", "Active")
@@ -176,7 +182,9 @@ class TestTeamMemberFullName(unittest.TestCase):
 	def test_invite_with_special_characters_is_rejected(self):
 		invitee = self._invitee()
 
-		res = invite_team_member(email=invitee, full_name="Abebe @#$%", password="TempIssued1")
+		res = invite_team_member(
+			email=invitee, full_name="Abebe @#$%", password="TempIssued1", **_agent_details()
+		)
 
 		_assert_full_name_error(
 			self, res, PERSON_NAME_CHARACTERS_ERROR, frappe.local.response.get("http_status_code")
@@ -186,7 +194,9 @@ class TestTeamMemberFullName(unittest.TestCase):
 	def test_invite_with_amharic_name_is_accepted(self):
 		invitee = self._invitee()
 
-		res = invite_team_member(email=invitee, full_name=f" {AMHARIC_NAME} ", password="TempIssued1")
+		res = invite_team_member(
+			email=invitee, full_name=f" {AMHARIC_NAME} ", password="TempIssued1", **_agent_details()
+		)
 
 		self.assertEqual(res["status"], "success", res)
 		user = frappe.get_doc("User", invitee)
