@@ -352,7 +352,7 @@ def _refuse_clearing_required_fields(user, **values) -> None:
 	details come from the farmer registry, can be legitimately blank, and the UI shows
 	their profile read-only.
 	"""
-	if _classify_user_type(frappe.get_roles(user.name)) == "farmer":
+	if _classify_user_type(user.name) == "farmer":
 		return
 	errors = {
 		field: _(_REQUIRED_PROFILE_FIELDS[field])
