@@ -1,6 +1,7 @@
 import base64
 import binascii
 import json
+from typing import Literal
 
 import frappe
 from frappe import _
@@ -36,6 +37,10 @@ class RequestOTPSchema(BaseModel):
 	fayda_id: str = Field(..., min_length=1)
 	lead_id: str | None = None
 	idempotency_key: str | None = None
+	consent_type: Literal["specific", "baseline"] | None = None
+	consent_reason_id: int | None = None
+	validity_months: int | None = Field(default=None, ge=1, le=120)
+	allowed_data_field_ids: list[int] | None = None
 
 
 class VerifyOTPSchema(BaseModel):
@@ -231,6 +236,41 @@ def get_partner_allowed_data_field_ids():
 	)
 
 
+def _resolve_consent_options(
+	client: OpenG2PClient, kwargs: dict
+) -> tuple[str | None, dict[str, list[str]] | None, int | None]:
+	"""Resolve optional purpose, scoped data fields, and validity from RequestOTPSchema."""
+	consent_type = kwargs.get("consent_type")
+	consent_reason_id = kwargs.get("consent_reason_id")
+	validity_months = kwargs.get("validity_months")
+	allowed_data_field_ids = kwargs.get("allowed_data_field_ids")
+
+	purpose: str | None = None
+	if consent_reason_id is not None:
+		purposes = list(dict.fromkeys(p for b in client.get_bindings() for p in b["allowed_purposes"]))
+		if not (1 <= consent_reason_id <= len(purposes)):
+			frappe.throw(_("Invalid consent reason."), frappe.ValidationError)
+		purpose = purposes[consent_reason_id - 1]
+
+	selected_scopes: dict[str, list[str]] | None = None
+	if consent_type != "baseline" and allowed_data_field_ids is not None:
+		if not allowed_data_field_ids:
+			frappe.throw(_("Select at least one data field."), frappe.ValidationError)
+		all_scopes = [
+			(b["data_controller"], s) for b in client.get_bindings() for s in b["allowed_data_scopes"]
+		]
+		selected_scopes = {}
+		for field_id in allowed_data_field_ids:
+			if not (1 <= field_id <= len(all_scopes)):
+				frappe.throw(_("Invalid data field selection."), frappe.ValidationError)
+			controller, scope = all_scopes[field_id - 1]
+			scopes_for_ctrl = selected_scopes.setdefault(controller, [])
+			if scope not in scopes_for_ctrl:
+				scopes_for_ctrl.append(scope)
+
+	return purpose, selected_scopes, validity_months
+
+
 # 3 ───────────────────────────────────────────────────────────────────────────
 @validate_request(RequestOTPSchema)
 @handle_api_errors
@@ -323,6 +363,15 @@ def request_otp(**kwargs):
 		else:
 			farmer = client.lookup_beneficiary(fayda_id)
 
+		purpose, selected_scopes, validity_months = _resolve_consent_options(client, kwargs)
+		otp_kwargs = {}
+		if purpose is not None:
+			otp_kwargs["purpose"] = purpose
+		if selected_scopes is not None:
+			otp_kwargs["selected_scopes"] = selected_scopes
+		if validity_months is not None:
+			otp_kwargs["validity_months"] = validity_months
+
 		# Open the pending consent request.
 		#
 		# Two links, answering two different questions:
@@ -340,6 +389,8 @@ def request_otp(**kwargs):
 		doc.farmer = farmer["internal_record_id"]
 		doc.farmer_fayda_id = fayda_id
 		doc.partner = client.settings.partner_id
+		if kwargs.get("consent_type"):
+			doc.consent_type = kwargs.get("consent_type")
 		if lead_id:
 			doc.reference_doctype = "A2C Lead"
 			doc.reference_name = lead_id
@@ -363,7 +414,7 @@ def request_otp(**kwargs):
 					)
 
 		# Consent Manager call — raises the OTP consent request; the code goes to the farmer.
-		cm_request = client.create_otp_request(fayda_id)
+		cm_request = client.create_otp_request(fayda_id, **otp_kwargs)
 
 		# Record what was actually asked for: purpose and scopes are fixed here, not at submit.
 		doc.otp_transaction_id = cm_request["id"]
@@ -633,7 +684,8 @@ def submit_consent(**kwargs):
 			file_doc.insert(ignore_permissions=True)
 			cr_doc.consent_form_attachment = file_doc.file_url
 
-		cr_doc.consent_type = kwargs.get("consent_type")
+		if kwargs.get("consent_type") and not cr_doc.consent_type:
+			cr_doc.consent_type = kwargs.get("consent_type")
 		cr_doc.save(ignore_permissions=False)
 
 		# Composite call — the farmer's registry data under the granted consent.

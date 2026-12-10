@@ -105,6 +105,90 @@ class TestConsentAPI(unittest.TestCase):
 		return consent_name
 
 	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_request_otp_forwards_selection_options_and_baseline(self, MockClient):
+		mock_instance = MockClient.return_value
+		mock_instance.lookup_beneficiary.return_value = {"internal_record_id": "REC-36"}
+		mock_instance.settings.partner_id = "DB-PARTNER-001"
+		mock_instance.get_bindings.return_value = [
+			{
+				"data_controller": "farmer-reg",
+				"allowed_purposes": ["loan_origination", "subsidy"],
+				"allowed_data_scopes": ["first_name", "last_name"],
+			},
+			{
+				"data_controller": "land-reg",
+				"allowed_purposes": ["loan_origination", "subsidy"],
+				"allowed_data_scopes": ["parcel_id"],
+			},
+		]
+		mock_instance.create_otp_request.return_value = {
+			"id": "MOCK-TXN-SEL",
+			"otp_channel": "091****1111",
+			"otp_expires_at": None,
+			"purpose": {"code": "subsidy"},
+			"grants": [{"data_scopes": ["first_name"]}],
+		}
+
+		res = request_otp(
+			lead_id="TEST-LEAD-CONSENT",
+			fayda_id="FAYDA-123",
+			consent_type="specific",
+			consent_reason_id=2,
+			validity_months=6,
+			allowed_data_field_ids=[1, 3],
+		)
+		self.assertEqual(res.get("status"), "success")
+		mock_instance.create_otp_request.assert_called_once_with(
+			"FAYDA-123",
+			purpose="subsidy",
+			selected_scopes={"farmer-reg": ["first_name"], "land-reg": ["parcel_id"]},
+			validity_months=6,
+		)
+		self.assertEqual(
+			self._get_consent_values(res["data"]["consent_request"], "consent_type").get("consent_type"),
+			"specific",
+		)
+
+		mock_instance.create_otp_request.reset_mock()
+		frappe.cache.delete_keys("oan_auth:user:oan_a2c.api.v1.consent.consent.")
+		res_baseline = request_otp(
+			lead_id="TEST-LEAD-CONSENT",
+			fayda_id="FAYDA-123",
+			consent_type="baseline",
+			consent_reason_id=1,
+			validity_months=12,
+			allowed_data_field_ids=[1],
+		)
+		self.assertEqual(res_baseline.get("status"), "success")
+		mock_instance.create_otp_request.assert_called_once_with(
+			"FAYDA-123",
+			purpose="loan_origination",
+			validity_months=12,
+		)
+		self.assertEqual(
+			self._get_consent_values(res_baseline["data"]["consent_request"], "consent_type").get(
+				"consent_type"
+			),
+			"baseline",
+		)
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_request_otp_rejects_empty_allowed_data_field_ids(self, MockClient):
+		mock_instance = MockClient.return_value
+		mock_instance.lookup_beneficiary.return_value = {"internal_record_id": "REC-36"}
+		mock_instance.settings.partner_id = "DB-PARTNER-001"
+
+		res = request_otp(
+			lead_id="TEST-LEAD-CONSENT",
+			fayda_id="FAYDA-123",
+			consent_type="specific",
+			allowed_data_field_ids=[],
+		)
+		self.assertEqual(res.get("status"), "error")
+		self.assertEqual(res.get("code"), "VALIDATION_ERROR")
+		mock_instance.create_otp_request.assert_not_called()
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
 	def test_request_otp_rejected_once_lead_verified(self, MockClient):
 		"""A2C-561: a verified (or later) lead takes no new consent request. Rejected
 		has its own message (A2C-571), see test_request_otp_refused_on_rejected_lead."""
