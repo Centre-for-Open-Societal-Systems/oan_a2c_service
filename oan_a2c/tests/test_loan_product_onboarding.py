@@ -253,6 +253,129 @@ class TestLoanProductOnboarding(unittest.TestCase):
 		self._assert_rejected(res, "Loan Type is required")
 		self.assertEqual(self._terms(product_id, "Category"), [self.category])
 
+	# --- A2C-603: content edits never activate a product; Active and Archived are locked ---
+
+	def _agent_product(self):
+		self._login(self.agent_email)
+		res = create_product(**self._payload())
+		self.assertEqual(res.get("status"), "success", str(res))
+		return res["data"]["product_ids"][0]
+
+	def _product_with_status(self, status):
+		product_id = self._agent_product()
+		frappe.db.set_value("A2C Loan Product", product_id, "status", status)
+		return product_id
+
+	def test_bank_admin_edit_keeps_pending_approval_product_pending(self):
+		from oan_a2c.api.v1.seller.loan_products import update_product
+
+		product_id = self._agent_product()
+		self._login(self.admin_email)
+
+		res = update_product(product_id=product_id, max_amount=75000)
+
+		self.assertEqual(res.get("status"), "success", str(res))
+		self.assertEqual(res["data"]["status"], "Pending Approval")
+		doc = frappe.get_doc("A2C Loan Product", product_id)
+		self.assertEqual(doc.status, "Pending Approval")
+		self.assertEqual(doc.max_amount, 75000)
+
+	def test_bank_admin_edit_of_pending_product_is_audited_without_status_change(self):
+		from oan_a2c.api.v1.seller.loan_products import update_product
+
+		product_id = self._agent_product()
+		self._login(self.admin_email)
+		update_product(product_id=product_id, max_amount=75000)
+
+		events = frappe.get_all(  # bank-scope-exempt: test reads back its own product
+			"A2C Loan Product Audit Event",
+			filters={"loan_product": product_id},
+			fields=["event_type", "from_status", "to_status", "event_description"],
+		)
+		self.assertEqual(len(events), 1, str(events))
+		self.assertEqual(events[0]["event_type"], "Product Updated")
+		self.assertEqual(events[0]["from_status"], "Pending Approval")
+		self.assertEqual(events[0]["to_status"], "Pending Approval")
+		self.assertIn("max_amount", events[0]["event_description"])
+
+	def test_pending_product_edited_by_bank_admin_can_then_be_approved(self):
+		from oan_a2c.api.v1.seller.loan_products import set_product_status, update_product
+
+		product_id = self._agent_product()
+		self._login(self.admin_email)
+		update_product(product_id=product_id, max_amount=75000)
+
+		res = set_product_status(product_id=product_id, status="Active", reason="Reviewed")
+
+		self.assertEqual(res.get("status"), "success", str(res))
+		self.assertEqual(frappe.db.get_value("A2C Loan Product", product_id, "status"), "Active")
+		self.assertTrue(
+			frappe.db.exists(
+				"A2C Loan Product Audit Event",
+				{
+					"loan_product": product_id,
+					"from_status": "Pending Approval",
+					"to_status": "Active",
+					"reason": "Reviewed",
+				},
+			)
+		)
+
+	def test_bank_agent_edit_keeps_pending_approval_product_pending(self):
+		from oan_a2c.api.v1.seller.loan_products import update_product
+
+		product_id = self._agent_product()
+
+		res = update_product(product_id=product_id, max_amount=75000)
+
+		self.assertEqual(res.get("status"), "success", str(res))
+		self.assertEqual(frappe.db.get_value("A2C Loan Product", product_id, "status"), "Pending Approval")
+
+	def test_no_role_can_edit_an_active_or_archived_product(self):
+		"""PR #216 review: a live (Active) product is not editable, for a Bank Admin either."""
+		from oan_a2c.api.v1.seller.loan_products import update_product
+
+		for status in ("Active", "Archived"):
+			for email in (self.admin_email, self.agent_email):
+				with self.subTest(status=status, user=email):
+					product_id = self._product_with_status(status)
+					self._login(email)
+
+					res = update_product(product_id=product_id, max_amount=75000)
+
+					self.assertEqual(res.get("status"), "error", str(res))
+					doc = frappe.get_doc("A2C Loan Product", product_id)
+					self.assertEqual(doc.status, status)
+					self.assertEqual(doc.max_amount, 50000, "the edit must not be saved")
+
+	def test_editing_a_rejected_product_resubmits_it_for_every_role(self):
+		"""An edit never activates: a Bank Admin's edit of a Rejected product also goes back to review."""
+		from oan_a2c.api.v1.seller.loan_products import update_product
+
+		for email in (self.admin_email, self.agent_email):
+			with self.subTest(user=email):
+				product_id = self._product_with_status("Rejected")
+				self._login(email)
+
+				res = update_product(product_id=product_id, max_amount=75000)
+
+				self.assertEqual(res.get("status"), "success", str(res))
+				doc = frappe.get_doc("A2C Loan Product", product_id)
+				self.assertEqual(doc.status, "Pending Approval")
+				self.assertEqual(doc.max_amount, 75000)
+
+	def test_status_only_changes_on_an_active_product_still_work(self):
+		"""The edit lock covers content only: archiving a live product is not an edit."""
+		from oan_a2c.api.v1.seller.loan_products import set_product_status
+
+		product_id = self._product_with_status("Active")
+		self._login(self.admin_email)
+
+		res = set_product_status(product_id=product_id, status="Archived", reason="Discontinued")
+
+		self.assertEqual(res.get("status"), "success", str(res))
+		self.assertEqual(frappe.db.get_value("A2C Loan Product", product_id, "status"), "Archived")
+
 	def test_each_missing_mandatory_field_is_named(self):
 		self._login(self.agent_email)
 		for field in ("product_name", "min_interest_rate", "max_amount", "tenure_months"):
