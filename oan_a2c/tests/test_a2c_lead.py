@@ -1396,7 +1396,7 @@ class TestLeadAssignmentPermissions(unittest.TestCase):
 		# Cannot assign an unassigned lead to someone else.
 		res_other = assign_lead(lead_id=lead_id, assigned_to=self.other_agent)
 		self.assertEqual(res_other["status"], "error")
-		self.assertEqual(res_other["code"], "FORBIDDEN")
+		self.assertEqual(res_other["code"], "PERMISSION_DENIED")
 
 		# Can assign an unassigned lead to themselves.
 		res_self = assign_lead(lead_id=lead_id, assigned_to=self.self_agent)
@@ -1406,7 +1406,7 @@ class TestLeadAssignmentPermissions(unittest.TestCase):
 		# Once assigned, cannot reassign to someone else.
 		res_reassign = assign_lead(lead_id=lead_id, assigned_to=self.other_agent)
 		self.assertEqual(res_reassign["status"], "error")
-		self.assertEqual(res_reassign["code"], "FORBIDDEN")
+		self.assertEqual(res_reassign["code"], "PERMISSION_DENIED")
 
 	def test_self_assign_role_cannot_edit_another_agents_lead_but_can_edit_own(self):
 		lead_id = self._make_lead("+251977110002", assigned_to=self.other_agent)
