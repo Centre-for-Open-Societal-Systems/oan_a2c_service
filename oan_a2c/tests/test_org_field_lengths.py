@@ -127,6 +127,33 @@ class TestOrgFieldLengthSchemas(unittest.TestCase):
 				with self.subTest(field=field, endpoint=call.__name__):
 					self._assert_error(call(**kwargs), field, f"{label} is required.")
 
+	def test_missing_or_null_required_field_on_register_gets_own_message(self):
+		# Not pydantic's "Field required" / "Input should be a valid string".
+		for field, label, required, _has_min in TEXT_FIELDS:
+			if not required:
+				continue
+			missing = _register_payload()
+			del missing[field]
+			for case, kwargs in (("missing", missing), ("null", _register_payload(**{field: None}))):
+				with self.subTest(field=field, case=case):
+					res = _register(**kwargs)
+					self._assert_error(res, field, f"{label} is required.")
+					self.assertEqual(res["details"][field], f"{label} is required.")
+
+	def test_non_text_value_gets_own_message(self):
+		for field, label, _required, _has_min in TEXT_FIELDS:
+			for call, kwargs in (
+				(_register, _register_payload(**{field: 12345})),
+				(_update, {field: 12345}),
+			):
+				with self.subTest(field=field, endpoint=call.__name__):
+					res = call(**kwargs)
+					self._assert_error(res, field, f"{label} must be text.")
+
+	def test_null_on_update_means_unchanged(self):
+		res = _update(bank_name=None, entity_type=None, registered_street=None)
+		self.assertEqual(res.get("status"), "success", res)
+
 	def test_whitespace_only_optional_field_is_empty(self):
 		for field in ("brand_name", "website"):
 			with self.subTest(field=field):
