@@ -18,6 +18,14 @@ from oan_a2c.api.v1.seller.onboarding import (
 )
 
 
+def _without_gender_record(test: unittest.TestCase, gender: str) -> None:
+	"""Remove a Gender record for one test, as on a site that never had it."""
+	if frappe.db.exists("Gender", gender):
+		# Raw delete: User rows may link to it, and the record comes back afterwards.
+		frappe.db.delete("Gender", {"name": gender})
+		test.addCleanup(_ensure_genders, gender)
+
+
 def _create_test_bank(bank_code: str, bank_name: str) -> str:
 	"""Always create a fresh bank — never reuse ambient data."""
 	doc = frappe.get_doc(
@@ -665,6 +673,22 @@ class TestInviteTeamMember(unittest.TestCase):
 		)
 
 		self._assert_refused_for_fields(res, invitee, {"language": "Unsupported language 'Klingon'"})
+
+	def test_invite_with_gender_missing_from_the_site_is_a_field_error(self):
+		# Allowed by the schema, but this site has no such Gender record: a 400 on
+		# gender, not "Failed to invite team member: Could not find Gender".
+		_without_gender_record(self, "Non-Conforming")
+		invitee = self._invitee("norecord")
+		frappe.set_user(self.bank_admin)
+
+		res = invite_team_member(
+			email=invitee,
+			full_name="No Record",
+			password="TempIssued1",
+			**_agent_details(gender="Non-Conforming"),
+		)
+
+		self._assert_refused_for_fields(res, invitee, {"gender": "Unsupported gender 'Non-Conforming'"})
 
 	def test_invite_with_phone_of_another_account_is_refused(self):
 		invitee = self._invitee("takenphone")

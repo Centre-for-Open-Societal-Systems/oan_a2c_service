@@ -20,13 +20,12 @@ from oan_a2c.a2c_marketplace.permissions import (
 	role_grants,
 )
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_AGENT_ROLE, BANK_APPLICANT_ROLE
-from oan_a2c.api.auth import _phone_in_use, _resolve_language
+from oan_a2c.api.auth import _phone_in_use, _resolve_gender, _resolve_language
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
 	FieldValidationError,
+	GenderValue,
 	PersonName,
-	RequiredGender,
-	RequiredLanguage,
 	RequiredPhone,
 	SafeEmail,
 	UserEmail,
@@ -228,11 +227,12 @@ def _validate_temp_password(v: str) -> str:
 class InviteTeamMemberSchema(BaseModel):
 	email: UserEmail
 	full_name: PersonName
-	# A2C-565: mandatory for a Bank Agent, checked as on the profile update. Whether the
-	# language names a Language record is checked in invite_team_member.
+	# A2C-565: mandatory for a Bank Agent, checked as on the profile update. Whether
+	# gender and language name a Gender / Language record is checked in
+	# invite_team_member, against the database.
 	phone_number: RequiredPhone
-	gender: RequiredGender
-	language: RequiredLanguage
+	gender: GenderValue
+	language: str
 	# Bank Admins may only create Bank Agents. The field stays in the contract so
 	# an explicit role is validated and rejected rather than silently ignored.
 	role: str = Field(default=BANK_AGENT_ROLE, min_length=2, max_length=140)
@@ -242,6 +242,16 @@ class InviteTeamMemberSchema(BaseModel):
 	@classmethod
 	def validate_pwd(cls, v: str) -> str:
 		return _validate_temp_password(v)
+
+	@field_validator("gender", "language", mode="before")
+	@classmethod
+	def refuse_blank(cls, v, info):
+		# invite_team_member passes a missing field as None, so this answers both a
+		# missing and a blank value with "Gender is required" rather than "Field
+		# required" or the Literal's "Input should be 'Male', ...".
+		if v is None or (isinstance(v, str) and not v.strip()):
+			raise ValueError(f"{info.field_name.capitalize()} is required")
+		return v.strip() if isinstance(v, str) else v
 
 
 class ResetMemberPasswordSchema(BaseModel):
@@ -776,7 +786,10 @@ def invite_team_member(
 		_("Your bank must be Active before you can invite team members (currently {0})."),
 	)
 
-	# Same resolution as the profile update: a code ("am"), native name or English name.
+	# Same checks as the profile update. A missing Gender record is a 400 on the field,
+	# not "Failed to invite team member: Could not find Gender" from user.insert().
+	gender = _resolve_gender(gender)
+	# A code ("am"), native name or English name.
 	language = _resolve_language(language)
 
 	is_new_user = not frappe.db.exists("User", email)
