@@ -36,6 +36,16 @@ from urllib.parse import quote
 
 import frappe
 from oan_auth_service.api.middleware import register_namespace
+from oan_auth_service.api.router import (
+	_rules as _auth_rules,
+)
+from oan_auth_service.api.router import (
+	ensure_routes_registered as ensure_auth_routes,
+)
+from oan_auth_service.api.router import (
+	prefixed,
+	rest,
+)
 from werkzeug.exceptions import HTTPException, MethodNotAllowed, NotFound
 from werkzeug.routing import Map, Rule
 from werkzeug.wrappers import Request, Response
@@ -200,49 +210,9 @@ def create_endpoint_wrapper(
 	return endpoint
 
 
-def rest(
-	path: str,
-	methods: tuple[str, ...] = ("POST",),
-	allow_guest: bool = False,
-	status: int = 200,
-	summary: str | None = None,
-) -> Callable:
-	"""Expose `fn` at `path`, and return `fn` unchanged.
-
-	The wrapper is registered as the rule's endpoint; the module-level name stays
-	bound to the original function, so any direct caller or test is unaffected by
-	the function also being routed.
-
-	Exceptions are deliberately not caught. Endpoints carry `@handle_api_errors`,
-	which turns them into envelopes already, and anything escaping that is better
-	served by Frappe's `handle_exception` than by a second copy of it here.
-	"""
-
-	def decorator(fn: Callable) -> Callable:
-		endpoint = create_endpoint_wrapper(
-			fn, allow_guest=allow_guest, status=status, summary=summary, path=path
-		)
-		endpoint._route["methods"] = tuple(m.upper() for m in methods)
-		_rules.append(Rule(path, endpoint=endpoint, methods=[m.upper() for m in methods]))
-		if allow_guest:
-			_exempt_paths.add(path)
-		return fn
-
-	return decorator
-
-
-def prefixed(prefix: str) -> Callable:
-	"""Return a `rest` bound to a path prefix, so routes group without repetition."""
-
-	def bound(path: str, **kwargs) -> Callable:
-		return rest(prefix + path, **kwargs)
-
-	return bound
-
-
 def registered_routes() -> list[dict]:
 	"""Metadata for every declared route. For diagnostics and spec generation."""
-	return [rule.endpoint._route for rule in _rules]
+	return [rule.endpoint._route for rule in (*_auth_rules, *_rules)]
 
 
 def get_spec_path() -> str:
@@ -380,6 +350,7 @@ def ensure_routes_registered() -> None:
 		if "oan_a2c" not in frappe.get_installed_apps():
 			return
 
+		ensure_auth_routes()
 		_register_spec_routes()
 
 		for rule in _rules:
