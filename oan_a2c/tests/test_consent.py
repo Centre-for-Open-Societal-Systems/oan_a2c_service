@@ -228,6 +228,7 @@ class TestConsentAPI(unittest.TestCase):
 		]
 		for extra in invalid_cases:
 			with self.subTest(extra=extra):
+				frappe.cache.delete_keys("oan_auth:user:oan_a2c.api.v1.consent.consent.")
 				res = request_otp(lead_id="TEST-LEAD-CONSENT", fayda_id="FAYDA-123", **extra)
 				self.assertEqual(res.get("status"), "error")
 				self.assertEqual(res.get("code"), "VALIDATION_ERROR")
