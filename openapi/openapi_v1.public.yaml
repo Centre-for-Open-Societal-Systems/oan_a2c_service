@@ -5202,8 +5202,12 @@ components:
           type: string
           nullable: true
         bank_code:
-          maxLength: 140
-          minLength: 2
+          description: Tax registration number (TIN). 9-10 digits only, no spaces or
+            special characters; surrounding spaces are trimmed and the value is saved
+            as entered.
+          maxLength: 10
+          minLength: 9
+          pattern: ^[0-9]{9,10}$
           title: Bank Code
           type: string
         entity_type:
@@ -5271,6 +5275,15 @@ components:
     UpdateBankProfileRequest:
       type: object
       properties:
+        bank_code:
+          description: Tax registration number (TIN). Left out means unchanged; blank
+            is refused. 9-10 digits only, no spaces or special characters; surrounding
+            spaces are trimmed. A TIN already used by another bank is refused.
+          maxLength: 10
+          minLength: 9
+          pattern: ^[0-9]{9,10}$
+          type: string
+          nullable: true
         bank_name:
           description: Legal entity name. Left out means unchanged; blank is refused.
             Trimmed before the length check.

@@ -12,6 +12,9 @@ from oan_a2c.a2c_marketplace.doctype_schemas import (
 	POSTAL_CODE_MAX_LENGTH,
 	POSTAL_CODE_MIN_LENGTH,
 	POSTAL_CODE_REGEX,
+	TIN_MAX_LENGTH,
+	TIN_MIN_LENGTH,
+	TIN_REGEX,
 	WEBSITE_REGEX,
 )
 from oan_a2c.a2c_marketplace.permissions import (
@@ -123,6 +126,42 @@ def _required_on_register():
 	return Field(None, validate_default=True)
 
 
+# "9-10" with an en dash, as the form shows it. chr() keeps the character out of the
+# source, where ruff (RUF001) would flag it.
+TIN_MESSAGE = (
+	f"Tax registration number must be {TIN_MIN_LENGTH}{chr(0x2013)}{TIN_MAX_LENGTH} digits, "
+	"with no spaces or special characters."
+)
+TIN_REQUIRED_MESSAGE = "Tax registration number is required."
+
+
+def _tax_registration_number(*, allow_none: bool) -> BeforeValidator:
+	"""Tax registration number (bank_code) rule (A2C-597): 9 to 10 ASCII digits.
+
+	Only surrounding spaces are trimmed; nothing else is removed, so the saved value
+	is exactly what the user typed. Anything else -- letters, "-", "/", inner spaces,
+	other scripts' digits, a JSON number (which would lose leading zeros) -- is
+	refused with TIN_MESSAGE. Missing, null or blank is "is required", except that on
+	the profile update None means "not sent, unchanged".
+	"""
+
+	def check(value):
+		if value is None:
+			if allow_none:
+				return None
+			raise ValueError(TIN_REQUIRED_MESSAGE)
+		if not isinstance(value, str):
+			raise ValueError(TIN_MESSAGE)
+		text = value.strip()
+		if not text:
+			raise ValueError(TIN_REQUIRED_MESSAGE)
+		if not re.fullmatch(TIN_REGEX, text):
+			raise ValueError(TIN_MESSAGE)
+		return text
+
+	return BeforeValidator(check)
+
+
 _LEGAL_ENTITY_NAME = _org_text("Legal entity name", required=True)
 _BRAND_NAME = _org_text("Brand name", required=False)
 _ENTITY_TYPE = _org_text("Entity type", required=True)
@@ -150,7 +189,7 @@ _WEBSITE_INPUT = _org_text_input("Website", allow_none=True)
 class RegisterBankSchema(BaseModel):
 	bank_name: Annotated[str, _LEGAL_ENTITY_NAME_REQUIRED, _LEGAL_ENTITY_NAME] = _required_on_register()
 	brand_name: Annotated[str | None, _BRAND_NAME_INPUT, _BRAND_NAME] = None
-	bank_code: str = Field(..., min_length=2, max_length=140)
+	bank_code: Annotated[str, _tax_registration_number(allow_none=False)] = _required_on_register()
 	entity_type: Annotated[str, _ENTITY_TYPE_REQUIRED, _ENTITY_TYPE] = _required_on_register()
 	registered_street: Annotated[str, _STREET_ADDRESS_REQUIRED, _STREET_ADDRESS] = _required_on_register()
 	registered_kebele_village: str | None = Field(None, max_length=140)
@@ -172,7 +211,7 @@ class RegisterBankSchema(BaseModel):
 class UpdateBankProfileSchema(BaseModel):
 	# A field left out (None) stays unchanged; a required one sent blank is refused.
 	bank_name: Annotated[str | None, _LEGAL_ENTITY_NAME_INPUT, _LEGAL_ENTITY_NAME] = None
-	bank_code: str | None = Field(None, max_length=140)
+	bank_code: Annotated[str | None, _tax_registration_number(allow_none=True)] = None
 	brand_name: Annotated[str | None, _BRAND_NAME_INPUT, _BRAND_NAME] = None
 	entity_type: Annotated[str | None, _ENTITY_TYPE_INPUT, _ENTITY_TYPE] = None
 	website: Annotated[str | None, _WEBSITE_INPUT, _WEBSITE] = None
@@ -191,13 +230,6 @@ class UpdateBankProfileSchema(BaseModel):
 	registered_email: SafeEmail | None = None
 	registered_phone: RequiredPhone | None = None
 	logo: str | None = Field(None, max_length=255)
-
-	@field_validator("bank_code")
-	@classmethod
-	def bank_code_not_blank(cls, v: str | None) -> str | None:
-		if v is not None and not re.sub(r"[^A-Za-z0-9]", "", v):
-			raise ValueError("Registration number is required.")
-		return v
 
 	@field_validator("registered_zone")
 	@classmethod
@@ -351,10 +383,6 @@ class ResetMemberPasswordSchema(BaseModel):
 # -----------------
 # 2. register_bank
 # -----------------
-def normalize_tin(tin: str) -> str:
-	return re.sub(r"[^A-Z0-9]", "", str(tin).upper())
-
-
 @validate_request(RegisterBankSchema)
 @handle_api_errors
 @require_permission("A2C Participating Bank", "create")
@@ -372,7 +400,8 @@ def register_bank(**kwargs):
 	if frappe.db.exists("User Permission", {"user": user, "allow": "A2C Participating Bank"}):
 		frappe.throw(_("User is already associated with an organization."))
 
-	bank_code = normalize_tin(kwargs.get("bank_code"))
+	# Already checked and trimmed by the schema (A2C-597); saved exactly as entered.
+	bank_code = kwargs["bank_code"]
 
 	existing_bank = frappe.db.exists("A2C Participating Bank", {"bank_code": bank_code})
 	if existing_bank:
@@ -728,7 +757,7 @@ def update_bank_profile(**kwargs):
 
 	new_bank_code = kwargs.get("bank_code")
 	if new_bank_code is not None:
-		new_bank_code = normalize_tin(new_bank_code)
+		# Already checked and trimmed by the schema (A2C-597); saved exactly as entered.
 		if new_bank_code != doc.bank_code:
 			if frappe.db.exists(
 				"A2C Participating Bank", {"bank_code": new_bank_code, "name": ["!=", doc.name]}

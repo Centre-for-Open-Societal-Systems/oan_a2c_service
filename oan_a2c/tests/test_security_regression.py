@@ -10,6 +10,7 @@ recognition), D18 (audit-trail create permission), D21 (platform-admin
 product approval).
 """
 
+import random
 import unittest
 
 import frappe
@@ -201,17 +202,17 @@ class TestSecurityRegression(unittest.TestCase):
 		_bind(admin, bank.name)
 
 		frappe.set_user(admin)
-		res = update_bank_profile(bank_code=f"reg-{h}-99")
+		tin = str(random.randrange(10**9, 10**10))
+		res = update_bank_profile(bank_code=tin)
 		self.assertEqual(res.get("status"), "success", f"registration number not saved: res={res}")
-		self.assertEqual(
-			frappe.db.get_value("A2C Participating Bank", bank.name, "bank_code"), f"REG{h.upper()}99"
-		)
+		# Saved exactly as entered (A2C-597): nothing stripped or upper-cased.
+		self.assertEqual(frappe.db.get_value("A2C Participating Bank", bank.name, "bank_code"), tin)
 
 	def test_registration_number_already_used_by_another_bank_is_rejected(self):
 		from oan_a2c.api.v1.seller.onboarding import update_bank_profile
 
 		h = frappe.generate_hash(length=6)
-		other = _bank(h, f"OT{h[:5].upper()}")
+		other = _bank(h, str(random.randrange(10**9, 10**10)))
 		bank = _bank(f"{h}x", f"MY{h[:5]}")
 		admin = _user(f"dupadmin-{h}@ex.com", BANK_ADMIN_ROLE)
 		_bind(admin, bank.name)
@@ -219,6 +220,7 @@ class TestSecurityRegression(unittest.TestCase):
 		frappe.set_user(admin)
 		res = update_bank_profile(bank_code=other.bank_code)
 		self.assertEqual(res.get("status"), "error", f"duplicate registration number accepted: res={res}")
+		self.assertIn("already in use", res.get("message", ""), res)
 		self.assertEqual(
 			frappe.db.get_value("A2C Participating Bank", bank.name, "bank_code"), bank.bank_code
 		)

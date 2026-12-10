@@ -5,6 +5,7 @@ Brand name: optional, 2-140 when given. Website: optional, at most 140 plus the 
 check. Values are trimmed before they are checked and the trimmed value is saved.
 """
 
+import random
 import unittest
 
 import frappe
@@ -23,7 +24,7 @@ def _website(length: int) -> str:
 def _register_payload(**overrides) -> dict:
 	payload = {
 		"bank_name": "Test Bank",
-		"bank_code": "TB0123456",
+		"bank_code": "0012345678",
 		"entity_type": "Bank",
 		"registered_street": "Bole Road 12",
 		"registered_region": "Addis Ababa",
@@ -197,9 +198,10 @@ class TestOrgFieldLengthEndpoints(unittest.TestCase):
 
 		applicant = _user(f"orgapplicant-{h}@ex.com", BANK_APPLICANT_ROLE)
 		frappe.set_user(applicant)
+		self.tin = str(random.randrange(10**9, 10**10))
 		res = register_bank(
 			**_register_payload(
-				bank_code=f"OL{h.upper()}1",
+				bank_code=self.tin,
 				registered_email=f"reg-{h}@ex.com",
 				**overrides,
 			)
@@ -223,7 +225,7 @@ class TestOrgFieldLengthEndpoints(unittest.TestCase):
 		res, _applicant = self._register_bank(h, registered_street="x" * 141)
 		self.assertEqual(res.get("code"), "VALIDATION_ERROR", res)
 		self.assertIn("registered_street", res["details"])
-		self.assertFalse(frappe.db.exists("A2C Participating Bank", {"bank_code": f"OL{h.upper()}1"}))
+		self.assertFalse(frappe.db.exists("A2C Participating Bank", {"bank_code": self.tin}))
 
 	def test_profile_update_limits_and_saves(self):
 		from oan_a2c.api.v1.seller.onboarding import get_bank_profile, update_bank_profile

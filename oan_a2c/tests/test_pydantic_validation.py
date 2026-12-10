@@ -212,7 +212,7 @@ class TestPydanticValidation(unittest.TestCase):
 		with self.assertRaises(ValidationError) as ctx:
 			RegisterBankSchema(
 				bank_name="Test Bank",
-				bank_code="TB01",
+				bank_code="0012345678",
 				entity_type="X",
 				registered_street="Street 1",
 				registered_region="Addis",
