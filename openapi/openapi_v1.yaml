@@ -4607,6 +4607,9 @@ components:
       - new_password
     UpdateProfileRequest:
       type: object
+      description: 'Not accepted: My Profile is read-only for every user (A2C-598). Any
+        request is refused with 403 PROFILE_NOT_EDITABLE "Profile cannot be edited." and
+        nothing is saved. The fields below are what the endpoint used to take.'
       properties:
         full_name:
           maxLength: 100

@@ -1167,6 +1167,12 @@ REQ["IAMLoginRequest"] = {
 }
 REQ["ChangePasswordRequest"] = adapt_request_schema("ChangePasswordSchema")
 REQ["UpdateProfileRequest"] = adapt_request_schema("UpdateProfileSchema")
+# A2C-598: added here because the original-spec snapshot predates it.
+REQ["UpdateProfileRequest"]["description"] = (
+	"Not accepted: My Profile is read-only for every user (A2C-598). Any request is refused "
+	'with 403 PROFILE_NOT_EDITABLE "Profile cannot be edited." and nothing is saved. The fields '
+	"below are what the endpoint used to take."
+)
 
 REQ["RegisterBankRequest"] = adapt_request_schema("RegisterBankSchema")
 REQ["UpdateBankProfileRequest"] = adapt_request_schema("UpdateBankProfileSchema")

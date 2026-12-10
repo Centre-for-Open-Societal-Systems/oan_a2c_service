@@ -29,6 +29,7 @@ from oan_a2c.api.auth import (
 	_resolve_gender,
 	_resolve_language,
 	account_email,
+	user_by_email,
 )
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
@@ -805,11 +806,14 @@ def invite_team_member(
 	# A code ("am"), native name or English name.
 	language = _resolve_language(language)
 
-	is_new_user = not frappe.db.exists("User", email)
+	# By docname or by oan_login_email: an account oan_auth_service created is named
+	# `<hash>@id.openagrinet.internal` and keeps the address in oan_login_email.
+	existing_user = user_by_email(email)
+	is_new_user = not existing_user
 
 	if not is_new_user:
 		is_in_this_bank = frappe.db.exists(
-			"User Permission", {"user": email, "allow": "A2C Participating Bank", "for_value": bank}
+			"User Permission", {"user": existing_user, "allow": "A2C Participating Bank", "for_value": bank}
 		)
 		if is_in_this_bank:
 			return success_response(data={"message": _("Team member has already joined.")})
@@ -916,7 +920,15 @@ def list_users():
 	users = frappe.get_all(
 		"User",
 		filters={"name": ("in", bank_users)},
-		fields=["name", "email", "first_name", "enabled", "last_active", "oan_must_change_password"],
+		fields=[
+			"name",
+			"email",
+			"oan_login_email",
+			"first_name",
+			"enabled",
+			"last_active",
+			"oan_must_change_password",
+		],
 	)
 
 	roles = frappe.get_all(
@@ -928,6 +940,12 @@ def list_users():
 	user_role_map = {r.parent: r.role for r in roles}
 
 	for u in users:
+		# The address the member signed up with, not the synthetic id oan_auth_service
+		# names its accounts by. The client keys rows and member actions on `email`
+		# (update_user and reset_member_password accept it), so a member without any
+		# address falls back to the account name rather than null.
+		u["email"] = account_email(u) or u.name
+		u.pop("oan_login_email", None)
 		u["role"] = user_role_map.get(u.name)
 		# Surfaced so the team list can flag members who have not yet set their own
 		# password — the ones whose credential the admin still knows.
@@ -1004,6 +1022,8 @@ def _assert_can_manage_member(email: str) -> tuple[bool, bool]:
 def update_user(
 	email: str, full_name: str | None = None, role: str | None = None, enabled: bool | None = None
 ):
+	# The team list returns a member's real address; find the account it belongs to.
+	email = user_by_email(email) or email
 	_assert_can_manage_member(email)
 
 	if role is not None:
@@ -1053,6 +1073,8 @@ def reset_member_password(email: str, password: str):
 	That is deliberate — when the reason for the reset is a suspected compromise,
 	"issue a new password" has to also mean "cut off the current session".
 	"""
+	# The team list returns a member's real address; find the account it belongs to.
+	email = user_by_email(email) or email
 	_assert_can_manage_member(email)
 
 	from oan_auth_service.api.v1.auth import issue_temporary_password

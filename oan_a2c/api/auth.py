@@ -1,13 +1,12 @@
-from typing import Annotated
-
 import frappe
 from frappe import _
-from oan_auth_service.api.utils import rate_limit_per_user, validate_mobile
-from pydantic import BaseModel, BeforeValidator, Field, field_validator
+from oan_auth_service.api.utils import rate_limit_per_user
+from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace.farmer_identity import get_own_fayda_id
 from oan_a2c.a2c_marketplace.permissions import (
 	PERMISSION_ACTIONS,
+	ProfileNotEditable,
 	a2c_doctypes,
 	holds,
 	is_development_agent,
@@ -18,7 +17,6 @@ from oan_a2c.a2c_marketplace.permissions import (
 from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
 	FieldValidationError,
-	GenderValue,
 	PersonName,
 	handle_api_errors,
 	success_response,
@@ -27,34 +25,6 @@ from oan_a2c.api.utils import (
 )
 
 me_route = prefixed("/api/v1/me")
-
-
-def _blank_gender_is_required(value):
-	# A blank gender used to fail the Literal check with "Input should be 'Male', ...".
-	if isinstance(value, str):
-		value = value.strip()
-		if not value:
-			raise ValueError("Gender is required")
-	return value
-
-
-class UpdateProfileSchema(BaseModel):
-	"""PATCH body. A field left out means "unchanged".
-
-	Sending a field empty is refused for full_name and gender (everyone) and for
-	phone_number and language (everyone but farmers, see update_profile).
-	"""
-
-	# Checked only when sent. The UI sends it on every save, so a stored name that
-	# breaks the rule has to be fixed before anything else on the profile is saved.
-	full_name: PersonName | None = Field(default=None)
-	phone_number: str | None = Field(default=None)
-	language: str | None = Field(default=None)
-	user_image: str | None = Field(default=None)
-	gender: Annotated[
-		GenderValue | None,
-		BeforeValidator(_blank_gender_is_required),
-	] = Field(default=None)
 
 
 class ChangePasswordSchema(BaseModel):
@@ -219,6 +189,20 @@ def account_email(user_doc) -> str | None:
 	return email
 
 
+def user_by_email(email: str | None) -> str | None:
+	"""The name of the User whose email is `email`, or None.
+
+	Checks the docname first (accounts created inside this app are named by their
+	address), then `oan_login_email`, where oan_auth_service keeps the real address of
+	the accounts it names `<hash>@id.openagrinet.internal`. Both are unique, so at most
+	one user matches each.
+	"""
+	email = (email or "").strip().lower()
+	if not email:
+		return None
+	return frappe.db.exists("User", email) or frappe.db.get_value("User", {"oan_login_email": email}, "name")
+
+
 @me_route("/profile", methods=("GET",), summary="Get user profile")
 @handle_api_errors
 def get_user_profile():
@@ -245,7 +229,9 @@ def get_user_profile():
 	else:
 		user_role_label = _USER_TYPE_LABELS.get(user_type) or (roles[0] if roles else "User")
 	organization = bank_context.get("bank_name") or "OpenAgriNet"
-	employee_id = getattr(user, "employee_id", None) or getattr(user, "employee", None) or user.name
+	# Never the account's docname: for oan_auth_service accounts that is the synthetic
+	# `<hash>@id.openagrinet.internal` id, which the UI showed as the email (A2C-598).
+	employee_id = getattr(user, "employee_id", None) or getattr(user, "employee", None) or account_email(user)
 
 	member_since = ""
 	if getattr(user, "creation", None):
@@ -361,138 +347,20 @@ def _phone_in_use() -> FieldValidationError:
 	)
 
 
-def _resolve_phone_number(value: str, user) -> str:
-	"""Validate a new profile phone number and return it in E.164.
-
-	User.mobile_no is a unique column. Without the check below a number held by
-	another account reaches user.save() as a UniqueValidationError whose message is
-	only the doctype -- "User" -- on Postgres (Frappe adds "Mobile No must be unique"
-	on MariaDB alone), which is the bare error A2C-569 reported.
-	"""
-	try:
-		phone_number = validate_mobile(value)
-	except frappe.ValidationError as e:
-		raise FieldValidationError(str(e), field="phone_number") from e
-
-	if frappe.db.exists("User", {"mobile_no": phone_number, "name": ("!=", user.name)}):
-		raise _phone_in_use()
-	return phone_number
-
-
-# Marked * on the Settings & Profile form. Full Name and Gender are refused blank by
-# UpdateProfileSchema for everyone.
-_REQUIRED_PROFILE_FIELDS = {
-	"phone_number": "Phone Number is required",
-	"language": "Language is required",
-}
-
-
-def _refuse_clearing_required_fields(user, **values) -> None:
-	"""Refuse a required profile field sent empty (A2C-567: blank "*" fields were saved).
-
-	Only a field that is sent is checked: one left out stays unchanged, so an avatar-only
-	update from a user with no stored phone still works. Farmers are exempt: their
-	details come from the farmer registry, can be legitimately blank, and the UI shows
-	their profile read-only.
-	"""
-	if _classify_user_type(user.name) == "farmer":
-		return
-	errors = {
-		field: _(_REQUIRED_PROFILE_FIELDS[field])
-		for field, value in values.items()
-		if value is not None and not value.strip()
-	}
-	if errors:
-		raise FieldValidationError(errors=errors)
-
-
-def _user_owned_file(file_url: str | None, user: str) -> str | None:
-	"""File name if `user` uploaded it, else None.
-
-	Mirrors ``_bank_owned_file`` in api/v1/seller/onboarding.py. ``user_image`` arrives
-	as an arbitrary caller-supplied string, so it must never be trusted as a reference
-	to adopt or delete: without this check a user can point ``user_image`` at any
-	``file_url`` in the system -- including /private/files KYC, loan and consent
-	documents -- and have the next profile update delete it.
-	"""
-	if not file_url:
-		return None
-	row = frappe.db.get_value("File", {"file_url": file_url}, ["name", "owner"], as_dict=True)
-	if not row or row.owner != user:
-		return None
-	return row.name
-
-
 @me_route("/profile", methods=("PATCH",), summary="Update user profile")
-@validate_request(UpdateProfileSchema)
 @handle_api_errors
-def update_profile(
-	full_name: str | None = None,
-	phone_number: str | None = None,
-	language: str | None = None,
-	user_image: str | None = None,
-	gender: str | None = None,
-):
-	"""
-	Updates the authenticated user's profile details.
+def update_profile(**kwargs):
+	"""Refuse every profile edit: My Profile is read-only for all users (A2C-598).
 
-	Note on Image Uploads: The client should first upload the image via POST /v1/images
-	and pass the returned `file_url` here as `user_image`. (Frappe's own
-	/api/method/upload_file is not an option: it sits outside the /v1 namespace the JWT
-	middleware covers, so a Bearer-token caller is treated as Guest there.) The URL must
-	belong to a file this user uploaded -- any other reference is rejected with 403.
-	Pass an empty string to clear the avatar.
+	Bank staff are the only accounts this app creates; their name and contact details
+	come from the account and bank records. Farmer and Development Agent profiles come
+	from outside oan_a2c. Answered with 403 PROFILE_NOT_EDITABLE whatever the body, and
+	nothing is saved. Kept as a route, rather than removed, so an older client gets a
+	clear message instead of a 404.
 	"""
 	if frappe.session.user == "Guest":
 		frappe.throw(_("Not permitted"), frappe.AuthenticationError)
-
-	user = frappe.get_doc("User", frappe.session.user)
-	_refuse_clearing_required_fields(user, phone_number=phone_number, language=language)
-
-	if full_name is not None:
-		# Already trimmed and checked by UpdateProfileSchema (validate_person_name).
-		user.first_name = full_name
-		user.last_name = ""
-	if phone_number is not None:
-		phone_number = phone_number.strip()
-		# Only a changed number is validated: clients resend the stored value on every
-		# save, and a legacy number must not block an unrelated name/language edit.
-		if phone_number and phone_number != user.mobile_no:
-			phone_number = _resolve_phone_number(phone_number, user)
-		user.mobile_no = phone_number
-	if language is not None:
-		user.language = _resolve_language(language)
-	if gender is not None:
-		user.gender = _resolve_gender(gender.strip())
-	if user_image is not None:
-		user_image = user_image.strip()
-		# An empty string clears the avatar; any other value must name a file this user
-		# actually uploaded, or it is a reference to someone else's document.
-		if user_image and not _user_owned_file(user_image, frappe.session.user):
-			frappe.throw(_("Invalid image reference."), frappe.PermissionError)
-		if user.user_image and user.user_image != user_image:
-			# Ownership-gated as well, so a previously stored hostile value cannot be
-			# used to delete another user's file.
-			old_file = _user_owned_file(user.user_image, frappe.session.user)
-			if old_file:
-				frappe.delete_doc("File", old_file, ignore_permissions=True, force=True)
-		user.user_image = user_image
-
-	# Note on ignore_permissions: We use this because giving users global "Write"
-	# access to the User DocType is a security risk. By ignoring permissions here,
-	# we securely allow users to update ONLY their own specific allowed profile
-	# fields (name, phone, language, photo) without granting them raw table permissions.
-	# Savepoint: on Postgres a failed write aborts the whole transaction.
-	frappe.db.savepoint("a2c_update_profile")
-	try:
-		user.save(ignore_permissions=True)
-	except frappe.UniqueValidationError as e:
-		# Another request took the number between the check above and this save.
-		# mobile_no is the only unique field this endpoint writes.
-		frappe.db.rollback(save_point="a2c_update_profile")
-		raise _phone_in_use() from e
-
-	return get_user_profile()
+	raise ProfileNotEditable(_("Profile cannot be edited."))
 
 
 @me_route("/password", methods=("PATCH",), summary="Change password")
