@@ -767,13 +767,16 @@ class TestLoansV1API(ApiTestCase):
 		self.assertEqual(float(loan_app.loan_amount), 12000.0)
 		self.assertEqual(loan_app.loan_reason, "Test loan purpose")
 
-		# 6. Call get_full_profile API and verify response includes these fields
+		# 6. Call get_full_profile API and verify response omits removed farmer/farm profile fields
 		profile_res = get_full_profile(application_id=app_id)
 		self.assertEqual(profile_res["status"], "success")
-		self.assertEqual(profile_res["data"]["gender"], "Male")
-		self.assertEqual(profile_res["data"]["marital_status"], "Married")
-		self.assertEqual(profile_res["data"]["education_level"], "Degree and above")
-		self.assertEqual(float(profile_res["data"]["total_farmland_size_as_landowner"]), 15.5)
+		for removed_field in (
+			"gender",
+			"marital_status",
+			"education_level",
+			"total_farmland_size_as_landowner",
+		):
+			self.assertNotIn(removed_field, profile_res["data"])
 
 		# Clean up
 		frappe.delete_doc("A2C Loan Application", app_id, ignore_permissions=True, force=True)

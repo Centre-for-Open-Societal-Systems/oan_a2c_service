@@ -461,13 +461,7 @@ def get_full_profile(**kwargs):
 		"lead_id": doc.lead_id,
 		"first_name": doc.first_name,
 		"last_name": doc.last_name,
-		"region": doc.region,
-		"woreda": doc.woreda,
-		"kebele": doc.kebele,
-		"language": doc.language,
 		"phone_number": doc.phone_number,
-		"id_type": doc.id_type,
-		"id_number": doc.id_number,
 		"farmer_id": doc.farmer_id,
 		"fayda_id": fayda_id,
 		"consent_id": doc.consent_id,
@@ -485,25 +479,6 @@ def get_full_profile(**kwargs):
 		"loan_officer_name": loan_officer_name,
 		"creation": to_tz_aware_iso(doc.creation),
 		"submitted_at": to_tz_aware_iso(doc.submitted_at) if doc.submitted_at else None,
-		"date_of_birth": str(doc.date_of_birth) if doc.date_of_birth else None,
-		"gender": doc.gender,
-		"marital_status": doc.marital_status,
-		"size_of_family": cint(doc.size_of_family),
-		"number_of_children": cint(doc.number_of_children),
-		"no_of_females_family": cint(doc.no_of_females_family),
-		"no_of_males_family": cint(doc.no_of_males_family),
-		"source_of_income": doc.source_of_income,
-		"education_level": doc.education_level,
-		"family_member_owns_land_independently": bool(doc.family_member_owns_land_independently),
-		"total_farmland_size_as_landowner": flt(doc.total_farmland_size_as_landowner),
-		"total_farmland_size_as_crop_sharing": flt(doc.total_farmland_size_as_crop_sharing),
-		"total_farmland_size_as_rented": flt(doc.total_farmland_size_as_rented),
-		"farmland_size_hectares": doc.farmland_size_hectares,
-		"land_ownership_status": doc.land_ownership_status,
-		"soil_fertility_minerals": doc.soil_fertility_minerals,
-		"moisture_levels": doc.moisture_levels,
-		"certification_id": doc.certification_id,
-		"certification_photo_url": doc.certification_photo_url,
 	}
 
 	user = frappe.session.user
@@ -1196,53 +1171,61 @@ def update_loan_status(**kwargs):
 	doc.db_set("stage_id", resolved["stage_id"])
 	doc.db_set("stage_label", resolved["stage_label"])
 
-	# Apply the status change through the A2C Loan Application Workflow. The workflow enforces
-	# legal transitions and per-role gating, and submits the doc (docstatus 1) on
-	# Approve/Reject (Completed). Illegal/unauthorised targets raise ValidationError.
-	apply_status_transition(doc, target_archetype)
+	# Keep the reason available if apply_status_transition / doc.save() triggers on_update.
+	prev_status_reason = getattr(frappe.flags, "loan_status_reason", None)
+	frappe.flags.loan_status_reason = reason
+	try:
+		# Apply the status change through the A2C Loan Application Workflow. The workflow enforces
+		# legal transitions and per-role gating, and submits the doc (docstatus 1) on
+		# Approve/Reject (Completed). Illegal/unauthorised targets raise ValidationError.
+		apply_status_transition(doc, target_archetype)
 
-	if stage_changed and not status_changed:
-		# Pure stage move inside one archetype: apply_status_transition did nothing, so
-		# the stage fields set above are still unsaved.
-		if doc.docstatus == 0:
-			# Normal path -- the save persists the stage and fires the stats hook.
-			doc.save()
-		else:
-			# A submitted document (Completed / Rejected) cannot be saved again, so the
-			# stage is written directly and the cached counter is corrected by hand.
-			doc.db_set("stage_id", resolved["stage_id"])
-			doc.db_set("stage_label", resolved["stage_label"])
-			from oan_a2c.a2c_marketplace.stats_cache import on_stage_moved
+		if stage_changed and not status_changed:
+			# Pure stage move inside one archetype: apply_status_transition did nothing, so
+			# the stage fields set above are still unsaved.
+			if doc.docstatus == 0:
+				# Normal path -- the save persists the stage and fires the stats hook.
+				doc.save()
+			else:
+				# A submitted document (Completed / Rejected) cannot be saved again, so the
+				# stage is written directly and the cached counter is corrected by hand.
+				doc.db_set("stage_id", resolved["stage_id"])
+				doc.db_set("stage_label", resolved["stage_label"])
+				from oan_a2c.a2c_marketplace.stats_cache import on_stage_moved
 
-			on_stage_moved(doc.bank, before_stage, doc.stage_label or doc.status)
+				on_stage_moved(doc.bank, before_stage, doc.stage_label or doc.status)
 
-	# Insert Loan Application Audit Event
-	description = _("Changed to {0} ({1})").format(resolved["stage_label"], target_archetype)
-	if reason:
-		description += f"\nReason: {reason}"
-	description += f"\nUpdated by: {frappe.session.user}"
+		# Insert Loan Application Audit Event
+		description = _("Changed to {0} ({1})").format(resolved["stage_label"], target_archetype)
+		if reason:
+			description += f"\nReason: {reason}"
+		description += f"\nUpdated by: {frappe.session.user}"
 
-	audit_event = frappe.new_doc("A2C Loan Application Audit Event")
-	audit_event.loan_application = application_id
-	audit_event.bank = doc.bank
-	audit_event.event_type = "Status Changed"
-	audit_event.event_title = "Status Updated"
-	audit_event.event_description = description
-	# ignore_permissions=True: append-only audit trail, same as upload/delete_supporting_document.
-	# Bank Admin/Agent have create=0 on the audit doctype, so a plain insert() throws
-	# PermissionError after the status already changed -- breaking the endpoint for the
-	# very roles it targets and leaving no audit record.
-	audit_event.insert(ignore_permissions=True)
+		audit_event = frappe.new_doc("A2C Loan Application Audit Event")
+		audit_event.loan_application = application_id
+		audit_event.bank = doc.bank
+		audit_event.event_type = "Status Changed"
+		audit_event.event_title = "Status Updated"
+		audit_event.event_description = description
+		# ignore_permissions=True: append-only audit trail, same as upload/delete_supporting_document.
+		# Bank Admin/Agent have create=0 on the audit doctype, so a plain insert() throws
+		# PermissionError after the status already changed -- breaking the endpoint for the
+		# very roles it targets and leaving no audit record.
+		audit_event.insert(ignore_permissions=True)
 
-	# Farmer SMS (queued in this transaction, sent only after it commits). A status or
-	# stage that did not change sends nothing.
-	if status_changed or stage_changed:
-		from oan_a2c.oan_messaging.notify import notify_status_change
+		# Farmer SMS (queued in this transaction, sent only after it commits). A status or
+		# stage that did not change sends nothing.
+		if status_changed or stage_changed:
+			from oan_a2c.oan_messaging.notify import notify_status_change
 
-		notify_status_change(doc, target_archetype, resolved["stage_label"], status_changed=status_changed)
-		# The bank team's and the Development Agent's bell. The stage was written with db_set,
-		# so on_update never sees it as a change.
-		doc.notify_status_changed()
+			notify_status_change(
+				doc, target_archetype, resolved["stage_label"], status_changed=status_changed
+			)
+			# The bank team's and the Development Agent's bell. The stage was written with db_set,
+			# so on_update never sees it as a change.
+			doc.notify_status_changed(reason=reason)
+	finally:
+		frappe.flags.loan_status_reason = prev_status_reason
 
 	return success_response(message=_("Loan status updated to {0}.").format(resolved["stage_label"]))
 

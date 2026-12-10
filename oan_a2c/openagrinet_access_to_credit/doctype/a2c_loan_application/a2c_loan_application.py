@@ -115,7 +115,7 @@ class A2CLoanApplication(Document):
 			docname=self.name,
 		)
 
-	def notify_status_changed(self):
+	def notify_status_changed(self, reason=None):
 		"""Tell the bank's team and the Development Agent the application moved on.
 
 		Called by the API functions that move the application: a stage or status written with
@@ -125,13 +125,14 @@ class A2CLoanApplication(Document):
 			return
 		self.flags.status_notified = True
 		stage_name = self.stage_label or self.status
+		reason = reason or getattr(frappe.flags, "loan_status_reason", None)
+		message = f"Loan Application {self.name} for {self.lead_id or self.name} has been {stage_name}"
+		if reason:
+			message += f"\nReason: {reason}"
 		notify_users(
 			self._bank_recipients() + self._agent_recipients(),
 			subject=f"Loan application {self.name} is now {stage_name}",
-			message=(
-				f"Loan Application {self.name} for {self.lead_id or self.name} "
-				f"has been {stage_name} by {frappe.session.user}"
-			),
+			message=message,
 			doctype="A2C Loan Application",
 			docname=self.name,
 		)
