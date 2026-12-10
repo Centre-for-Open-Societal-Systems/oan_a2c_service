@@ -1,6 +1,8 @@
 import base64
 import binascii
 import json
+import re
+from datetime import timedelta
 from typing import Literal
 
 import frappe
@@ -72,8 +74,8 @@ class SubmitConsentSchema(BaseModel):
 	# form is kept as a local record on the lead / consent request.
 	consent_form_filename: str | None = None
 	consent_form_base64: str | None = None
-	# Deprecated: purpose, data scopes and validity are fixed when the OTP request
-	# is raised (A2C OpenG2P Settings). Still accepted so older clients don't 400.
+	# Deprecated: purpose, data scopes and validity are now set on request_otp
+	# (POST /v1/consent/requests). Still accepted here so older clients don't 400.
 	consent_reason_id: int | None = None
 	validity_months: int | None = None
 	allowed_data_field_ids: list[int] | None = None
@@ -236,37 +238,118 @@ def get_partner_allowed_data_field_ids():
 	)
 
 
+_ISO_DURATION_RE = re.compile(
+	r"^P(?:(?P<years>\d+)Y)?(?:(?P<months>\d+)M)?(?:(?P<weeks>\d+)W)?(?:(?P<days>\d+)D)?$"
+)
+
+
+def _parse_iso_duration(duration: str | None) -> timedelta | None:
+	"""Match Consent Manager's coarse ISO-8601 duration conversion (1Y=365d, 1M=30d)."""
+	if not duration:
+		return None
+	match = _ISO_DURATION_RE.match(duration.strip())
+	if not match:
+		return None
+	parts = {k: int(v) for k, v in match.groupdict().items() if v}
+	if not parts:
+		return None
+	return timedelta(
+		days=parts.get("years", 0) * 365
+		+ parts.get("months", 0) * 30
+		+ parts.get("weeks", 0) * 7
+		+ parts.get("days", 0)
+	)
+
+
+def _options_fingerprint(kwargs: dict) -> dict:
+	return {
+		"consent_type": kwargs.get("consent_type"),
+		"consent_reason_id": kwargs.get("consent_reason_id"),
+		"validity_months": kwargs.get("validity_months"),
+		"allowed_data_field_ids": kwargs.get("allowed_data_field_ids"),
+	}
+
+
 def _resolve_consent_options(
 	client: OpenG2PClient, kwargs: dict
 ) -> tuple[str | None, dict[str, list[str]] | None, int | None]:
-	"""Resolve optional purpose, scoped data fields, and validity from RequestOTPSchema."""
+	"""Resolve and validate purpose, scoped data fields, and validity from RequestOTPSchema."""
 	consent_type = kwargs.get("consent_type")
 	consent_reason_id = kwargs.get("consent_reason_id")
 	validity_months = kwargs.get("validity_months")
 	allowed_data_field_ids = kwargs.get("allowed_data_field_ids")
 
+	if consent_type == "baseline" and allowed_data_field_ids is not None:
+		frappe.throw(
+			_("Cannot specify allowed_data_field_ids when consent_type is baseline."),
+			frappe.ValidationError,
+		)
+	if consent_type == "specific" and allowed_data_field_ids is None:
+		frappe.throw(
+			_("allowed_data_field_ids is required when consent_type is specific."),
+			frappe.ValidationError,
+		)
+
+	needs_bindings = (
+		consent_reason_id is not None or allowed_data_field_ids is not None or validity_months is not None
+	)
+	bindings = client.get_bindings() if needs_bindings else []
+
 	purpose: str | None = None
 	if consent_reason_id is not None:
-		purposes = list(dict.fromkeys(p for b in client.get_bindings() for p in b["allowed_purposes"]))
+		purposes = list(dict.fromkeys(p for b in bindings for p in b["allowed_purposes"]))
 		if not (1 <= consent_reason_id <= len(purposes)):
 			frappe.throw(_("Invalid consent reason."), frappe.ValidationError)
 		purpose = purposes[consent_reason_id - 1]
+
+	effective_purpose = purpose or client.settings.purpose_code or "loan_origination"
 
 	selected_scopes: dict[str, list[str]] | None = None
 	if consent_type != "baseline" and allowed_data_field_ids is not None:
 		if not allowed_data_field_ids:
 			frappe.throw(_("Select at least one data field."), frappe.ValidationError)
-		all_scopes = [
-			(b["data_controller"], s) for b in client.get_bindings() for s in b["allowed_data_scopes"]
-		]
+		all_scopes = [(b, s) for b in bindings for s in b["allowed_data_scopes"]]
 		selected_scopes = {}
 		for field_id in allowed_data_field_ids:
 			if not (1 <= field_id <= len(all_scopes)):
 				frappe.throw(_("Invalid data field selection."), frappe.ValidationError)
-			controller, scope = all_scopes[field_id - 1]
+			binding, scope = all_scopes[field_id - 1]
+			allowed_purposes = binding.get("allowed_purposes") or []
+			if allowed_purposes and effective_purpose not in allowed_purposes:
+				frappe.throw(
+					_("Data field '{0}' is not allowed for purpose '{1}'.").format(scope, effective_purpose),
+					frappe.ValidationError,
+				)
+			controller = binding["data_controller"]
 			scopes_for_ctrl = selected_scopes.setdefault(controller, [])
 			if scope not in scopes_for_ctrl:
 				scopes_for_ctrl.append(scope)
+
+	if validity_months is not None and bindings:
+		if selected_scopes is not None:
+			active_bindings = [b for b in bindings if b["data_controller"] in selected_scopes]
+		else:
+			active_bindings = [
+				b
+				for b in bindings
+				if (not (b.get("allowed_purposes") or []) or effective_purpose in b["allowed_purposes"])
+				and b.get("allowed_data_scopes")
+			]
+		limits = [
+			parsed
+			for b in active_bindings
+			if (parsed := _parse_iso_duration(b.get("max_validity_duration"))) is not None
+		]
+		if limits:
+			min_limit = min(limits)
+			requested_td = timedelta(days=validity_months * 30)
+			if requested_td > min_limit:
+				frappe.throw(
+					_("Requested validity ({0} days) exceeds the maximum allowed ({1} days).").format(
+						requested_td.days, min_limit.days
+					),
+					frappe.ValidationError,
+				)
 
 	return purpose, selected_scopes, validity_months
 
@@ -328,9 +411,15 @@ def request_otp(**kwargs):
 		frappe.cache().set_value(lock_key, "1", expires_in_sec=10)
 
 		# Check cached response
+		cached_opts = frappe.cache().get_value(f"idempotency:request_otp_opts:{idempotency_key}")
 		cached_res = frappe.cache().get_value(f"idempotency:request_otp:{idempotency_key}")
 		if cached_res:
 			frappe.cache().delete_value(lock_key)
+			if cached_opts is not None and cached_opts != _options_fingerprint(kwargs):
+				frappe.throw(
+					_("Idempotency key reused with different consent options."),
+					frappe.ValidationError,
+				)
 			return cached_res
 
 		# Check existing mapping in cache
@@ -338,6 +427,11 @@ def request_otp(**kwargs):
 		if existing_req_name:
 			txn_id = frappe.db.get_value("A2C Consent Request", existing_req_name, "otp_transaction_id")
 			frappe.cache().delete_value(lock_key)
+			if cached_opts is not None and cached_opts != _options_fingerprint(kwargs):
+				frappe.throw(
+					_("Idempotency key reused with different consent options."),
+					frappe.ValidationError,
+				)
 			return success_response(
 				data={
 					"consent_request": existing_req_name,
@@ -438,6 +532,11 @@ def request_otp(**kwargs):
 		if idempotency_key:
 			frappe.cache().set_value(
 				f"idempotency:request_otp:{idempotency_key}", res_payload, expires_in_sec=86400
+			)
+			frappe.cache().set_value(
+				f"idempotency:request_otp_opts:{idempotency_key}",
+				_options_fingerprint(kwargs),
+				expires_in_sec=86400,
 			)
 			frappe.cache().set_value(
 				f"idempotency_consent_req:{idempotency_key}", doc.name, expires_in_sec=86400

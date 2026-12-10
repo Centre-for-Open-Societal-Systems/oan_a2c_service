@@ -22,13 +22,14 @@ import json
 import os
 import time
 import uuid
+from datetime import timedelta
 from typing import Any
 
 import frappe
 import jwt
 import requests
 from frappe import _
-from frappe.utils import add_months, now_datetime
+from frappe.utils import now_datetime
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from oan_a2c.api.utils import to_tz_aware_iso
@@ -512,7 +513,8 @@ class OpenG2PClient:
 		}
 		if validity_months is not None:
 			valid_from = now_datetime()
-			valid_until = add_months(valid_from, validity_months)
+			# Consent Manager measures policy max_validity_duration in 30-day months.
+			valid_until = valid_from + timedelta(days=validity_months * 30)
 			body["validity"] = {
 				"valid_from": to_tz_aware_iso(valid_from),
 				"valid_until": to_tz_aware_iso(valid_until),
