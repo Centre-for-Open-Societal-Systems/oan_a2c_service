@@ -177,6 +177,7 @@ class TestNotifications(unittest.TestCase):
 				"last_name": "Kebede",
 				"phone_number": "+251911000001",
 				"loan_amount": 500,
+				"requested_amount": 500,
 				"status": "Submitted",
 			}
 		).insert(ignore_permissions=True)
