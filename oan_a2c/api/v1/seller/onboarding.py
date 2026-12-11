@@ -4,12 +4,15 @@ import frappe
 from frappe import _
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import (
+	RequiredPhone,
 	SafeEmail,
+	UserEmail,
 	api_doc,
 	handle_api_errors,
 	rate_limit_per_user,
 	require_permission,
 	success_response,
+	validate_phone_string,
 	validate_request,
 )
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -41,15 +44,7 @@ from oan_a2c.api.auth import (
 	account_email,
 	user_by_email,
 )
-from oan_a2c.api.utils import (
-	FieldValidationError,
-	GenderValue,
-	PersonName,
-	RequiredPhone,
-	UserEmail,
-	file_download_response,
-	validate_phone_string,
-)
+from oan_a2c.api.utils import FieldValidationError, GenderValue, PersonName, file_download_response
 from oan_a2c.api.v1.auth import create_user_account
 
 bank_route = prefixed("/api/v1/banks")
