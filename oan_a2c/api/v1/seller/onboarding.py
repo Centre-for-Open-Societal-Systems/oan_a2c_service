@@ -6,7 +6,6 @@ from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import (
 	RequiredPhone,
 	SafeEmail,
-	UserEmail,
 	api_doc,
 	handle_api_errors,
 	rate_limit_per_user,
@@ -44,7 +43,7 @@ from oan_a2c.api.auth import (
 	account_email,
 	user_by_email,
 )
-from oan_a2c.api.utils import FieldValidationError, GenderValue, PersonName, file_download_response
+from oan_a2c.api.utils import FieldValidationError, GenderValue, PersonName, UserEmail, file_download_response
 from oan_a2c.api.v1.auth import create_user_account
 
 bank_route = prefixed("/api/v1/banks")
