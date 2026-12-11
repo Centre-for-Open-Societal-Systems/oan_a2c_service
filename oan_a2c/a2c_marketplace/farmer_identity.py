@@ -19,7 +19,7 @@ Development Agents act for farmers through a lead and are not limited by this.
 import frappe
 from frappe import _
 
-from oan_a2c.a2c_marketplace.permissions import NotOwnFaydaId
+from oan_a2c.a2c_marketplace.permissions import NotOwnFaydaId, is_development_agent
 
 FAYDA_ID_TYPE = "uid"
 
@@ -112,3 +112,83 @@ def assert_own_fayda_id(fayda_id, user=None) -> None:
 	"""Raise NotOwnFaydaId unless `fayda_id` is the user's recorded Fayda ID."""
 	if not is_same_fayda_id(get_own_fayda_id(user), fayda_id):
 		refuse_not_own_fayda_id()
+
+
+# ─── Masking (A2C-610) ────────────────────────────────────────────────────────
+# A Development Agent never receives a farmer's full Fayda ID: every API reply to
+# one carries it masked, last 4 digits visible. Bank users and the farmer are not
+# affected.
+
+FAYDA_MASK_CHAR = "•"
+# Fixed width, so the mask does not give away how long the ID is.
+FAYDA_MASK = FAYDA_MASK_CHAR * 8
+FAYDA_VISIBLE_DIGITS = 4
+
+
+def mask_fayda_id(value):
+	"""`••••••••1234`: a fixed mask and the ID's last 4 digits.
+
+	None and blank values come back unchanged, and so does a value that is already
+	masked. An ID of 4 digits or fewer is masked whole, since its last 4 would be all
+	of it.
+	"""
+	if value is None:
+		return None
+	text = str(value).strip()
+	if not text or text.startswith(FAYDA_MASK_CHAR):
+		return text
+	digits = normalize_fayda_id(text)
+	if len(digits) <= FAYDA_VISIBLE_DIGITS:
+		return FAYDA_MASK
+	return FAYDA_MASK + digits[-FAYDA_VISIBLE_DIGITS:]
+
+
+def hides_fayda_id(user=None) -> bool:
+	"""True when `user` (default: the caller) may only see masked Fayda IDs."""
+	return is_development_agent(user or frappe.session.user)
+
+
+def fayda_id_for_caller(value, user=None):
+	"""`value` as the caller may see it: masked for a Development Agent."""
+	return mask_fayda_id(value) if hides_fayda_id(user) else value
+
+
+def redact_fayda_ids(data, fayda_ids):
+	"""A copy of `data` (any JSON value) with every occurrence of `fayda_ids` masked.
+
+	For the stored registry message (farmer_data), which carries the ID under keys
+	this app does not control. A value matches when its digits equal an ID's digits,
+	so "FAN-1234…" and an integer both count; a string that contains an ID among
+	other text has that part masked.
+	"""
+	ids = {}
+	for fayda_id in fayda_ids or ():
+		text = str(fayda_id or "").strip()
+		digits = "".join(ch for ch in text if ch.isdigit())
+		# An ID with no digits, or too short to mask, cannot be matched safely.
+		if len(digits) > FAYDA_VISIBLE_DIGITS:
+			ids[digits] = text
+	if not ids:
+		return data
+	return _redact(data, ids)
+
+
+def _redact(value, ids: dict):
+	if isinstance(value, dict):
+		return {key: _redact(item, ids) for key, item in value.items()}
+	if isinstance(value, list):
+		return [_redact(item, ids) for item in value]
+	if isinstance(value, bool) or not isinstance(value, str | int):
+		return value
+	text = str(value)
+	# The ID inside other text: mask just that part, keep the rest.
+	for digits, raw in ids.items():
+		for form in (raw, digits):
+			if form in text:
+				text = text.replace(form, mask_fayda_id(digits))
+	if text != str(value):
+		return text
+	# The ID written another way ("1234 5678 …", an integer): mask the whole value.
+	if "".join(ch for ch in text if ch.isdigit()) in ids:
+		return mask_fayda_id(text)
+	return value

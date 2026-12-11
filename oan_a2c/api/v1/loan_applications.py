@@ -8,7 +8,13 @@ from oan_auth_service.api.utils import require_permission
 from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import MAX_LOAN_AMOUNT, MAX_QUERY_AMOUNT
-from oan_a2c.a2c_marketplace.farmer_identity import is_filled_profile
+from oan_a2c.a2c_marketplace.farmer_identity import (
+	FAYDA_ID_TYPE,
+	hides_fayda_id,
+	is_filled_profile,
+	mask_fayda_id,
+	redact_fayda_ids,
+)
 from oan_a2c.a2c_marketplace.permissions import can_see_onboarding_step, get_user_farmer_profile, is_farmer
 from oan_a2c.a2c_marketplace.stages import (
 	SUCCESSFUL_ARCHETYPES,
@@ -29,6 +35,7 @@ from oan_a2c.api.utils import (
 	to_tz_aware_iso,
 	validate_request,
 )
+from oan_a2c.api.v1.consent.bene360 import extract_uin
 from oan_a2c.api.v1.consent.registry_view import build_registry_view
 
 
@@ -274,6 +281,18 @@ def _get_consent_details(consent_id: str) -> dict:
 	return res_fields
 
 
+def _farmer_data_for_caller(raw_data, *fayda_ids) -> tuple:
+	"""(farmer_data, registry_view) as the caller may see them.
+
+	A2C-610: a Development Agent's copy has the farmer's Fayda ID masked wherever the
+	registry message carries it. `fayda_ids` are the IDs already known for the farmer;
+	the record's own UIN is added to them.
+	"""
+	if raw_data and hides_fayda_id():
+		raw_data = redact_fayda_ids(raw_data, [*fayda_ids, extract_uin(raw_data)])
+	return raw_data or {}, build_registry_view(raw_data)
+
+
 @validate_request(GetBasicProfileSchema)
 @handle_api_errors
 def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | None = None):
@@ -324,15 +343,10 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 
 	data = {"farmer_profile_created": bool(profile_name)}
 
+	profile = None
 	if profile_name:
 		frappe.has_permission("A2C Farmer Profile", "read", doc=profile_name, throw=True)
 		profile = frappe.get_doc("A2C Farmer Profile", profile_name)
-		raw_data = profile.get("farmer_data_json")
-		if isinstance(raw_data, str):
-			try:
-				raw_data = json.loads(raw_data)
-			except Exception:
-				pass
 		data.update(
 			{
 				"first_name": profile.first_name,
@@ -342,12 +356,11 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 				"region": profile.region,
 				"woreda": profile.woreda,
 				"kebele": profile.kebele,
-				"farmer_data": raw_data or {},
-				"registry_view": build_registry_view(raw_data),
 			}
 		)
 		consent_id = profile.consent_id or consent_id
 
+	consent_fayda_id = None
 	if consent_id:
 		consent_doc_data = (
 			frappe.db.get_value(
@@ -358,18 +371,35 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 			)
 			or {}
 		)
+		consent_fayda_id = consent_doc_data.get("farmer_fayda_id")
 		data["consent_request"] = {
 			"name": consent_id,
 			"status": consent_doc_data.get("status"),
 			"otp_verified": bool(consent_doc_data.get("otp_verified_at")),
 			# Approved means granted; this says whether the farmer's data was also fetched.
 			"data_fetched": bool(consent_doc_data.get("data_fetched_at")),
-			"farmer_fayda_id": consent_doc_data.get("farmer_fayda_id"),
+			"farmer_fayda_id": consent_fayda_id,
 		}
 		if include_consent_data:
 			data.update(_get_consent_details(consent_id))
 	else:
 		data["consent_request"] = None
+
+	if profile:
+		raw_data = profile.get("farmer_data_json")
+		if isinstance(raw_data, str):
+			try:
+				raw_data = json.loads(raw_data)
+			except Exception:
+				pass
+		profile_fayda_id = profile.id_number if profile.id_type == FAYDA_ID_TYPE else None
+		data["farmer_data"], data["registry_view"] = _farmer_data_for_caller(
+			raw_data, profile_fayda_id, consent_fayda_id
+		)
+
+	# A2C-610: a Development Agent gets the Fayda ID masked, never the full value.
+	if data["consent_request"] and hides_fayda_id():
+		data["consent_request"]["farmer_fayda_id"] = mask_fayda_id(consent_fayda_id)
 
 	return success_response(data=data, message="Basic profile retrieved successfully")
 
@@ -446,7 +476,8 @@ def get_full_profile(**kwargs):
 	doc = _get_app(application_id)
 	status_info = status_payload(doc)
 
-	fayda_id = doc.id_number if doc.id_type == "uid" else None
+	fayda_id = doc.id_number if doc.id_type == FAYDA_ID_TYPE else None
+	hide_fayda_id = hides_fayda_id()
 
 	loan_officer_name = None
 	if doc.loan_officer:
@@ -463,7 +494,8 @@ def get_full_profile(**kwargs):
 		"last_name": doc.last_name,
 		"phone_number": doc.phone_number,
 		"farmer_id": doc.farmer_id,
-		"fayda_id": fayda_id,
+		# A2C-610: masked for a Development Agent.
+		"fayda_id": mask_fayda_id(fayda_id) if hide_fayda_id else fayda_id,
 		"consent_id": doc.consent_id,
 		"loan_type": _resolve_loan_type(doc),
 		"loan_product": doc.loan_product,
@@ -493,8 +525,12 @@ def get_full_profile(**kwargs):
 			raw_data = json.loads(raw_data)
 		except Exception:
 			pass
-	data["farmer_data"] = raw_data or {}
-	data["registry_view"] = build_registry_view(raw_data)
+	consent_fayda_id = (
+		frappe.db.get_value("A2C Consent Request", doc.consent_id, "farmer_fayda_id")
+		if hide_fayda_id and doc.consent_id
+		else None
+	)
+	data["farmer_data"], data["registry_view"] = _farmer_data_for_caller(raw_data, fayda_id, consent_fayda_id)
 	data["supporting_documents"] = _list_supporting_documents(application_id)
 
 	return success_response(data=data, message="Full profile retrieved successfully")
@@ -763,8 +799,14 @@ def get_all_loans(**kwargs):
 
 	build_status_payloads(records)
 	_batch_resolve_loan_types(records)
+	hide_fayda_id = hides_fayda_id(user)
 	for r in records:
-		r["fayda_id"] = r["id_number"] if r.get("id_type") == "uid" else None
+		r["fayda_id"] = r["id_number"] if r.get("id_type") == FAYDA_ID_TYPE else None
+		# A2C-610: a Development Agent gets the ID masked, in both fields that carry it.
+		if hide_fayda_id:
+			r["fayda_id"] = mask_fayda_id(r["fayda_id"])
+			if r.get("id_type") == FAYDA_ID_TYPE:
+				r["id_number"] = mask_fayda_id(r["id_number"])
 		r["loan_amount"] = float(r["loan_amount"]) if r.get("loan_amount") else 0.0
 		if can_see_step:
 			r["step"] = cint(r.get("step"))
