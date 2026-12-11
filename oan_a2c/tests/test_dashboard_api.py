@@ -351,7 +351,7 @@ class TestDashboardApi(unittest.TestCase):
 			frappe.db.delete("A2C Dashboard Snapshot", {"name": doc.name})
 
 	def test_guest_can_call_the_rest_route(self):
-		status, body = ApiTestCase.api(self, "GET", "/v1/charts/a2cKpis", query={"provider": self.bank})
+		status, body = ApiTestCase.api(self, "GET", "/api/v1/charts/a2cKpis", query={"provider": self.bank})
 		self.assertEqual(status, 200)
 		self.assertEqual(body["status"], "success")
 		self.assertEqual(body["data"][0]["applications_total"], 4)
