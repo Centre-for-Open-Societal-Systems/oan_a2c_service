@@ -4,13 +4,14 @@ import frappe
 from frappe import _
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import api_doc, rate_limit_per_user, require_permission
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from oan_a2c.a2c_marketplace.bank_profile import (
 	ENTITY_TYPE,
 	LEGAL_ENTITY_NAME,
 	STREET_ADDRESS,
 	BankProfileFields,
+	list_required_on_register,
 	org_text_input,
 	postal_code,
 	required_on_register,
@@ -73,6 +74,8 @@ def assert_can_assign(role: str) -> str:
 class RegisterBankSchema(BankProfileFields):
 	"""POST /v1/banks. Inherits every profile rule; re-declares only what registration
 	requires."""
+
+	model_config = ConfigDict(json_schema_extra=list_required_on_register)
 
 	bank_name: Annotated[str, org_text_input("Legal entity name", allow_none=False), LEGAL_ENTITY_NAME] = (
 		required_on_register()

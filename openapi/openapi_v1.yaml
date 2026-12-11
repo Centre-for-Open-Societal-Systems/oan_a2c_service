@@ -4621,18 +4621,20 @@ components:
       required:
       - return_url
     ChangePasswordRequest:
+      type: object
       properties:
         current_password:
           minLength: 1
+          title: Current Password
           type: string
         new_password:
           maxLength: 64
           minLength: 8
+          title: New Password
           type: string
       required:
       - current_password
       - new_password
-      type: object
     UpdateProfileRequest:
       type: object
       description: 'Not accepted: My Profile is read-only for every user (A2C-598). Any request is refused
@@ -4667,202 +4669,282 @@ components:
           type: string
           nullable: true
     RegisterBankRequest:
-      description: 'POST /v1/banks. Inherits every profile rule; re-declares only what registration
-
-        requires.'
+      type: object
       properties:
         bank_name:
-          type: string
-        bank_code:
+          description: Legal entity name. Trimmed before the length check; the trimmed value is saved.
+          maxLength: 140
+          minLength: 2
+          title: Bank Name
           type: string
         brand_name:
+          description: Brand / display name. Trimmed before the length check; blank is saved as empty.
+          maxLength: 140
+          minLength: 2
           type: string
-          default: null
           nullable: true
+        bank_code:
+          description: 'Required. Tax registration number (TIN): 9 to 10 digits (0-9), no spaces or special
+            characters; surrounding spaces trimmed, saved as entered. Invalid: 400 VALIDATION_ERROR with
+            details.bank_code "Tax registration number must be 9–10 digits, with no spaces or special
+            characters."; missing or blank: "Tax registration number is required."'
+          maxLength: 10
+          minLength: 9
+          pattern: ^[0-9]{9,10}$
+          title: Bank Code
+          type: string
         entity_type:
+          description: Trimmed before the length check; the trimmed value is saved.
+          maxLength: 140
+          minLength: 2
+          title: Entity Type
           type: string
-        website:
-          type: string
-          default: null
-          nullable: true
         registered_street:
+          description: Trimmed before the length check; the trimmed value is saved.
+          maxLength: 140
+          minLength: 2
+          title: Registered Street
           type: string
         registered_kebele_village:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         registered_woreda_district:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         registered_zone:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         registered_region:
           maxLength: 140
           minLength: 2
+          title: Registered Region
           type: string
         registered_country:
           maxLength: 140
           minLength: 2
+          title: Registered Country
           type: string
         registered_postal_code:
+          description: 'Required. 4 to 6 digits (0-9), surrounding spaces trimmed. Invalid: "Postal code
+            must be 4–6 digits."; missing or blank: "Postal code is required."'
+          maxLength: 6
+          minLength: 4
+          pattern: ^\d{4,6}$
+          title: Registered Postal Code
           type: string
         registered_email:
+          description: Work email. Must equal the email of the caller's account (case ignored), else 400
+            VALIDATION_ERROR with details.registered_email "Work email must match your account email."
+            The account's value is saved.
           type: string
           nullable: true
         registered_phone:
+          description: Phone number (E.164). Must equal the caller's account mobile number, else 400 VALIDATION_ERROR
+            with details.registered_phone "Phone number must match your account phone number."
+          title: Registered Phone
           type: string
+        website:
+          description: Trimmed before the length check; the trimmed value is saved.
+          maxLength: 140
+          pattern: ^(https?:\/\/)?(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{2,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)$
+          type: string
+          nullable: true
       required:
+      - bank_name
+      - bank_code
+      - entity_type
+      - registered_street
       - registered_region
       - registered_country
+      - registered_postal_code
       - registered_email
       - registered_phone
-      type: object
     UpdateBankProfileRequest:
-      description: 'PUT /v1/banks/me/profile. A field left out (None) stays unchanged; a required
-
-        one sent blank is refused.'
+      type: object
       properties:
-        bank_name:
-          type: string
-          default: null
-          nullable: true
         bank_code:
+          description: 'Left out means unchanged. Tax registration number (TIN): 9 to 10 digits (0-9),
+            no spaces or special characters; surrounding spaces trimmed, saved as entered. Invalid: 400
+            VALIDATION_ERROR with details.bank_code "Tax registration number must be 9–10 digits, with
+            no spaces or special characters."; blank: "Tax registration number is required." A TIN already
+            used by another bank: "This registration number is already in use."'
+          maxLength: 10
+          minLength: 9
+          pattern: ^[0-9]{9,10}$
           type: string
-          default: null
+          nullable: true
+        bank_name:
+          description: Legal entity name. Left out means unchanged; blank is refused. Trimmed before the
+            length check.
+          maxLength: 140
+          minLength: 2
+          type: string
           nullable: true
         brand_name:
+          description: Trimmed before the length check; the trimmed value is saved. Blank clears the field.
+          maxLength: 140
+          minLength: 2
           type: string
-          default: null
           nullable: true
         entity_type:
+          description: Left out means unchanged; blank is refused. Trimmed before the length check.
+          maxLength: 140
+          minLength: 2
           type: string
-          default: null
           nullable: true
         website:
+          description: Trimmed before the length check; the trimmed value is saved. Blank clears the field.
+          maxLength: 140
+          pattern: ^(https?:\/\/)?(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{2,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)$
           type: string
-          default: null
           nullable: true
         registered_street:
+          description: Left out means unchanged; blank is refused. Trimmed before the length check.
+          maxLength: 140
+          minLength: 2
           type: string
-          default: null
           nullable: true
         registered_kebele_village:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         registered_woreda_district:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         registered_zone:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         registered_region:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         registered_country:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         registered_postal_code:
+          description: 'Left out means unchanged. 4 to 6 digits (0-9), surrounding spaces trimmed. Invalid:
+            "Postal code must be 4–6 digits."; blank: "Postal code is required."'
+          maxLength: 6
+          minLength: 4
+          pattern: ^\d{4,6}$
           type: string
-          default: null
           nullable: true
         registered_email:
           type: string
-          default: null
           nullable: true
         registered_phone:
           type: string
-          default: null
           nullable: true
         logo:
           maxLength: 255
           type: string
-          default: null
           nullable: true
-      type: object
     UpdateBankStatusRequest:
+      type: object
       properties:
+        new_status:
+          pattern: ^(In Review|Active|Suspended)$
+          title: New Status
+          type: string
         bank_code:
           minLength: 1
           type: string
-        new_status:
-          pattern: ^(In Review|Active|Suspended)$
-          type: string
       required:
-      - bank_code
       - new_status
-      type: object
+      - bank_code
     UploadKycRequest:
+      type: object
       properties:
         filename:
           maxLength: 255
           minLength: 4
           pattern: ^.+\.pdf$
+          title: Filename
           type: string
         filedata:
+          description: Base64 of the PDF. The PDF may be at most 10 MB (10485760 bytes); a larger one
+            is refused with 400 "The file is too large. Please upload a PDF smaller than 10 MB."
           minLength: 10
+          title: Filedata
           type: string
       required:
       - filename
       - filedata
-      type: object
     UploadImageRequest:
+      type: object
       properties:
         filename:
           maxLength: 100
           minLength: 4
-          pattern: ^.+\.(?i)(png|jpe?g|webp)$
+          pattern: ^.+\.([pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP])$
+          title: Filename
           type: string
         filedata:
+          description: Base64 of the image. The image may be at most 5 MB (5242880 bytes).
           minLength: 10
+          title: Filedata
           type: string
       required:
       - filename
       - filedata
-      type: object
     SaveOrgContactsRequest:
+      type: object
       properties:
         gro_name:
           maxLength: 140
           minLength: 1
+          title: Gro Name
           type: string
         gro_mobile:
+          title: Gro Mobile
           type: string
         ops_name:
           maxLength: 140
           minLength: 1
+          title: Ops Name
           type: string
         ops_mobile:
+          title: Ops Mobile
           type: string
       required:
       - gro_name
       - gro_mobile
       - ops_name
       - ops_mobile
-      type: object
     InviteTeamMemberRequest:
+      type: object
       properties:
         email:
           type: string
+          nullable: true
         full_name:
+          maxLength: 100
+          minLength: 2
+          title: Full Name
+          type: string
+          description: 'Person''s name (A2C-566): letters from any script, spaces, hyphens, apostrophes
+            ('' and ’) and full stops; must start with a letter; 2-100 characters after trimming.'
+        role:
+          default: A2C Bank Agent
+          maxLength: 140
+          minLength: 2
+          title: Role
+          type: string
+        password:
+          maxLength: 64
+          minLength: 8
+          title: Password
           type: string
         phone_number:
           type: string
+          description: Mobile number with dial code, e.g. +251911000000 (A2C-565). Must not belong to
+            another account.
         gender:
           enum:
           - Male
@@ -4875,356 +4957,351 @@ components:
           type: string
         language:
           type: string
-        role:
-          default: A2C Bank Agent
-          maxLength: 140
-          minLength: 2
-          type: string
-        password:
-          maxLength: 64
-          minLength: 8
-          type: string
+          description: Language code (e.g. en, am), native name or English name, as on the profile update.
       required:
       - email
       - full_name
+      - password
       - phone_number
       - gender
       - language
-      - password
-      type: object
     UpdateTeamMemberRequest:
+      type: object
       properties:
         full_name:
+          maxLength: 100
+          minLength: 2
           type: string
-          default: null
           nullable: true
+          description: 'Person''s name (A2C-566): letters from any script, spaces, hyphens, apostrophes
+            ('' and ’) and full stops; must start with a letter; 2-100 characters after trimming.'
         role:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         enabled:
           type: boolean
-          default: null
           nullable: true
-      type: object
     ResetMemberPasswordRequest:
+      type: object
       properties:
         password:
           maxLength: 64
           minLength: 8
+          title: Password
           type: string
       required:
       - password
-      type: object
     CreateProductRequest:
+      type: object
       properties:
         product_name:
           maxLength: 140
           minLength: 1
           type: string
-          default: null
           nullable: true
         min_interest_rate:
           maximum: 20.0
           minimum: 0
           type: number
-          default: null
           nullable: true
         max_interest_rate:
           maximum: 20.0
           minimum: 0
           type: number
-          default: null
           nullable: true
         min_amount:
           maximum: 999999.0
           minimum: 0
           type: integer
-          default: null
           nullable: true
         max_amount:
           maximum: 999999.0
           minimum: 0
           type: integer
-          default: null
           nullable: true
         tenure_months:
           maximum: 1200
           minimum: 1
           type: integer
-          default: null
           nullable: true
         description:
           maxLength: 2000
           type: string
-          default: null
           nullable: true
         image:
           maxLength: 500
           type: string
-          default: null
           nullable: true
         product_meta:
           items:
             $ref: '#/components/schemas/ProductMetaSchema'
           type: array
-          default: null
           nullable: true
         categories:
           items:
             maxLength: 140
             minLength: 1
             type: string
+          description: 'Loan Type: A2C Term Category ids. Required, at least one.'
           type: array
-          default: null
           nullable: true
         tags:
           items:
             maxLength: 140
             minLength: 1
             type: string
+          description: A2C Term Tag ids.
           type: array
-          default: null
           nullable: true
         products:
           items:
-            $ref: '#/components/schemas/CreateSingleProductSchema'
+            $ref: '#/components/schemas/SingleProductSchema'
           type: array
-          default: null
           nullable: true
-      type: object
     UpdateProductRequest:
+      type: object
       properties:
         product_name:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         min_interest_rate:
           maximum: 20.0
           minimum: 0
           type: number
-          default: null
           nullable: true
         max_interest_rate:
           maximum: 20.0
           minimum: 0
           type: number
-          default: null
           nullable: true
         min_amount:
           maximum: 999999.0
           minimum: 0
           type: integer
-          default: null
           nullable: true
         max_amount:
           maximum: 999999.0
           minimum: 0
           type: integer
-          default: null
           nullable: true
         tenure_months:
           maximum: 1200
           minimum: 1
           type: integer
-          default: null
           nullable: true
         description:
           maxLength: 2000
           type: string
-          default: null
           nullable: true
         image:
           maxLength: 500
           type: string
-          default: null
           nullable: true
         product_meta:
           items:
             $ref: '#/components/schemas/ProductMetaSchema'
           type: array
-          default: null
           nullable: true
-      type: object
     SetProductStatusRequest:
+      type: object
       properties:
         status:
           pattern: ^(Pending Approval|Active|Rejected|Archived)$
+          title: Status
           type: string
         reason:
           maxLength: 2000
           type: string
-          default: null
           nullable: true
       required:
       - status
-      type: object
     SetProductCategoriesRequest:
+      type: object
       properties:
         term_ids:
           items:
             type: string
+          title: Term Ids
           type: array
+          minItems: 1
       required:
       - term_ids
-      type: object
     SetProductTagsRequest:
+      type: object
       properties:
         term_ids:
           items:
             type: string
+          title: Term Ids
           type: array
       required:
       - term_ids
-      type: object
     SetProductAttributesRequest:
+      type: object
       properties:
         attributes:
           additionalProperties:
             items:
               type: string
             type: array
+          title: Attributes
           type: object
       required:
       - attributes
-      type: object
     CreateCategoryRequest:
+      type: object
       properties:
         term_name:
           maxLength: 140
           minLength: 1
+          title: Term Name
           type: string
         description:
           maxLength: 2000
           type: string
-          default: null
           nullable: true
         parent_category:
           maxLength: 140
           type: string
-          default: null
           nullable: true
       required:
       - term_name
-      type: object
     CreateTagRequest:
+      type: object
       properties:
         term_name:
           maxLength: 140
           minLength: 1
+          title: Term Name
           type: string
         description:
           maxLength: 2000
           type: string
-          default: null
           nullable: true
       required:
       - term_name
-      type: object
     CreateAttributeTermRequest:
+      type: object
       properties:
         term_name:
           maxLength: 140
           minLength: 1
+          title: Term Name
           type: string
       required:
       - term_name
-      type: object
     AddPipelineStageRequest:
+      type: object
       properties:
         label:
-          maxLength: 140
-          minLength: 1
           type: string
+          minLength: 1
+          maxLength: 140
         archetype_state:
-          maxLength: 50
+          type: string
+          enum:
+          - In Transition
+          - Completed
+          - Rejected
           minLength: 1
-          type: string
+          maxLength: 50
         sequence:
-          maximum: 1000
-          minimum: 1
           type: integer
-          default: null
           nullable: true
+          minimum: 1
+          maximum: 1000
         external_code:
+          type: string
+          nullable: true
           maxLength: 140
-          type: string
-          default: null
-          nullable: true
         description:
-          maxLength: 2000
           type: string
-          default: null
           nullable: true
+          maxLength: 2000
       required:
       - label
       - archetype_state
-      type: object
     SyncPipelineStagesRequest:
+      type: object
       properties:
         stages:
-          items:
-            $ref: '#/components/schemas/StageConfigItem'
-          minItems: 1
           type: array
+          items:
+            type: object
+            properties:
+              stage_id:
+                type: string
+                nullable: true
+                description: Omit when adding a new stage
+              label:
+                type: string
+              archetype_state:
+                type: string
+                enum:
+                - In Transition
+                - Completed
+                - Rejected
+              sequence:
+                type: integer
+            required:
+            - label
+            - archetype_state
+            - sequence
+          minItems: 1
       required:
       - stages
-      type: object
     CreateApplicationRequest:
+      type: object
       properties:
         loan_product:
           maxLength: 140
           minLength: 1
+          title: Loan Product
           type: string
         requested_amount:
           minimum: 1
+          title: Requested Amount
           type: number
         loan_reason:
           maxLength: 2000
           type: string
-          default: null
           nullable: true
         consent_request:
           maxLength: 140
           type: string
-          default: null
           nullable: true
       required:
       - loan_product
       - requested_amount
-      type: object
     UpdateApplicationRequest:
+      type: object
       properties:
         requested_amount:
           minimum: 1
           type: number
-          default: null
           nullable: true
         loan_reason:
           maxLength: 2000
           type: string
-          default: null
           nullable: true
-      type: object
     CreateLeadRequest:
+      type: object
       properties:
         phone_number:
+          title: Phone Number
           type: string
         first_name:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         last_name:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         email:
           type: string
-          default: null
           nullable: true
         lead_source:
           enum:
@@ -5233,17 +5310,15 @@ components:
           - SMS
           - Agent Entry
           type: string
-          default: null
           nullable: true
         external_id:
           maxLength: 140
           type: string
-          default: null
           nullable: true
       required:
       - phone_number
-      type: object
     UpdateLeadStatusRequest:
+      type: object
       properties:
         status:
           enum:
@@ -5253,122 +5328,130 @@ components:
           - Granted
           - Rejected
           - Dormant
+          title: Status
           type: string
         reason:
           maxLength: 2000
           type: string
-          default: null
           nullable: true
       required:
       - status
-      type: object
     AssignLeadRequest:
+      type: object
       properties:
         assigned_to:
           maxLength: 140
           minLength: 1
+          title: Assigned To
           type: string
       required:
       - assigned_to
-      type: object
     AddLeadCommentRequest:
+      type: object
       properties:
         content:
           maxLength: 2000
           minLength: 1
+          title: Content
           type: string
       required:
       - content
-      type: object
     AddLeadCreditInfoRequest:
+      type: object
       properties:
         loan_type:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         loan_amount:
-          exclusiveMinimum: 0
           maximum: 999999999999.0
+          title: Loan Amount
           type: number
+          minimum: 0
+          exclusiveMinimum: true
         purpose_message:
           maxLength: 2000
           minLength: 1
+          title: Purpose Message
           type: string
         loan_product:
           maxLength: 140
           minLength: 1
+          title: Loan Product
           type: string
       required:
       - loan_amount
       - purpose_message
       - loan_product
-      type: object
     UpdateLeadCreditInfoRequest:
+      type: object
       properties:
         loan_type:
-          maxLength: 140
           type: string
-          default: null
+          maxLength: 140
           nullable: true
         loan_amount:
-          exclusiveMinimum: 0
-          maximum: 999999999999.0
           type: number
-          default: null
+          maximum: 999999999999.0
+          minimum: 0
+          exclusiveMinimum: true
           nullable: true
         purpose_message:
+          type: string
           maxLength: 2000
           minLength: 1
-          type: string
-          default: null
           nullable: true
         loan_product:
+          type: string
           maxLength: 140
           minLength: 1
-          type: string
-          default: null
           nullable: true
-      type: object
+      description: Send only the fields to change; at least one is required.
     ScheduleVisitRequest:
+      type: object
       properties:
         lead_id:
           maxLength: 140
           minLength: 1
+          title: Lead Id
           type: string
         visit_date:
           maxLength: 50
           minLength: 1
+          title: Visit Date
           type: string
         visit_time:
           maxLength: 50
           minLength: 1
+          title: Visit Time
           type: string
         region:
           maxLength: 140
           minLength: 1
+          title: Region
           type: string
         zone:
           maxLength: 140
           minLength: 1
+          title: Zone
           type: string
         woreda:
           maxLength: 140
           minLength: 1
+          title: Woreda
           type: string
         kebele:
           maxLength: 140
           minLength: 1
+          title: Kebele
           type: string
         meeting_location:
           maxLength: 255
           type: string
-          default: null
           nullable: true
         notes:
           maxLength: 2000
           type: string
-          default: null
           nullable: true
       required:
       - lead_id
@@ -5378,8 +5461,8 @@ components:
       - zone
       - woreda
       - kebele
-      type: object
     UpdateVisitStatusRequest:
+      type: object
       properties:
         status:
           enum:
@@ -5387,147 +5470,164 @@ components:
           - Completed
           - Cancelled
           - Missed
+          title: Status
           type: string
       required:
       - status
-      type: object
     CreateLoanApplicationRequest:
+      type: object
       properties:
         lead_id:
-          maxLength: 140
+          type: string
           minLength: 1
+          maxLength: 140
+        bank:
           type: string
       required:
       - lead_id
-      type: object
+      - bank
+      description: Converts a qualified lead into a bank-scoped loan application.
     UpdateBasicProfileRequest:
+      type: object
       properties:
         email:
           type: string
-          default: null
           nullable: true
         region:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         woreda:
           maxLength: 140
           type: string
-          default: null
           nullable: true
         kebele:
           maxLength: 140
           type: string
+          nullable: true
+        lead_id:
+          maxLength: 140
+          type: string
           default: null
           nullable: true
-      type: object
     UpdateLoanStatusRequest:
+      type: object
       properties:
         status:
           maxLength: 140
           minLength: 1
+          title: Status
           type: string
         reason:
           maxLength: 2000
           type: string
-          default: null
           nullable: true
       required:
       - status
-      type: object
     UpdateLoanStepRequest:
+      type: object
       properties:
         step:
           maximum: 4
           minimum: 1
+          title: Step
           type: integer
       required:
       - step
-      type: object
     AssignLoanOfficerRequest:
+      type: object
       properties:
         loan_officer:
           maxLength: 140
           minLength: 1
+          title: Loan Officer
           type: string
       required:
       - loan_officer
-      type: object
     UploadSupportingDocumentsRequest:
-      properties: {}
       type: object
+      properties:
+        files:
+          type: array
+          items:
+            type: object
+            properties:
+              filename:
+                type: string
+              filedata:
+                type: string
+                description: Base64-encoded file content
+            required:
+            - filename
+            - filedata
+      required:
+      - files
     RequestOtpRequest:
+      type: object
       properties:
         fayda_id:
           minLength: 1
+          title: Fayda Id
           type: string
         lead_id:
           type: string
-          default: null
           nullable: true
         idempotency_key:
           type: string
-          default: null
           nullable: true
         consent_type:
+          type: string
           enum:
           - specific
           - baseline
-          type: string
-          default: null
           nullable: true
         consent_reason_id:
           type: integer
-          default: null
           nullable: true
         validity_months:
-          maximum: 120
-          minimum: 1
           type: integer
-          default: null
+          minimum: 1
+          maximum: 120
           nullable: true
         allowed_data_field_ids:
+          type: array
           items:
             type: integer
-          type: array
-          default: null
           nullable: true
       required:
       - fayda_id
-      type: object
     VerifyOtpRequest:
+      type: object
       properties:
         lead_id:
           type: string
-          default: null
           nullable: true
         otp_code:
           minLength: 1
+          title: Otp Code
           type: string
         transaction_id:
           type: string
-          default: null
           nullable: true
         consent_request:
           minLength: 1
+          title: Consent Request
           type: string
       required:
       - otp_code
       - consent_request
-      type: object
     ResendOtpRequest:
+      type: object
       properties:
         lead_id:
           type: string
-          default: null
           nullable: true
         consent_request:
           minLength: 1
+          title: Consent Request
           type: string
       required:
       - consent_request
-      type: object
     SubmitConsentRequest:
       type: object
       properties:
@@ -5621,18 +5721,16 @@ components:
           nullable: true
           description: Optional signed consent form, a base64 PDF of at most 10 MB.
     ReceiveConsentDataRequest:
+      type: object
       properties:
         source:
           type: string
-          default: null
           nullable: true
         event_type:
           type: string
-          default: null
           nullable: true
         published_at:
           type: string
-          default: null
           nullable: true
         consent:
           $ref: '#/components/schemas/ConsentInfoSchema'
@@ -5641,12 +5739,10 @@ components:
         selected_data:
           additionalProperties: true
           type: object
-          default: null
           nullable: true
       required:
       - consent
       - farmer
-      type: object
     UpdateNotificationRequest:
       type: object
       properties:
