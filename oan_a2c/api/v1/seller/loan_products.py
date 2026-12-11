@@ -467,6 +467,8 @@ def list_products(
 			p["categories"] = categories_map.get(p["name"], [])
 			p["applications_count"] = counts_map.get(p["name"], 0)
 			p["bank_name"] = bank_name_map.get(p.get("bank"))
+			if p.get("max_interest_rate") == 0 and (p.get("min_interest_rate") or 0) > 0:
+				p["max_interest_rate"] = None
 
 	total_pages = -(-total_records // page_size)
 	has_next = offset + page_size < total_records
@@ -531,7 +533,9 @@ def get_product(**kwargs):
 		"slug": doc.slug,
 		"status": doc.status,
 		"min_interest_rate": doc.min_interest_rate,
-		"max_interest_rate": doc.max_interest_rate,
+		"max_interest_rate": (
+			None if doc.max_interest_rate == 0 and (doc.min_interest_rate or 0) > 0 else doc.max_interest_rate
+		),
 		"min_amount": doc.min_amount,
 		"max_amount": doc.max_amount,
 		"tenure_months": doc.tenure_months,

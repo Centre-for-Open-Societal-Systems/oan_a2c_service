@@ -414,6 +414,10 @@ def list_catalog(**kwargs):
 		limit_start=start,
 	)
 
+	for p in products:
+		if p.get("max_interest_rate") == 0 and (p.get("min_interest_rate") or 0) > 0:
+			p["max_interest_rate"] = None
+
 	_enrich_products_with_bank_info(products)
 	_enrich_products_with_categories(products)
 	_enrich_products_with_saved_flag(products)
@@ -562,6 +566,8 @@ def get_saved_products(**kwargs):
 		# rather than queried so the field is present on every product payload a
 		# client can receive, not only on the catalog's.
 		for p in products:
+			if p.get("max_interest_rate") == 0 and (p.get("min_interest_rate") or 0) > 0:
+				p["max_interest_rate"] = None
 			p["is_saved"] = True
 
 	pagination = {
