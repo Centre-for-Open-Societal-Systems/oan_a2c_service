@@ -4,15 +4,16 @@ from typing import Annotated, Any
 import frappe
 from frappe.utils import now_datetime
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import api_doc, handle_api_errors
-from pydantic import BaseModel, Field, ValidationError
-
-from oan_a2c.api.utils import (
+from oan_auth_service.api.utils import (
+	api_doc,
 	from_tz_aware_iso,
-	notify_lead_event,
+	handle_api_errors,
 	success_response,
 	validate_request,
 )
+from pydantic import BaseModel, Field, ValidationError
+
+from oan_a2c.api.utils import notify_lead_event
 from oan_a2c.api.v1.consent.bene360 import extract_farmer_id, extract_profile_fields
 
 route = prefixed("/api")

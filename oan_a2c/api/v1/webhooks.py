@@ -2,13 +2,9 @@ import frappe
 from frappe import _
 from frappe.utils import sanitize_html
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import api_doc, handle_api_errors
+from oan_auth_service.api.utils import api_doc, handle_api_errors, success_response
 
-from oan_a2c.api.utils import (
-	notify_lead_event,
-	success_response,
-	validate_phone_string,
-)
+from oan_a2c.api.utils import notify_lead_event, validate_phone_string
 
 route = prefixed("/api")
 

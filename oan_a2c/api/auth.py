@@ -1,7 +1,14 @@
 import frappe
 from frappe import _
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import api_doc, handle_api_errors, rate_limit_per_user
+from oan_auth_service.api.utils import (
+	api_doc,
+	handle_api_errors,
+	rate_limit_per_user,
+	success_response,
+	validate_password_complexity,
+	validate_request,
+)
 from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace.farmer_identity import get_own_fayda_id
@@ -15,13 +22,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	is_platform_admin,
 	role_grants,
 )
-from oan_a2c.api.utils import (
-	FieldValidationError,
-	PersonName,
-	success_response,
-	validate_password_complexity,
-	validate_request,
-)
+from oan_a2c.api.utils import FieldValidationError, PersonName
 
 me_route = prefixed("/api/v1/me")
 
