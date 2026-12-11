@@ -1325,6 +1325,15 @@ REQ["UpdateBasicProfileRequest"] = adapt_request_schema("UpdateBasicProfileSchem
 REQ["UpdateLoanStatusRequest"] = adapt_request_schema(
 	"UpdateLoanStatusSchema", strip_fields=["application_id"]
 )
+REQ["UpdateLoanStatusRequest"]["properties"]["status"]["description"] = (
+	"Stage id, stage label or archetype to move to. Forward only (A2C-605): a stage with a "
+	"higher sequence in the bank's pipeline (stages may be skipped), or a Rejected stage from "
+	"any stage that is not final. A lower or equal sequence returns 400 VALIDATION_ERROR "
+	"\"Status cannot be moved back from '{current}' to '{target}'.\" and the current stage "
+	"\"The application is already at '{target}'.\" A Completed or Rejected application cannot "
+	"be changed (400). A refused change leaves the application unchanged and records no audit "
+	"event."
+)
 REQ["UpdateLoanStepRequest"] = adapt_request_schema("UpdateLoanStepSchema", strip_fields=["application_id"])
 REQ["AssignLoanOfficerRequest"] = adapt_request_schema(
 	"AssignLoanOfficerSchema", strip_fields=["application_id"]

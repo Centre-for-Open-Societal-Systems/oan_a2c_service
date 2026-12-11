@@ -23,6 +23,7 @@ from oan_a2c.api.utils import (
 	SafeEmail,
 	apply_status_transition,
 	assert_product_bank_active,
+	check_status_transition,
 	handle_api_errors,
 	parse_multi_value,
 	success_response,
@@ -153,10 +154,10 @@ def _list_supporting_documents(application_id: str) -> list[dict]:
 	return files
 
 
-def _get_app(application_id):
+def _get_app(application_id, for_update=False):
 	if not frappe.db.exists("A2C Loan Application", application_id):
 		frappe.throw(_("Loan Application {0} not found").format(application_id), frappe.DoesNotExistError)
-	return frappe.get_doc("A2C Loan Application", application_id)
+	return frappe.get_doc("A2C Loan Application", application_id, for_update=for_update)
 
 
 def _resolve_loan_type(doc) -> str | None:
@@ -1124,6 +1125,8 @@ def update_loan_status(**kwargs):
 	"""
 	Updates the status of a loan application. Cannot update if current status is terminal.
 	Accepts an archetype status ('Completed') or a bank-defined stage ID/label.
+	Moves only forward through the bank's stages, or to Rejected; the order is kept by
+	A2CLoanApplication.validate() (A2C-605).
 	"""
 	application_id = kwargs.get("application_id")
 	status_input = kwargs.get("status")
@@ -1139,7 +1142,9 @@ def update_loan_status(**kwargs):
 	# bank's loans. ignore_permissions lets the workflow save/submit despite the
 	# role lacking write.
 	frappe.has_permission("A2C Loan Application", "read", doc=application_id, throw=True)
-	doc = _get_app(application_id)
+	# Locked until the request ends, so two concurrent changes (say a Reject and a forward
+	# move) cannot both pass the checks below against the same starting stage.
+	doc = _get_app(application_id, for_update=True)
 	doc.flags.ignore_permissions = True
 
 	from oan_a2c.a2c_marketplace.stages import resolve_bank_stage
@@ -1147,49 +1152,48 @@ def update_loan_status(**kwargs):
 	resolved = resolve_bank_stage(doc.bank, status_input)
 
 	target_archetype = resolved["archetype_state"]
-
-	# The stage is written onto the document BEFORE the transition, never with db_set
-	# afterwards.
-	#
-	# apply_status_transition saves the document, and that save fires on_update ->
-	# stats_cache.on_application_change, which buckets the dashboard's `stage_counts`
-	# on `stage_label`. db_set bypasses doc_events entirely, so writing the stage
-	# after the save left the counter pointing at the stage the application was in
-	# *before* this call. Worse, a move between two stages of the same archetype (the
-	# common case: every default pipeline stage is `In Transition`) never moved the
-	# counter at all, because apply_status_transition short-circuits when the target
-	# archetype equals the current one. The farmer submit path already ordered these
-	# correctly; this brings the bank path in line with it.
-	before_stage = doc.stage_label or doc.status
 	stage_changed = doc.stage_id != resolved["stage_id"] or doc.stage_label != resolved["stage_label"]
+	status_changed = (doc.get("workflow_state") or doc.get("status")) != target_archetype
 
-	current_state = doc.get("workflow_state") or doc.get("status")
-	status_changed = current_state != target_archetype
+	if not stage_changed and not status_changed:
+		frappe.throw(
+			_("The application is already at '{0}'.").format(resolved["stage_label"]), frappe.ValidationError
+		)
 
-	# apply_workflow reloads the document from the db, so in-memory changes are lost.
-	# We must db_set the stage fields before calling apply_status_transition.
-	doc.db_set("stage_id", resolved["stage_id"])
-	doc.db_set("stage_label", resolved["stage_label"])
+	# Refuse an illegal or unauthorised workflow move before anything is written. The stage
+	# save below fires on_update, which moves the dashboard counters in the cache, and a
+	# rollback cannot move them back.
+	check_status_transition(doc, target_archetype)
 
-	# Apply the status change through the A2C Loan Application Workflow. The workflow enforces
-	# legal transitions and per-role gating, and submits the doc (docstatus 1) on
-	# Approve/Reject (Completed). Illegal/unauthorised targets raise ValidationError.
-	apply_status_transition(doc, target_archetype)
-
-	if stage_changed and not status_changed:
-		# Pure stage move inside one archetype: apply_status_transition did nothing, so
-		# the stage fields set above are still unsaved.
-		if doc.docstatus == 0:
-			# Normal path -- the save persists the stage and fires the stats hook.
+	# The stage is saved BEFORE the transition, through a real save:
+	# - validate() keeps the stage order (A2C-605), and a Completed or Rejected application
+	#   is submitted, so Frappe refuses the change to its stage fields;
+	# - on_update -> stats_cache.on_application_change buckets the dashboard's
+	#   `stage_counts` on `stage_label`, so the counter follows the move, including one
+	#   between two stages of the same archetype, where apply_status_transition does nothing;
+	# - apply_workflow reloads the document from the db, so the stage has to be there first.
+	#
+	# handle_api_errors (oan_a2c.api.utils, not the oan_auth_service one) returns the 400
+	# envelope without rolling back, and Frappe commits a PATCH that returns normally. A
+	# failure inside the workflow after the stage save would otherwise leave the new stage
+	# committed, so the savepoint takes both writes back together.
+	frappe.db.savepoint("update_loan_status")
+	# The saves below would ring the bell from on_update, without the reason; it is rung
+	# once at the end instead.
+	doc.flags.status_notification_by_caller = True
+	try:
+		if stage_changed:
+			doc.stage_id = resolved["stage_id"]
+			doc.stage_label = resolved["stage_label"]
 			doc.save()
-		else:
-			# A submitted document (Completed / Rejected) cannot be saved again, so the
-			# stage is written directly and the cached counter is corrected by hand.
-			doc.db_set("stage_id", resolved["stage_id"])
-			doc.db_set("stage_label", resolved["stage_label"])
-			from oan_a2c.a2c_marketplace.stats_cache import on_stage_moved
 
-			on_stage_moved(doc.bank, before_stage, doc.stage_label or doc.status)
+		# The workflow submits the doc (docstatus 1) on Complete/Reject.
+		apply_status_transition(doc, target_archetype)
+	except Exception:
+		frappe.db.rollback(save_point="update_loan_status")
+		raise
+	finally:
+		doc.flags.status_notification_by_caller = False
 
 	# Insert Loan Application Audit Event
 	description = _("Changed to {0} ({1})").format(resolved["stage_label"], target_archetype)
@@ -1209,15 +1213,12 @@ def update_loan_status(**kwargs):
 	# very roles it targets and leaving no audit record.
 	audit_event.insert(ignore_permissions=True)
 
-	# Farmer SMS (queued in this transaction, sent only after it commits). A status or
-	# stage that did not change sends nothing.
-	if status_changed or stage_changed:
-		from oan_a2c.oan_messaging.notify import notify_status_change
+	# Farmer SMS (queued in this transaction, sent only after it commits).
+	from oan_a2c.oan_messaging.notify import notify_status_change
 
-		notify_status_change(doc, target_archetype, resolved["stage_label"], status_changed=status_changed)
-		# The bank team's and the Development Agent's bell. The stage was written with db_set,
-		# so on_update never sees it as a change.
-		doc.notify_status_changed(reason=reason)
+	notify_status_change(doc, target_archetype, resolved["stage_label"], status_changed=status_changed)
+	# The bank team's and the Development Agent's bell, held back during the saves above.
+	doc.notify_status_changed(reason=reason)
 
 	return success_response(message=_("Loan status updated to {0}.").format(resolved["stage_label"]))
 
