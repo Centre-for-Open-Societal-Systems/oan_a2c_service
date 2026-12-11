@@ -5,8 +5,7 @@ from typing import Annotated, Literal
 import frappe  # pyright: ignore[reportMissingImports]
 from frappe import _  # pyright: ignore[reportMissingImports]
 from frappe.utils import flt  # pyright: ignore[reportMissingImports]
-from oan_auth_service.api.utils import validate_email_string
-from pydantic import AfterValidator, BeforeValidator
+from pydantic import AfterValidator
 from werkzeug.wrappers import Response
 
 from oan_a2c.a2c_marketplace.permissions import (  # pyright: ignore[reportMissingTypeStubs]
@@ -168,18 +167,6 @@ def resolve_workflow_transition(doc, target_status: str, roles: list[str] | None
 	}
 
 
-def validate_user_email_string(v):
-	"""Validate an email that names a User and return it as Frappe stores it.
-
-	`User.autoname` stores the name as `email.strip().lower()`. Postgres compares names
-	case-sensitively, so a lookup with the address as typed (`VibhuT@x.in`) misses the
-	user created as `vibhut@x.in`. Normalising here keeps every later lookup, and the
-	comparison with `frappe.session.user`, on the stored name.
-	"""
-	v = validate_email_string(v)
-	return v.strip().lower() if v else v
-
-
 # The values the profile screen's gender list offers. Shared by the profile update and
 # the team invite (A2C-565) so the two accept the same set.
 GenderValue = Literal[
@@ -193,8 +180,6 @@ GenderValue = Literal[
 ]
 
 
-# After, not Before: the rule runs only on a string, so `PersonName | None` still takes None.
-UserEmail = Annotated[str, BeforeValidator(validate_user_email_string)]
 PersonName = Annotated[str, AfterValidator(validate_person_name)]
 
 

@@ -4,6 +4,7 @@ import frappe
 from frappe import _
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import (
+	RequiredEmail,
 	RequiredPhone,
 	SafeEmail,
 	api_doc,
@@ -43,7 +44,7 @@ from oan_a2c.api.auth import (
 	account_email,
 	user_by_email,
 )
-from oan_a2c.api.utils import FieldValidationError, GenderValue, PersonName, UserEmail, file_download_response
+from oan_a2c.api.utils import FieldValidationError, GenderValue, PersonName, file_download_response
 from oan_a2c.api.v1.auth import create_user_account
 
 bank_route = prefixed("/api/v1/banks")
@@ -210,7 +211,7 @@ def _validate_temp_password(v: str) -> str:
 
 
 class InviteTeamMemberSchema(BaseModel):
-	email: UserEmail
+	email: RequiredEmail
 	full_name: PersonName
 	# A2C-565: mandatory for a Bank Agent, checked as on the profile update. Whether
 	# gender and language name a Gender / Language record is checked in
@@ -240,7 +241,7 @@ class InviteTeamMemberSchema(BaseModel):
 
 
 class ResetMemberPasswordSchema(BaseModel):
-	email: UserEmail
+	email: RequiredEmail
 	password: str = Field(..., min_length=8, max_length=64)
 
 	@field_validator("password")
@@ -965,7 +966,7 @@ def list_users():
 # 7. update_user
 # -----------------
 class UpdateUserSchema(BaseModel):
-	email: UserEmail
+	email: RequiredEmail
 	full_name: PersonName | None = None
 	role: str | None = Field(None, max_length=140)
 	enabled: bool | None = None
