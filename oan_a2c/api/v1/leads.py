@@ -12,19 +12,20 @@ import frappe
 from frappe import _
 from frappe.utils import sanitize_html, strip_html
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import api_doc, handle_api_errors
+from oan_auth_service.api.utils import (
+	SafeDate,
+	SafeEmail,
+	api_doc,
+	handle_api_errors,
+	parse_multi_value,
+	success_response,
+	to_tz_aware_iso,
+	validate_request,
+)
 from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
-from oan_a2c.api.utils import (
-	RequiredPhone,
-	SafeDate,
-	SafeEmail,
-	apply_status_transition,
-	parse_multi_value,
-	success_response,
-	validate_request,
-)
+from oan_a2c.api.utils import RequiredPhone, apply_status_transition
 
 route = prefixed("/api")
 
@@ -1041,8 +1042,6 @@ def get_lead_timeline(**kwargs):
 		order_by="creation desc",
 	)
 
-	from oan_a2c.api.utils import to_tz_aware_iso
-
 	for event in timeline:
 		if event.get("creation"):
 			event["creation"] = to_tz_aware_iso(event["creation"])
@@ -1083,8 +1082,6 @@ def get_lead_call_logs(**kwargs):
 				key, val = part.split(":", 1)
 				log_entry[key.strip().lower().replace(" ", "_")] = val.strip()
 		if log_entry:
-			from oan_a2c.api.utils import to_tz_aware_iso
-
 			# Always expose both time keys so the frontend has a stable shape.
 			# Fall back to the reliable server time when the reported one is absent.
 			log_entry.setdefault("received", None)

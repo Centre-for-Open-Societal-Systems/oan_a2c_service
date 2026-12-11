@@ -1,95 +1,17 @@
-import inspect
 import re
 import unicodedata
-from functools import wraps
 from typing import Annotated, Literal
 
 import frappe  # pyright: ignore[reportMissingImports]
 from frappe import _  # pyright: ignore[reportMissingImports]
 from frappe.utils import flt  # pyright: ignore[reportMissingImports]
-from pydantic import AfterValidator, BaseModel, BeforeValidator
+from oan_auth_service.api.utils import validate_email_string
+from pydantic import AfterValidator, BeforeValidator
 from werkzeug.wrappers import Response
 
 from oan_a2c.a2c_marketplace.permissions import (  # pyright: ignore[reportMissingTypeStubs]
 	is_bank_active,
 )
-
-_INCR_WITH_WINDOW = """
-local count = redis.call('INCR', KEYS[1])
-if redis.call('TTL', KEYS[1]) < 0 then
-	redis.call('EXPIRE', KEYS[1], ARGV[1])
-end
-return count
-"""
-
-
-def _incr_counter(key: str, window: int) -> int:
-	"""Count one rate-limit hit without `EXPIRE ... NX`, which Redis 6 rejects."""
-	return int(frappe.cache.eval(_INCR_WITH_WINDOW, 1, frappe.cache.make_key(key), window))
-
-
-def _patch_auth_service_rate_limit() -> None:
-	"""Make oan_auth_service's rate limiter work on Redis 6.
-
-	Builds of oan_auth_service before 2fdac36 count hits with `EXPIRE ... NX`, a Redis 7.0
-	flag, so every rate-limited endpoint answers 500 on an older server. The fixed library
-	defines `_INCR_WITH_WINDOW`; when it is present this does nothing. Drop it once every
-	deployed image carries that fix.
-	"""
-	try:
-		from oan_auth_service.api import utils as auth_utils  # pyright: ignore[reportMissingImports]
-	except ImportError:
-		return
-	if not hasattr(auth_utils, "_INCR_WITH_WINDOW"):
-		auth_utils.incr_counter = _incr_counter
-
-
-_patch_auth_service_rate_limit()
-
-
-def _patch_auth_service_idempotency() -> None:
-	"""Make oan_auth_service's @idempotent work outside an HTTP request.
-
-	In oan_auth_service, idempotent() accesses frappe.request directly, which raises
-	RuntimeError: object is not bound when called outside a web request (tests, console, workers).
-	Drop once oan_auth_service safely reads getattr(frappe.local, 'request', None).
-	"""
-	try:
-		from oan_auth_service.api import (
-			idempotency as auth_idempotency,  # pyright: ignore[reportMissingImports]
-		)
-	except ImportError:
-		return
-
-	orig_idempotent = auth_idempotency.idempotent
-
-	def safe_idempotent(fn=None, *, required=False):
-		dec = orig_idempotent(required=required)
-
-		def decorator(target_fn):
-			orig_wrapper = dec(target_fn)
-
-			@wraps(target_fn)
-			def wrapper(*args, **kwargs):
-				if not getattr(frappe.local, "request", None):
-					return target_fn(*args, **kwargs)
-				return orig_wrapper(*args, **kwargs)
-
-			return wrapper
-
-		return decorator(fn) if fn else decorator
-
-	auth_idempotency.idempotent = safe_idempotent
-
-
-_patch_auth_service_idempotency()
-
-try:
-	from oan_auth_service.api.idempotency import idempotent  # pyright: ignore[reportMissingImports]
-except ImportError:
-
-	def idempotent(fn=None, *, required=False):
-		return fn if fn else lambda f: f
 
 
 class FieldValidationError(frappe.ValidationError):
@@ -109,22 +31,6 @@ class FieldValidationError(frappe.ValidationError):
 		super().__init__(message)
 		self.field = field
 		self.details = errors or {field: message}
-
-
-def validate_password_complexity(value: str) -> str:
-	"""Shared password rule: at least one letter, one digit and one symbol.
-
-	Three schemas (registration, first-login, change-password) enforce the same
-	rule; defining it once keeps the requirement — and the error strings the
-	frontend shows — from drifting apart between them.
-	"""
-	if not any(c.isalpha() for c in value):
-		raise ValueError("Password must contain at least one letter.")
-	if not any(c.isdigit() for c in value):
-		raise ValueError("Password must contain at least one number.")
-	if not any(not c.isalnum() for c in value):
-		raise ValueError("Password must contain at least one special character.")
-	return value
 
 
 PERSON_NAME_MIN_LENGTH = 2
@@ -165,59 +71,6 @@ def validate_person_name(value: str) -> str:
 	):
 		raise ValueError(PERSON_NAME_CHARACTERS_ERROR)
 	return name
-
-
-def validate_request(schema: type[BaseModel]):
-	"""Decorator to validate API inputs using a Pydantic schema.
-
-	Parses, casts types, and validates the inputs.
-	A failed schema raises PydanticValidationError, which oan_auth_service's
-	handle_api_errors turns into the 400 envelope, so it must sit below that decorator.
-	"""
-
-	def decorator(func):
-		@wraps(func)
-		def wrapper(*args, **kwargs):
-			sig = inspect.signature(func)
-			bound = sig.bind_partial(*args, **kwargs)
-			bound.apply_defaults()
-
-			params = {}
-			for k, v in bound.arguments.items():
-				if k == "kwargs" and isinstance(v, dict):
-					params.update(v)
-				else:
-					params[k] = v
-
-			validated = schema(**params)
-
-			# The native ** unpacking operator automatically maps to named parameters
-			# or collects into **kwargs, depending on the decorated function's signature.
-			validated_dict = validated.model_dump()
-			return func(**validated_dict)
-
-		wrapper._request_schema = schema
-		wrapper.__pydantic_schema__ = schema
-		return wrapper
-
-	return decorator
-
-
-def require_role(roles: list[str]):
-	"""Decorator that enforces the caller holds at least one of `roles`. Must sit below @handle_api_errors."""
-
-	def decorator(fn):
-		@wraps(fn)
-		def wrapper(*args, **kwargs):
-			user_doc = frappe.get_doc("User", frappe.session.user)
-			if not any(d.role in roles for d in user_doc.roles):
-				roles_str = ", ".join(roles)
-				frappe.throw(_("Only {0} can perform this action.").format(roles_str), frappe.PermissionError)
-			return fn(*args, **kwargs)
-
-		return wrapper
-
-	return decorator
 
 
 def _workflow_cache_key(doctype: str, modified: str | None = None) -> str:
@@ -315,162 +168,6 @@ def resolve_workflow_transition(doc, target_status: str, roles: list[str] | None
 	}
 
 
-def match_allowed_tokens(text: str, allowed: set | list | tuple, strict: bool = True) -> list[str] | None:
-	"""Split comma-separated `text`, keeping `allowed` values that contain commas intact.
-
-	Matching is greedy longest-first, so when both "a" and "a,b" are allowed, the
-	input "a,b" reads as the single value "a,b" rather than two.
-
-	`strict=True` returns None the moment a token isn't an allowed value, letting
-	the caller fall back to a plain split and raise its own error. `strict=False`
-	instead consumes up to the next comma as a literal token, so unknown values
-	pass through to be matched (or not) downstream.
-	"""
-	if not text:
-		return []
-	allowed_sorted = sorted({str(a).strip() for a in allowed if str(a).strip()}, key=len, reverse=True)
-	tokens = []
-	remaining = text.strip()
-	while remaining:
-		for item_str in allowed_sorted:
-			if remaining == item_str:
-				tokens.append(item_str)
-				remaining = ""
-				break
-			if remaining.startswith(item_str):
-				rest = remaining[len(item_str) :].lstrip()
-				if rest.startswith(","):
-					tokens.append(item_str)
-					remaining = rest[1:].lstrip()
-					break
-		else:
-			# nothing allowed matched at this position
-			if strict:
-				return None
-			token, _sep, remaining = remaining.partition(",")
-			token = token.strip()
-			if token:
-				tokens.append(token)
-			remaining = remaining.lstrip()
-	return tokens
-
-
-def parse_multi_value(value, allowed=None):
-	"""Split a single value or comma-separated string into a de-duplicated list.
-
-	- Accepts a string ("a,b"), a list/tuple, or None.
-	- When `allowed` is provided (a collection), values not in it raise a ValidationError.
-	- When `allowed` is None, all non-empty values are kept (use for free-text fields).
-	- Order is preserved; duplicates are removed.
-	"""
-	if value is None:
-		return []
-	if isinstance(value, (list, tuple, set)):
-		requested = [str(v).strip() for v in value]
-	else:
-		v_str = str(value).strip()
-		if not v_str:
-			return []
-		if v_str.startswith("[") and v_str.endswith("]"):
-			try:
-				parsed = frappe.parse_json(v_str)
-				requested = [str(v).strip() for v in parsed] if isinstance(parsed, list) else [v_str]
-			except Exception:
-				requested = [v.strip() for v in v_str.split(",")]
-		elif allowed is not None and v_str in allowed:
-			requested = [v_str]
-		elif allowed is not None:
-			matched_tokens = match_allowed_tokens(v_str, allowed)
-			if matched_tokens is not None:
-				requested = matched_tokens
-			else:
-				requested = [v.strip() for v in v_str.split(",")]
-		else:
-			requested = [v.strip() for v in v_str.split(",")]
-	seen = set()
-	result = []
-	for v in requested:
-		if not v or v in seen:
-			continue
-		if allowed is not None and v not in allowed:
-			allowed_list = ", ".join(str(a) for a in allowed)
-			frappe.throw(
-				_("Invalid value '{0}'. Allowed values: {1}").format(v, allowed_list), frappe.ValidationError
-			)
-		seen.add(v)
-		result.append(v)
-	return result
-
-
-def to_tz_aware_iso(dt):
-	"""Convert a naive Frappe datetime to a timezone-aware ISO 8601 string in the system timezone."""
-	if not dt:
-		return None
-	import pytz
-	from frappe.utils import get_datetime, get_system_timezone
-
-	dt_obj = get_datetime(dt)
-	system_tz = pytz.timezone(get_system_timezone())
-	return system_tz.localize(dt_obj).isoformat()
-
-
-def from_tz_aware_iso(value):
-	"""Inverse of to_tz_aware_iso: parse an ISO 8601 string (tz-aware or naive)
-	into a naive datetime in the system timezone.
-
-	Frappe Datetime fields map to MariaDB `datetime` columns, which reject
-	tz-aware ISO strings like '2026-08-04T11:05:27+05:30' (the 'T' separator and
-	offset are invalid). Use this before writing an ISO timestamp produced by
-	to_tz_aware_iso (e.g. a webhook `published_at`) into a Datetime field.
-	"""
-	if not value:
-		return None
-
-	import pytz
-	from frappe.utils import get_datetime, get_system_timezone
-
-	if isinstance(value, str):
-		from datetime import datetime
-
-		try:
-			dt_obj = datetime.fromisoformat(value)
-		except ValueError:
-			# Fall back to Frappe's tolerant parser for non-ISO inputs.
-			return get_datetime(value)
-	else:
-		dt_obj = value
-
-	if dt_obj.tzinfo is not None:
-		system_tz = pytz.timezone(get_system_timezone())
-		dt_obj = dt_obj.astimezone(system_tz).replace(tzinfo=None)
-	return dt_obj
-
-
-def validate_date_string(v):
-	"""Validate that a string represents a valid date or datetime."""
-	if v:
-		try:
-			import datetime
-
-			try:
-				datetime.date.fromisoformat(v)
-			except ValueError:
-				datetime.datetime.fromisoformat(v)
-		except ValueError:
-			raise ValueError("Invalid date format. Expected YYYY-MM-DD or ISO 8601 string.")
-	return v
-
-
-def validate_email_string(v):
-	"""Validate that a string represents a valid email address."""
-	if v:
-		from frappe.utils import validate_email_address
-
-		if not validate_email_address(v):
-			raise ValueError("Invalid email address format")
-	return v
-
-
 def validate_user_email_string(v):
 	"""Validate an email that names a User and return it as Frappe stores it.
 
@@ -535,8 +232,6 @@ GenderValue = Literal[
 ]
 
 
-SafeDate = Annotated[str | None, BeforeValidator(validate_date_string)]
-SafeEmail = Annotated[str | None, BeforeValidator(validate_email_string)]
 UserEmail = Annotated[str, BeforeValidator(validate_user_email_string)]
 SafePhone = Annotated[str | None, BeforeValidator(validate_phone_string)]
 RequiredPhone = Annotated[str, BeforeValidator(validate_required_phone_string)]
@@ -625,19 +320,6 @@ def assert_product_bank_active(loan_product, bank=None):
 			_("This bank is not active, so its loan products cannot be selected."),
 			frappe.ValidationError,
 		)
-
-
-def success_response(data=None, message="Success", meta=None, pagination=None):
-	"""
-	Developer-facing payload builder. Decoupled from the final JSON envelope.
-	Provides IDE autocomplete and contract enforcement for API endpoints.
-	"""
-	return {
-		"data": data,
-		"message": message,
-		"meta": meta,
-		"pagination": pagination,
-	}
 
 
 def file_download_response(file_doc, inline: bool = False) -> Response:

@@ -1,5 +1,6 @@
 import frappe
 from frappe import _
+from oan_auth_service.api.utils import parse_multi_value
 
 # The archetype states, in lifecycle order. Platform constants: a bank names the
 # stages *inside* `In Transition`, it never renames these. Anything reporting on
@@ -187,7 +188,6 @@ def resolve_status_filter(value, user: str | None = None) -> dict:
 	above), so nothing here ever needs or_filters.
 	"""
 	from oan_a2c.a2c_marketplace.permissions import get_user_bank, is_bank_unbound, is_farmer
-	from oan_a2c.api.utils import parse_multi_value
 
 	if not user:
 		user = frappe.session.user

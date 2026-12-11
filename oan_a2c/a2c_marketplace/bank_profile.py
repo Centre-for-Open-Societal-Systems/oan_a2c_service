@@ -15,6 +15,7 @@ shares between the REST API and Desk:
 import re
 from typing import Annotated
 
+from oan_auth_service.api.utils import SafeEmail
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
 from pydantic.json_schema import JsonSchemaValue
 
@@ -29,7 +30,7 @@ from oan_a2c.a2c_marketplace.doctype_schemas import (
 	TIN_REGEX,
 	WEBSITE_REGEX,
 )
-from oan_a2c.api.utils import RequiredPhone, SafeEmail
+from oan_a2c.api.utils import RequiredPhone
 
 
 def org_text(
