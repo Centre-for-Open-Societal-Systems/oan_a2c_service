@@ -16,6 +16,7 @@ import re
 from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
+from pydantic.json_schema import JsonSchemaValue
 
 from oan_a2c.a2c_marketplace.doctype_schemas import (
 	ORG_TEXT_MAX_LENGTH,
@@ -91,6 +92,20 @@ def org_text_input(label: str, *, allow_none: bool) -> BeforeValidator:
 def required_on_register():
 	# Missing is validated like null, so it gets the field's own "is required."
 	return Field(None, validate_default=True)
+
+
+def list_required_on_register(schema: JsonSchemaValue, model: type[BaseModel]) -> None:
+	"""`json_schema_extra` hook for a model with `required_on_register()` fields.
+
+	Their None default is a validation trick, not an optional field, so JSON Schema
+	would list them as optional; this puts them back under `required`.
+	"""
+	names = [
+		name
+		for name, field in model.model_fields.items()
+		if field.validate_default and field.default is None and name in schema.get("properties", {})
+	]
+	schema["required"] = sorted({*schema.get("required", []), *names})
 
 
 # "4-6" with an en dash, as the form shows it. chr() keeps the character out of the

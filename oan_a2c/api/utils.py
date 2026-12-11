@@ -1,4 +1,5 @@
 import inspect
+import re
 import unicodedata
 from functools import wraps
 from typing import Annotated, Literal
@@ -779,11 +780,19 @@ def file_download_response(file_doc, inline: bool = False) -> Response:
 	if isinstance(content, str):
 		content = content.encode()
 	disposition = "inline" if inline else "attachment"
-	return Response(
+	# The plain `filename=` is for clients that ignore the RFC 5987 `filename*=` form.
+	ascii_name = re.sub(r"[^A-Za-z0-9._ -]", "_", filename)
+	response = Response(
 		content,
 		content_type=mimetypes.guess_type(filename)[0] or "application/octet-stream",
-		headers={"Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(filename)}"},
+		headers={
+			"Content-Disposition": f"{disposition}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
+		},
 	)
+	# The route wrapper adds this to the responses it builds, not to one returned as is.
+	if req_id := getattr(frappe.local, "request_id", None):
+		response.headers["X-Request-Id"] = req_id
+	return response
 
 
 def handle_api_errors(func):

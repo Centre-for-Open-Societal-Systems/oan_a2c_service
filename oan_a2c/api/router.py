@@ -10,7 +10,7 @@ from functools import lru_cache
 from typing import Any
 
 import frappe
-from oan_auth_service.api.middleware import register_namespace
+from oan_auth_service.api.middleware import AUTH_JWT, register_namespace
 from oan_auth_service.api.router import (
 	NAMESPACE,
 	make_route_registrar,
@@ -139,6 +139,11 @@ def dispatch_rest_request(request: Request) -> Response:
 			status=405,
 			mimetype="application/json",
 		)
+
+	# The middleware rejects anonymous callers on JWT paths; this is the backstop if a
+	# path is ever left out of its registration.
+	if getattr(endpoint, "_route", {}).get("auth") == AUTH_JWT and frappe.session.user == "Guest":
+		raise frappe.AuthenticationError(frappe._("Authentication required"))
 
 	params = _parse_request_data(request)
 	params.pop("cmd", None)
