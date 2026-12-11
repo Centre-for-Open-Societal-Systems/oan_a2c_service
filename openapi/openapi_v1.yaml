@@ -3267,6 +3267,12 @@ paths:
   /v1/loan-applications/{id}/status:
     patch:
       summary: Move an application to a new pipeline stage
+      description: 'Moves forward only: to a stage with a higher sequence in the
+        bank''s pipeline (skipping stages is allowed), or to Rejected from any stage
+        that is not final. A move to the same or an earlier stage returns 400 "Status
+        cannot be moved back from ''{current}'' to ''{target}''." A Completed or Rejected
+        application cannot be changed (400). A refused change leaves the application
+        unchanged and records no audit event.'
       tags:
       - Loan Underwriting
       operationId: patch_v1_loan-applications_id_status

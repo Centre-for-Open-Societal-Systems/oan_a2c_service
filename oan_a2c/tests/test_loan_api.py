@@ -710,6 +710,120 @@ class TestLoansV1API(ApiTestCase):
 		self.assertEqual(frappe.local.response.get("http_status_code"), 400)
 		frappe.local.response["http_status_code"] = 200
 
+	# --- A2C-605: the stage hierarchy -------------------------------------------------
+
+	def _stage_id(self, label):
+		return frappe.db.get_value("A2C Loan Status Stage", {"bank": "Test Bank", "label": label}, "stage_id")
+
+	def _move(self, label):
+		return update_loan_status(application_id=self.app_id, status=self._stage_id(label))
+
+	def _stage_and_audit_count(self):
+		return (
+			frappe.db.get_value("A2C Loan Application", self.app_id, ["status", "stage_label"]),
+			frappe.db.count("A2C Loan Application Audit Event", {"loan_application": self.app_id}),
+		)
+
+	def _assert_refused(self, res, message):
+		self.assertEqual(res["status"], "error")
+		self.assertEqual(res["code"], "VALIDATION_ERROR")
+		self.assertEqual(res["message"], message)
+		self.assertEqual(frappe.local.response.get("http_status_code"), 400)
+		frappe.local.response["http_status_code"] = 200
+
+	def _setUp_stage_hierarchy(self):
+		from oan_a2c.a2c_marketplace.stages import invalidate_stage_map_cache
+
+		# setUpClass renames the seeded stages' bank with a raw UPDATE, which never
+		# reaches the cache's invalidation hook.
+		invalidate_stage_map_cache("Test Bank")
+		frappe.db.delete("A2C Loan Application Audit Event", {"loan_application": self.app_id})
+
+	def test_7g_forward_move_and_skip_succeed(self):
+		self._setUp_stage_hierarchy()
+		for label in ("Submitted", "Processed", "Approved"):  # Processed -> Approved skips Verified
+			res = self._move(label)
+			self.assertEqual(res["status"], "success", res)
+			self.assertEqual(frappe.db.get_value("A2C Loan Application", self.app_id, "stage_label"), label)
+
+		res = self._move("Disbursed")
+		self.assertEqual(res["status"], "success", res)
+		self.assertEqual(self._stage_and_audit_count(), (("Completed", "Disbursed"), 4))
+
+	def test_7h_backward_and_same_stage_moves_refused(self):
+		self._setUp_stage_hierarchy()
+		self._move("Submitted")
+		self._move("Approved")
+		before = self._stage_and_audit_count()
+		self.assertEqual(before, (("In Transition", "Approved"), 2))
+
+		self._assert_refused(
+			self._move("Processed"), "Status cannot be moved back from 'Approved' to 'Processed'."
+		)
+		self._assert_refused(
+			self._move("Approved"), "Status cannot be moved back from 'Approved' to 'Approved'."
+		)
+		# The bare archetype names are not a way round the order either.
+		for status in ("In Transition", "Active"):
+			res = update_loan_status(application_id=self.app_id, status=status)
+			self._assert_refused(res, f"Status cannot be moved back from 'Approved' to '{status}'.")
+
+		self.assertEqual(self._stage_and_audit_count(), before)
+
+	def test_7i_reject_from_a_middle_stage_succeeds(self):
+		self._setUp_stage_hierarchy()
+		self._move("Submitted")
+		self._move("Verified")
+
+		res = self._move("Rejected")
+		self.assertEqual(res["status"], "success", res)
+		self.assertEqual(self._stage_and_audit_count(), (("Rejected", "Rejected"), 3))
+
+	def test_7j_final_applications_cannot_change(self):
+		self._setUp_stage_hierarchy()
+		self._move("Submitted")
+		self._move("Disbursed")
+		before = self._stage_and_audit_count()
+		self.assertEqual(before, (("Completed", "Disbursed"), 2))
+
+		for label in ("Disbursed", "Approved", "Rejected"):
+			self._assert_refused(
+				self._move(label), "Status cannot be changed once the application is 'Disbursed'."
+			)
+		self._assert_refused(
+			update_loan_status(application_id=self.app_id, status="Rejected"),
+			"Status cannot be changed once the application is 'Disbursed'.",
+		)
+		self.assertEqual(self._stage_and_audit_count(), before)
+
+	def test_7k_rejected_application_cannot_change(self):
+		self._setUp_stage_hierarchy()
+		self._move("Submitted")
+		self._move("Rejected")
+		before = self._stage_and_audit_count()
+
+		for label in ("Rejected", "Disbursed", "Approved"):
+			self._assert_refused(
+				self._move(label), "Status cannot be changed once the application is 'Rejected'."
+			)
+		self.assertEqual(self._stage_and_audit_count(), before)
+
+	def test_7l_workflow_refusal_leaves_the_stage_unchanged(self):
+		# Active -> Completed passes the hierarchy check but has no workflow transition. The
+		# stage is written before the workflow runs; it must not survive the refusal.
+		self._setUp_stage_hierarchy()
+		res = self._move("Disbursed")
+		self.assertEqual(res["status"], "error")
+		frappe.local.response["http_status_code"] = 200
+
+		row = frappe.db.get_value(
+			"A2C Loan Application", self.app_id, ["status", "stage_id", "stage_label"], as_dict=True
+		)
+		self.assertEqual((row.status, row.stage_id, row.stage_label), ("Active", None, None))
+		self.assertEqual(
+			frappe.db.count("A2C Loan Application Audit Event", {"loan_application": self.app_id}), 0
+		)
+
 	def test_8_create_loan_application_copies_profile_details(self):
 		# 1. Clean up any existing loan application for TEST_LEAD_999 first (since setUp creates one)
 		app_name = frappe.db.exists("A2C Loan Application", {"lead_id": "TEST_LEAD_999"})
