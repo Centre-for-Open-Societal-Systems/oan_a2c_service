@@ -5587,6 +5587,7 @@ components:
       properties:
         product_name:
           maxLength: 140
+          minLength: 1
           type: string
           nullable: true
         min_interest_rate:

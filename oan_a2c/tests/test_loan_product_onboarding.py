@@ -313,8 +313,44 @@ class TestLoanProductOnboarding(unittest.TestCase):
 
 	def test_min_rate_above_max_rate_is_rejected_on_create(self):
 		self._login(self.agent_email)
+		before = self._product_count()
 		res = create_product(**self._payload(min_interest_rate=10, max_interest_rate=5))
 		self._assert_rejected(res, "Minimum interest rate cannot be greater than maximum interest rate.")
+		# Field-keyed, like a schema error, so the UI can show it under the input.
+		self.assertEqual(
+			res["details"],
+			{"min_interest_rate": "Minimum interest rate cannot be greater than maximum interest rate."},
+		)
+		self.assertEqual(self._product_count(), before)
+
+	def test_explicit_zero_max_rate_is_not_set(self):
+		product_id = self._create(self.agent_email, max_interest_rate=0)
+		self._set_status(product_id, "Active")
+
+	def test_bulk_create_with_one_bad_range_creates_nothing(self):
+		self._login(self.agent_email)
+		before = self._product_count()
+		good = self._payload()
+		bad = self._payload(min_interest_rate=10, max_interest_rate=5)
+		res = create_product(products=[good, bad])
+		self._assert_rejected(res, "Minimum interest rate cannot be greater than maximum interest rate.")
+		self.assertEqual(self._product_count(), before, "the first product must be rolled back too")
+
+	def test_desk_save_names_the_field_by_its_label(self):
+		product_id = self._create(self.agent_email)
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc("A2C Loan Product", product_id)
+		doc.max_interest_rate = 25
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			doc.save()
+		self.assertIn("Maximum Interest Rate: Input should be less than or equal to 20", str(ctx.exception))
+
+	def test_rename_keeps_the_slug(self):
+		product_id = self._create(self.agent_email)
+		slug = frappe.db.get_value("A2C Loan Product", product_id, "slug")
+		res = update_product(product_id=product_id, product_name=f"Renamed {frappe.generate_hash(length=6)}")
+		self.assertEqual(res.get("status"), "success", str(res))
+		self.assertEqual(frappe.db.get_value("A2C Loan Product", product_id, "slug"), slug)
 
 	def test_min_amount_above_max_amount_message_has_no_field_names(self):
 		self._login(self.agent_email)

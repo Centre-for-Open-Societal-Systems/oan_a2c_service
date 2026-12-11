@@ -2,16 +2,12 @@ from typing import Annotated
 
 import frappe
 from frappe import _
-from frappe.utils import flt
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import (
-	MAX_INTEREST_RATE,
-	MAX_LOAN_AMOUNT,
-	MAX_TENURE_MONTHS,
-	ProductMetaSchema,
+	REQUIRED_PRODUCT_FIELDS,
+	ProductFields,
 	SingleProductSchema,
-	product_range_error,
 )
 from oan_a2c.a2c_marketplace.permissions import (
 	assert_bank_active,
@@ -51,27 +47,18 @@ class CreateSingleProductSchema(SingleProductSchema):
 		return self
 
 
-class CreateProductSchema(BaseModel):
-	product_name: str | None = Field(None, min_length=1, max_length=140)
-	min_interest_rate: float | None = Field(None, ge=0, le=MAX_INTEREST_RATE)
-	max_interest_rate: float | None = Field(None, ge=0, le=MAX_INTEREST_RATE)
-	min_amount: int | None = Field(None, ge=0, le=MAX_LOAN_AMOUNT)
-	max_amount: int | None = Field(None, ge=0, le=MAX_LOAN_AMOUNT)
-	tenure_months: int | None = Field(None, ge=1, le=MAX_TENURE_MONTHS)
-	description: str | None = Field(None, max_length=2000)
-	image: str | None = Field(None, max_length=500)
-	product_meta: list[ProductMetaSchema] | None = None
+class CreateProductSchema(ProductFields):
+	"""POST body: one product's fields at the top level, or up to 10 in `products`.
+
+	The top-level fields can't be marked required here, because the bulk form leaves
+	them out. Without `products`, check_payload requires REQUIRED_PRODUCT_FIELDS,
+	which come from SingleProductSchema, the same schema each `products` item uses.
+	"""
+
 	categories: list[TermId] | None = None
 	tags: list[TermId] | None = None
 
 	products: list[CreateSingleProductSchema] | None = None
-
-	@field_validator("min_interest_rate", "max_interest_rate")
-	@classmethod
-	def validate_decimals(cls, v):
-		if v is not None and round(v, 2) != v:
-			raise ValueError("Interest rate must have at most 2 decimal places.")
-		return v
 
 	@field_validator("categories", "tags")
 	@classmethod
@@ -84,53 +71,23 @@ class CreateProductSchema(BaseModel):
 			if len(self.products) > 10:
 				raise ValueError("A maximum of 10 products can be created at once in bulk.")
 			return self
-		missing = [
-			field
-			for field in ("product_name", "min_interest_rate", "max_amount", "tenure_months")
-			if getattr(self, field) in (None, "")
-		]
+		missing = [field for field in REQUIRED_PRODUCT_FIELDS if getattr(self, field) in (None, "")]
 		if missing:
 			raise ValueError(
 				"Required fields missing: {0}. Send them, or a 'products' array.".format(", ".join(missing))
 			)
-
-		error = product_range_error(
-			self.min_interest_rate, self.max_interest_rate, self.min_amount, self.max_amount
-		)
-		if error:
-			raise ValueError(error)
 		if not self.categories:
 			raise ValueError(LOAN_TYPE_REQUIRED)
 		return self
 
 
-class UpdateProductSchema(BaseModel):
+class UpdateProductSchema(ProductFields):
+	"""PATCH body: any product field, all optional.
+
+	`bank` and `slug` are not here: they are set_only_once on the doctype.
+	"""
+
 	product_id: str = Field(..., min_length=1, max_length=140)
-	product_name: str | None = Field(None, max_length=140)
-	min_interest_rate: float | None = Field(None, ge=0, le=MAX_INTEREST_RATE)
-	max_interest_rate: float | None = Field(None, ge=0, le=MAX_INTEREST_RATE)
-	min_amount: int | None = Field(None, ge=0, le=MAX_LOAN_AMOUNT)
-	max_amount: int | None = Field(None, ge=0, le=MAX_LOAN_AMOUNT)
-	tenure_months: int | None = Field(None, ge=1, le=MAX_TENURE_MONTHS)
-	description: str | None = Field(None, max_length=2000)
-	image: str | None = Field(None, max_length=500)
-	product_meta: list[ProductMetaSchema] | None = None
-
-	@field_validator("min_interest_rate", "max_interest_rate")
-	@classmethod
-	def validate_decimals(cls, v):
-		if v is not None and round(v, 2) != v:
-			raise ValueError("Interest rate must have at most 2 decimal places.")
-		return v
-
-	@model_validator(mode="after")
-	def validate_min_max_ordering(self):
-		error = product_range_error(
-			self.min_interest_rate, self.max_interest_rate, self.min_amount, self.max_amount
-		)
-		if error:
-			raise ValueError(error)
-		return self
 
 
 class SetProductStatusSchema(BaseModel):
@@ -170,28 +127,37 @@ def create_product(**kwargs):
 		assert_terms_exist("Category", p_data.get("categories") or [])
 		assert_terms_exist("Tag", p_data.get("tags") or [])
 
-	for p_data in products_data:
-		doc = frappe.new_doc("A2C Loan Product")
-		doc.product_name = p_data.get("product_name")
-		doc.bank = bank
-		doc.min_interest_rate = p_data.get("min_interest_rate")
-		doc.max_interest_rate = p_data.get("max_interest_rate")
-		doc.min_amount = p_data.get("min_amount")
-		doc.max_amount = p_data.get("max_amount")
-		doc.tenure_months = p_data.get("tenure_months")
-		doc.description = p_data.get("description")
-		doc.image = p_data.get("image")
-		doc.status = "Pending Approval"
+	# The rules that compare fields (minimum not above maximum) run in each insert, so
+	# one bad product in a bulk request must also undo the ones inserted before it.
+	frappe.db.savepoint("create_products")
+	try:
+		for p_data in products_data:
+			doc = frappe.new_doc("A2C Loan Product")
+			doc.product_name = p_data.get("product_name")
+			doc.bank = bank
+			doc.min_interest_rate = p_data.get("min_interest_rate")
+			doc.max_interest_rate = p_data.get("max_interest_rate")
+			doc.min_amount = p_data.get("min_amount")
+			doc.max_amount = p_data.get("max_amount")
+			doc.tenure_months = p_data.get("tenure_months")
+			doc.description = p_data.get("description")
+			doc.image = p_data.get("image")
+			doc.status = "Pending Approval"
 
-		p_meta = p_data.get("product_meta")
-		if p_meta:
-			for meta in p_meta:
-				doc.append("product_meta", {"meta_key": meta["meta_key"], "meta_value": meta["meta_value"]})
+			p_meta = p_data.get("product_meta")
+			if p_meta:
+				for meta in p_meta:
+					doc.append(
+						"product_meta", {"meta_key": meta["meta_key"], "meta_value": meta["meta_value"]}
+					)
 
-		doc.insert(ignore_permissions=False)
-		add_product_terms(doc.name, doc.bank, "Category", p_data.get("categories") or [])
-		add_product_terms(doc.name, doc.bank, "Tag", p_data.get("tags") or [])
-		created_ids.append(doc.name)
+			doc.insert(ignore_permissions=False)
+			add_product_terms(doc.name, doc.bank, "Category", p_data.get("categories") or [])
+			add_product_terms(doc.name, doc.bank, "Tag", p_data.get("tags") or [])
+			created_ids.append(doc.name)
+	except Exception:
+		frappe.db.rollback(save_point="create_products")
+		raise
 
 	return success_response(data={"message": _("Products created"), "product_ids": created_ids})
 
@@ -224,13 +190,8 @@ def update_product(**kwargs):
 		if field in kwargs and kwargs[field] is not None:
 			setattr(doc, field, kwargs[field])
 
-	# The merged values: a request may change only one end of a range.
-	error = product_range_error(
-		flt(doc.min_interest_rate), flt(doc.max_interest_rate), flt(doc.min_amount), flt(doc.max_amount)
-	)
-	if error:
-		frappe.throw(_(error), frappe.ValidationError)
-
+	# A2CLoanProduct.validate() checks the merged document: a request that sends one
+	# end of a range is compared with the stored other end.
 	doc.save(ignore_permissions=False)
 	return success_response(
 		data={

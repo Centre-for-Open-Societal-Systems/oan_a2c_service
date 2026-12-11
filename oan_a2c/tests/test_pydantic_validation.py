@@ -125,29 +125,8 @@ class TestPydanticValidation(unittest.TestCase):
 			)
 		self.assertIn("min_interest_rate", str(ctx.exception))
 
-		# min_interest_rate > max_interest_rate
-		with self.assertRaises(ValidationError) as ctx:
-			CreateProductSchema(
-				product_name="Test Loan",
-				min_interest_rate=15.0,
-				max_interest_rate=10.0,
-				max_amount=5000.0,
-				tenure_months=12,
-			)
-		self.assertIn(
-			"Minimum interest rate cannot be greater than maximum interest rate", str(ctx.exception)
-		)
-
-		# min_amount > max_amount
-		with self.assertRaises(ValidationError) as ctx:
-			CreateProductSchema(
-				product_name="Test Loan",
-				min_interest_rate=5.0,
-				min_amount=100000.0,
-				max_amount=5000.0,
-				tenure_months=12,
-			)
-		self.assertIn("Minimum loan amount cannot be greater than maximum loan amount", str(ctx.exception))
+		# Minimum above maximum is not a schema error: A2CLoanProduct.validate() owns the
+		# rules that compare fields (A2C-604). Covered in test_loan_product_onboarding.py.
 
 		# interest rate > 20% capped
 		with self.assertRaises(ValidationError) as ctx:
