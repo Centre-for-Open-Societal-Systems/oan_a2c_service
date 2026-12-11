@@ -1,16 +1,14 @@
 import json
-from typing import Annotated, Any, Optional
-from typing import Any as DummyAny
+from typing import Annotated, Any
 
 import frappe
 from frappe.utils import now_datetime
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import api_doc
+from oan_auth_service.api.utils import api_doc, handle_api_errors
 from pydantic import BaseModel, Field, ValidationError
 
 from oan_a2c.api.utils import (
 	from_tz_aware_iso,
-	handle_api_errors,
 	notify_lead_event,
 	success_response,
 	validate_request,

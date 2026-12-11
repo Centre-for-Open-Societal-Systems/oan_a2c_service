@@ -1,7 +1,7 @@
 import frappe
 from frappe import _
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import api_doc, rate_limit_per_user
+from oan_auth_service.api.utils import api_doc, handle_api_errors, rate_limit_per_user
 from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace.farmer_identity import get_own_fayda_id
@@ -18,7 +18,6 @@ from oan_a2c.a2c_marketplace.permissions import (
 from oan_a2c.api.utils import (
 	FieldValidationError,
 	PersonName,
-	handle_api_errors,
 	success_response,
 	validate_password_complexity,
 	validate_request,
@@ -356,7 +355,7 @@ def update_profile(**kwargs):
 
 	Bank staff are the only accounts this app creates; their name and contact details
 	come from the account and bank records. Farmer and Development Agent profiles come
-	from outside oan_a2c. Answered with 403 PROFILE_NOT_EDITABLE whatever the body, and
+	from outside oan_a2c. Answered with a 403 whatever the body, and
 	nothing is saved. Kept as a route, rather than removed, so an older client gets a
 	clear message instead of a 404.
 	"""

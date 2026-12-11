@@ -1,10 +1,10 @@
 import frappe
 from frappe import _
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import api_doc
+from oan_auth_service.api.utils import api_doc, handle_api_errors
 from pydantic import BaseModel, Field
 
-from oan_a2c.api.utils import handle_api_errors, success_response, validate_request
+from oan_a2c.api.utils import success_response, validate_request
 
 route = prefixed("/api")
 
