@@ -1,5 +1,9 @@
 exclude: 'node_modules|.git'
 default_stages: [pre-commit]
+# The project is Python >=3.14 and ruff formats to it (py314), e.g. `except A, B:`,
+# which the hook's default interpreter cannot parse.
+default_language_version:
+  python: python3.14
 fail_fast: false
 
 
