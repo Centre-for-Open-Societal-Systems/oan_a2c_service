@@ -3238,6 +3238,7 @@ paths:
               $ref: '#/components/schemas/CreateLoanApplicationRequest'
     get:
       summary: List loan applications
+      description: 'Each row''s `fayda_id` and `id_number` are masked (`••••••••1234`) for a Development Agent; bank users get the full value.'
       tags:
       - Loan Underwriting
       operationId: get_v1_loan-applications
@@ -3471,6 +3472,7 @@ paths:
   /v1/loan-applications/{id}/full-profile:
     get:
       summary: Get the full underwriting profile
+      description: '`fayda_id`, and the Fayda ID inside `farmer_data` / `registry_view`, are masked (`••••••••1234`) for a Development Agent; bank users and the farmer get the full value.'
       tags:
       - Loan Underwriting
       operationId: get_v1_loan-applications_id_full-profile
@@ -3510,6 +3512,7 @@ paths:
   /v1/loan-applications/basic-profile:
     get:
       summary: Get the basic profile
+      description: '`consent_request.farmer_fayda_id`, and the Fayda ID inside `farmer_data` / `registry_view`, are masked (`••••••••1234`) for a Development Agent; the farmer gets the full value.'
       tags:
       - Loan Underwriting
       operationId: get_v1_loan-applications_basic-profile
@@ -3587,6 +3590,7 @@ paths:
   /v1/loan-applications/{id}/basic-profile:
     get:
       summary: Get the applicant's basic profile
+      description: '`consent_request.farmer_fayda_id`, and the Fayda ID inside `farmer_data` / `registry_view`, are masked (`••••••••1234`) for a Development Agent; the farmer gets the full value.'
       tags:
       - Loan Underwriting
       operationId: get_v1_loan-applications_id_basic-profile

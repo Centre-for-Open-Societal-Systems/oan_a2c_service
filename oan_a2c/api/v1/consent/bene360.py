@@ -50,14 +50,24 @@ def _farmland_hectares(farms) -> float:
 	return round(hectares, 4)
 
 
-def extract_farmer_id(message) -> str | None:
-	"""The shared farmer-registry id (`FR-...`), or None if not present."""
+def _identifier_or_none(message, identifier_type) -> str | None:
+	"""An identifier from the farmer record, or None if the message has none."""
 	if not isinstance(message, dict):
 		return None
 	record = ((message.get("data") or {}).get("farmer") or {}).get("record")
 	if not isinstance(record, dict):
 		return None
-	return _identifier(record, "FARMER_ID")
+	return _identifier(record, identifier_type)
+
+
+def extract_farmer_id(message) -> str | None:
+	"""The shared farmer-registry id (`FR-...`), or None if not present."""
+	return _identifier_or_none(message, "FARMER_ID")
+
+
+def extract_uin(message) -> str | None:
+	"""The farmer's Fayda ID (the `UIN` identifier), or None if not present."""
+	return _identifier_or_none(message, "UIN")
 
 
 def extract_profile_fields(message) -> dict:
