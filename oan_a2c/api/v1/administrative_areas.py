@@ -1,10 +1,16 @@
 """Administrative area lookups for the location dropdowns (bank registration, visit scheduling)."""
 
+from oan_auth_service.api.router import prefixed
+from oan_auth_service.api.utils import api_doc, handle_api_errors, parse_multi_value, success_response
+
 from oan_a2c.a2c_marketplace.administrative_area import get_ancestors, search_areas
-from oan_a2c.api.utils import handle_api_errors, parse_multi_value, success_response
+
+route = prefixed("/api")
 
 
+@route("/v1/administrative-areas", methods=("GET",), summary="List administrative areas")
 @handle_api_errors
+@api_doc(summary="List administrative areas", tags=["Bank Cataloging"])
 def get_areas(
 	parent: str | list[str] | None = None,
 	level_name: str | None = None,

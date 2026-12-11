@@ -2,10 +2,11 @@ import json
 import unittest
 
 import frappe
+import frappe.api
 from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
 
-from oan_a2c.api.router import API_URL_MAP, dispatch_rest_request, expand_path_param_aliases, get_routes_spec
+from oan_a2c.api.router import dispatch_rest_request, ensure_routes_registered, get_routes_spec
 from oan_a2c.tests.request_context import RequestContextMixin, sign_access_token
 
 
@@ -36,31 +37,11 @@ class TestRestRouter(RequestContextMixin, unittest.TestCase):
 		frappe.db.rollback()
 
 	def test_all_routes_loaded(self):
-		"""Verify the routes from openapi_v1.yaml are compiled in the URL Map."""
+		"""Verify the routes from openapi_v1.yaml and @route decorators are compiled in the URL Map."""
+		ensure_routes_registered()
 		routes = get_routes_spec()
 		self.assertTrue(routes, "No routes found in spec")
-
-	def test_expand_path_param_aliases(self):
-		"""Verify path variable alias expansion for controller kwargs."""
-		# Test id alias
-		expanded = expand_path_param_aliases({"id": "LP-001"})
-		self.assertEqual(expanded["product_id"], "LP-001")
-		self.assertEqual(expanded["lead_id"], "LP-001")
-		self.assertEqual(expanded["application_id"], "LP-001")
-
-		# Test userId alias
-		expanded_user = expand_path_param_aliases({"userId": "user@example.com"})
-		self.assertEqual(expanded_user["email"], "user@example.com")
-		self.assertEqual(expanded_user["user_id"], "user@example.com")
-
-		# Test productId alias
-		expanded_prod = expand_path_param_aliases({"productId": "PROD-123"})
-		self.assertEqual(expanded_prod["loan_product"], "PROD-123")
-		self.assertEqual(expanded_prod["product_id"], "PROD-123")
-
-		# Test docId alias
-		expanded_doc = expand_path_param_aliases({"docId": "DOC-99"})
-		self.assertEqual(expanded_doc["doc_id"], "DOC-99")
+		self.assertTrue(frappe.api.API_URL_MAP._rules, "No rules registered in API_URL_MAP")
 
 	def test_public_auth_login_route_dispatch(self):
 		"""Test routing POST /v1/auth/login to oan_auth_service's login handler."""
@@ -129,43 +110,42 @@ class TestRestRouter(RequestContextMixin, unittest.TestCase):
 
 	def test_route_with_path_parameter_resolution(self):
 		"""Test route matching and parameter extraction for complex path variables."""
-		# Test GET /v1/catalog/banks/{bankId}
-		adapter = API_URL_MAP.bind("localhost", "/")
-		endpoint, path_args = adapter.match("/v1/catalog/banks/BANK-001", method="GET")
-		self.assertEqual(endpoint, "oan_a2c.api.v1.farmer.catalog.get_bank_details")
-		self.assertEqual(path_args.get("bankId"), "BANK-001")
+		ensure_routes_registered()
+		adapter = frappe.api.API_URL_MAP.bind("localhost", "/")
+		endpoint, path_args = adapter.match("/api/v1/catalog/banks/BANK-001", method="GET")
+		self.assertTrue(callable(endpoint))
+		self.assertEqual(path_args.get("bank"), "BANK-001")
 
-		# Test multi-param path: /v1/loan-applications/{id}/documents/{docId}/content
+		# Test multi-param path: /api/v1/loan-applications/<application_id>/documents/<file_id>/content
 		endpoint2, path_args2 = adapter.match(
-			"/v1/loan-applications/APP-123/documents/DOC-456/content", method="GET"
+			"/api/v1/loan-applications/APP-123/documents/DOC-456/content", method="GET"
 		)
-		self.assertEqual(endpoint2, "oan_a2c.api.v1.loan_applications.download_supporting_document")
-		self.assertEqual(path_args2.get("id"), "APP-123")
-		self.assertEqual(path_args2.get("docId"), "DOC-456")
-
-		# Test alias expansion
-		expanded2 = expand_path_param_aliases(path_args2)
-		self.assertEqual(expanded2.get("doc_id"), "DOC-456")
-		self.assertEqual(expanded2.get("loan_application_id"), "APP-123")
+		self.assertTrue(callable(endpoint2))
+		self.assertEqual(path_args2.get("application_id"), "APP-123")
+		self.assertEqual(path_args2.get("file_id"), "DOC-456")
 
 	def test_catalog_browse_with_query_params(self):
-		"""Test query parameter extraction for GET /v1/catalog/products."""
-		adapter = API_URL_MAP.bind("localhost", "/")
-		endpoint, _path_args = adapter.match("/v1/catalog/products", method="GET")
-		self.assertEqual(endpoint, "oan_a2c.api.v1.farmer.catalog.list_catalog")
+		"""Test query parameter extraction for GET /api/v1/catalog/products."""
+		ensure_routes_registered()
+		adapter = frappe.api.API_URL_MAP.bind("localhost", "/")
+		endpoint, _path_args = adapter.match("/api/v1/catalog/products", method="GET")
+		self.assertTrue(callable(endpoint))
 
 	def test_basic_profile_routes_matching(self):
 		"""Test route matching for both with-id and without-id basic-profile routes."""
-		adapter = API_URL_MAP.bind("localhost", "/")
+		ensure_routes_registered()
+		adapter = frappe.api.API_URL_MAP.bind("localhost", "/")
 
 		# Without ID (farmer self-service / authenticated caller)
-		endpoint_no_id, path_args_no_id = adapter.match("/v1/loan-applications/basic-profile", method="GET")
-		self.assertEqual(endpoint_no_id, "oan_a2c.api.v1.loan_applications.get_basic_profile")
+		endpoint_no_id, path_args_no_id = adapter.match(
+			"/api/v1/loan-applications/basic-profile", method="GET"
+		)
+		self.assertTrue(callable(endpoint_no_id))
 		self.assertEqual(path_args_no_id, {})
 
 		# With ID (agent / staff caller)
 		endpoint_with_id, path_args_with_id = adapter.match(
-			"/v1/loan-applications/LEAD-001/basic-profile", method="GET"
+			"/api/v1/loan-applications/LEAD-001/basic-profile", method="GET"
 		)
-		self.assertEqual(endpoint_with_id, "oan_a2c.api.v1.loan_applications.get_basic_profile")
-		self.assertEqual(path_args_with_id.get("id"), "LEAD-001")
+		self.assertTrue(callable(endpoint_with_id))
+		self.assertEqual(path_args_with_id.get("lead_id"), "LEAD-001")

@@ -1,6 +1,13 @@
 import frappe
 from frappe import _
-from oan_auth_service.api.utils import require_permission
+from oan_auth_service.api.router import prefixed
+from oan_auth_service.api.utils import (
+	api_doc,
+	handle_api_errors,
+	require_permission,
+	success_response,
+	validate_request,
+)
 from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace.permissions import (
@@ -8,7 +15,8 @@ from oan_a2c.a2c_marketplace.permissions import (
 	get_user_bank,
 	is_bank_unbound,
 )
-from oan_a2c.api.utils import handle_api_errors, success_response, validate_request
+
+route = prefixed("/api")
 
 
 class AddStageSchema(BaseModel):
@@ -71,7 +79,9 @@ def _resolve_bank(bank_arg: str | None = None) -> str:
 	return user_bank
 
 
+@route("/v1/banks/me/pipeline-stages", methods=("GET",), summary="List the bank's pipeline stages")
 @handle_api_errors
+@api_doc(summary="List the bank's pipeline stages", tags=["Bank Cataloging"])
 @require_permission("A2C Loan Status Stage", "report")
 def get_stages(bank: str | None = None):
 	"""List all loan status stages configured for the caller's bank."""
@@ -114,9 +124,11 @@ def get_stages(bank: str | None = None):
 	)
 
 
+@route("/v1/banks/me/pipeline-stages", methods=("POST",), summary="Add a pipeline stage")
 @bank_scoped
 @validate_request(AddStageSchema)
 @handle_api_errors
+@api_doc(summary="Add a pipeline stage", tags=["Bank Cataloging"])
 @require_permission("A2C Loan Status Stage", "write")
 def add_stage(bank: str | None = None, **kwargs):
 	"""Add a single new stage to the bank's pipeline."""
@@ -168,9 +180,11 @@ def add_stage(bank: str | None = None, **kwargs):
 	)
 
 
+@route("/v1/banks/me/pipeline-stages", methods=("PUT",), summary="Reorder or replace the pipeline")
 @bank_scoped
 @validate_request(SyncStagesSchema)
 @handle_api_errors
+@api_doc(summary="Reorder or replace the pipeline", tags=["Bank Cataloging"])
 @require_permission("A2C Loan Status Stage", "write")
 def sync_stages(bank: str | None = None, **kwargs):
 	"""

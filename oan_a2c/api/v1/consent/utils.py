@@ -4,8 +4,7 @@ import json
 
 import frappe
 from frappe.utils import now_datetime
-
-from oan_a2c.api.utils import to_tz_aware_iso
+from oan_auth_service.api.utils import to_tz_aware_iso
 
 
 def generate_consent_receipt(consent_request_name):

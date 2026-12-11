@@ -2,14 +2,24 @@ from typing import Annotated
 
 import frappe
 from frappe import _
-from oan_auth_service.api.utils import rate_limit_per_user, require_permission
-from pydantic import BaseModel, Field, field_validator
+from oan_auth_service.api.router import prefixed
+from oan_auth_service.api.utils import (
+	SafeEmail,
+	api_doc,
+	handle_api_errors,
+	rate_limit_per_user,
+	require_permission,
+	success_response,
+	validate_request,
+)
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from oan_a2c.a2c_marketplace.bank_profile import (
 	ENTITY_TYPE,
 	LEGAL_ENTITY_NAME,
 	STREET_ADDRESS,
 	BankProfileFields,
+	list_required_on_register,
 	org_text_input,
 	postal_code,
 	required_on_register,
@@ -31,18 +41,14 @@ from oan_a2c.api.auth import (
 	account_email,
 	user_by_email,
 )
-from oan_a2c.api.router import prefixed
 from oan_a2c.api.utils import (
 	FieldValidationError,
 	GenderValue,
 	PersonName,
 	RequiredPhone,
-	SafeEmail,
 	UserEmail,
-	handle_api_errors,
-	success_response,
+	file_download_response,
 	validate_phone_string,
-	validate_request,
 )
 from oan_a2c.api.v1.auth import create_user_account
 
@@ -72,6 +78,8 @@ def assert_can_assign(role: str) -> str:
 class RegisterBankSchema(BankProfileFields):
 	"""POST /v1/banks. Inherits every profile rule; re-declares only what registration
 	requires."""
+
+	model_config = ConfigDict(json_schema_extra=list_required_on_register)
 
 	bank_name: Annotated[str, org_text_input("Legal entity name", allow_none=False), LEGAL_ENTITY_NAME] = (
 		required_on_register()
@@ -254,8 +262,10 @@ WORK_EMAIL_MISMATCH_MESSAGE = "Work email must match your account email."
 PHONE_MISMATCH_MESSAGE = "Phone number must match your account phone number."
 
 
+@bank_route("", methods=("POST",), summary="Register a new bank")
 @validate_request(RegisterBankSchema)
 @handle_api_errors
+@api_doc(summary="Register a new bank", tags=["Bank Onboarding & Administration"])
 @require_permission("A2C Participating Bank", "create")
 def register_bank(**kwargs):
 	"""Register the caller's bank and make the caller its Bank Admin.
@@ -384,6 +394,7 @@ def register_bank(**kwargs):
 @bank_route("/me/contacts", methods=("PUT",), summary="Save bank contacts")
 @validate_request(SaveOrgContactsSchema)
 @handle_api_errors
+@api_doc(summary="Set GRO/OPS compliance contacts", tags=["Bank Onboarding & Administration"])
 def save_org_contacts(**kwargs):
 	user = frappe.session.user
 	bank = frappe.db.get_value(
@@ -411,6 +422,7 @@ def save_org_contacts(**kwargs):
 @bank_route("/me/kyc-documents", methods=("POST",), summary="Upload KYC document")
 @validate_request(UploadKycSchema)
 @handle_api_errors
+@api_doc(summary="Upload the bank's KYC document", tags=["Bank Onboarding & Administration"])
 @require_permission("A2C Participating Bank", "write")
 def upload_kyc_document(**kwargs):
 	user = frappe.session.user
@@ -474,6 +486,7 @@ def upload_kyc_document(**kwargs):
 @bank_route("/me/kyc-documents", methods=("GET",), summary="Download KYC document")
 @validate_request(DownloadKycSchema)
 @handle_api_errors
+@api_doc(summary="Download the bank's KYC document", tags=["Bank Onboarding & Administration"])
 @require_permission("A2C Participating Bank", "write")
 def download_kyc_document(**kwargs):
 	"""
@@ -514,13 +527,7 @@ def download_kyc_document(**kwargs):
 
 	file_doc = frappe.get_doc("File", file_name)
 
-	frappe.local.response.filename = file_doc.file_name
-	# Raw bytes: pass empty encodings to bypass text decoding in File.get_content(),
-	# which corrupts binary files once re-encoded for the response.
-	frappe.local.response.filecontent = file_doc.get_content(encodings=())
-	frappe.local.response.type = "download"
-	if kwargs.get("view"):
-		frappe.local.response.display_content_as = "inline"
+	return file_download_response(file_doc, inline=bool(kwargs.get("view")))
 
 
 # -----------------
@@ -528,6 +535,7 @@ def download_kyc_document(**kwargs):
 # -----------------
 @api_route("/images", methods=("POST",), summary="Upload an image")
 @handle_api_errors
+@api_doc(summary="Upload an image (bank logo or user avatar)", tags=["Bank Onboarding & Administration"])
 @validate_request(UploadImageSchema)
 def upload_image(**kwargs):
 	"""Store a public image and return its URL. Attaching it to a record is the
@@ -573,6 +581,7 @@ def upload_image(**kwargs):
 # -----------------
 @bank_route("/me", methods=("GET",), summary="Get bank profile")
 @handle_api_errors
+@api_doc(summary="Get the caller's bank profile", tags=["Bank Onboarding & Administration"])
 def get_bank_profile():
 	user = frappe.session.user
 	bank = frappe.db.get_value(
@@ -641,6 +650,7 @@ def _bank_owned_file(file_url: str | None, bank: str) -> str | None:
 @bank_route("/me", methods=("PATCH",), summary="Update bank profile")
 @validate_request(UpdateBankProfileSchema)
 @handle_api_errors
+@api_doc(summary="Update the caller's bank profile", tags=["Bank Onboarding & Administration"])
 def update_bank_profile(**kwargs):
 	user = frappe.session.user
 	bank = frappe.db.get_value(
@@ -705,6 +715,7 @@ def update_bank_profile(**kwargs):
 # -----------------
 @bank_route("/me/status", methods=("PATCH",), summary="Update bank status")
 @handle_api_errors
+@api_doc(summary="Update the bank's onboarding status", tags=["Bank Onboarding & Administration"])
 @validate_request(UpdateBankStatusSchema)
 def update_bank_status(**kwargs):
 	"""Change a bank's lifecycle status. Platform-operator action only.
@@ -759,6 +770,7 @@ def update_bank_status(**kwargs):
 @bank_route("/me/team", methods=("POST",), summary="Invite team member")
 @validate_request(InviteTeamMemberSchema)
 @handle_api_errors
+@api_doc(summary="Invite a team member", tags=["Bank Onboarding & Administration"])
 @require_permission("A2C Participating Bank", "write")
 def invite_team_member(
 	email: str,
@@ -901,6 +913,7 @@ def invite_team_member(
 # -----------------
 @bank_route("/me/team", methods=("GET",), summary="List team members")
 @handle_api_errors
+@api_doc(summary="List the bank's team members", tags=["Bank Onboarding & Administration"])
 @require_permission("A2C Participating Bank", "write")
 def list_users():
 	user = frappe.session.user
@@ -1016,9 +1029,10 @@ def _assert_can_manage_member(email: str) -> tuple[bool, bool]:
 	return platform_admin, bank_admin
 
 
-@bank_route("/me/team/<user_id>", methods=("PATCH",), summary="Update team member")
+@bank_route("/me/team/<email>", methods=("PATCH",), summary="Update team member")
 @validate_request(UpdateUserSchema)
 @handle_api_errors
+@api_doc(summary="Update a team member", tags=["Bank Onboarding & Administration"])
 def update_user(
 	email: str, full_name: str | None = None, role: str | None = None, enabled: bool | None = None
 ):
@@ -1056,9 +1070,10 @@ def update_user(
 # -----------------
 # 8. reset_member_password
 # -----------------
-@bank_route("/me/team/<user_id>/password-reset", methods=("POST",), summary="Reset member password")
+@bank_route("/me/team/<email>/password-reset", methods=("POST",), summary="Reset member password")
 @validate_request(ResetMemberPasswordSchema)
 @handle_api_errors
+@api_doc(summary="Reset a team member's password", tags=["Bank Onboarding & Administration"])
 @require_permission("A2C Participating Bank", "write")
 @rate_limit_per_user(limit=10, window=300)
 def reset_member_password(email: str, password: str):
