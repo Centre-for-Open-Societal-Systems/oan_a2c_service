@@ -6,14 +6,14 @@
 """
 
 import zlib
-from typing import Literal, Optional
+from typing import Literal
 
 import frappe
 from frappe import _
 from frappe.utils import sanitize_html, strip_html
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import api_doc
-from pydantic import BaseModel, Field, field_validator, model_validator
+from oan_auth_service.api.utils import api_doc, handle_api_errors
+from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
 from oan_a2c.api.utils import (
@@ -21,7 +21,6 @@ from oan_a2c.api.utils import (
 	SafeDate,
 	SafeEmail,
 	apply_status_transition,
-	handle_api_errors,
 	parse_multi_value,
 	success_response,
 	validate_request,

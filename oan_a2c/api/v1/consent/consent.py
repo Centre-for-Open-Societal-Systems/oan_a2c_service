@@ -9,7 +9,7 @@ import frappe
 from frappe import _
 from frappe.utils import now_datetime
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import api_doc, rate_limit_per_user
+from oan_auth_service.api.utils import api_doc, handle_api_errors, rate_limit_per_user
 from pydantic import BaseModel, Field
 
 from oan_a2c.a2c_marketplace.farmer_identity import (
@@ -20,7 +20,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	refuse_not_own_fayda_id,
 )
 from oan_a2c.a2c_marketplace.roles import FARMER_ROLE
-from oan_a2c.api.utils import handle_api_errors, success_response, to_tz_aware_iso, validate_request
+from oan_a2c.api.utils import success_response, to_tz_aware_iso, validate_request
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_lead.a2c_lead import A2CLead
 

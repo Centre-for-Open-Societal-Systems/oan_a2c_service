@@ -12,9 +12,7 @@ class BankNotOnboarded(frappe.PermissionError):
 	"""Raised when a bank-bound user has no A2C Participating Bank binding yet.
 
 	Subclasses PermissionError so it still fails closed everywhere a plain
-	PermissionError would (and stays a 403), but handle_api_errors catches it
-	first to return a distinct BANK_NOT_ONBOARDED code + onboarding hint instead
-	of an opaque "Permission denied". This is the "role but no org registered"
+	PermissionError would (and stays a 403). This is the "role but no org registered"
 	case, NOT a cross-bank access attempt.
 	"""
 
@@ -22,11 +20,9 @@ class BankNotOnboarded(frappe.PermissionError):
 class BankNotActive(frappe.PermissionError):
 	"""Raised when a bank is registered but not yet Active (In Review/Suspended).
 
-	Subclasses PermissionError so it still fails closed as a 403, but
-	handle_api_errors catches it first to return a distinct BANK_NOT_ACTIVE code
-	so the client can tell "finish KYC / await approval" apart from a generic
-	permission denial. This is the "registered but not approved to trade" case,
-	distinct from BankNotOnboarded (no bank binding at all).
+	Subclasses PermissionError so it still fails closed as a 403. This is the
+	"registered but not approved to trade" case, distinct from BankNotOnboarded
+	(no bank binding at all).
 	"""
 
 
@@ -34,9 +30,7 @@ class NotOwnFaydaId(frappe.PermissionError):
 	"""Raised when a farmer names a Fayda ID that is not their own (A2C-563).
 
 	Also raised when the ID is not in the registry, so the answer never tells the
-	caller whether someone else exists. handle_api_errors catches it before the
-	generic PermissionError branch to pass the message through instead of the
-	opaque "Permission denied".
+	caller whether someone else exists.
 	"""
 
 
@@ -44,9 +38,7 @@ class ProfileNotEditable(frappe.PermissionError):
 	"""Raised when a user tries to edit their My Profile, which is read-only (A2C-598).
 
 	Bank staff details come from the account and bank records; Farmer and Development
-	Agent profiles come from outside oan_a2c. handle_api_errors catches it before the
-	generic PermissionError branch to pass the message through with a
-	PROFILE_NOT_EDITABLE code.
+	Agent profiles come from outside oan_a2c.
 	"""
 
 
@@ -421,9 +413,8 @@ def assert_bank_active(bank: str | None, message: str | None = None) -> None:
 
 	Bank binding alone (enforced by @bank_scoped) only proves the user belongs to a
 	bank, not that the bank is approved to trade. A None bank is an unbound admin,
-	who is exempt. Raises BankNotActive (a PermissionError subclass) so the API
-	returns a distinct BANK_NOT_ACTIVE code with a KYC/approval hint instead of an
-	opaque "Permission denied".
+	who is exempt. Raises BankNotActive (a PermissionError subclass), a 403 whose
+	message says the bank is not approved yet.
 
 	Args:
 		bank: A2C Participating Bank id, or None for an unbound admin.

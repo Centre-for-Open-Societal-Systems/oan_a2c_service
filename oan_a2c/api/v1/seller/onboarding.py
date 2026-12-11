@@ -3,7 +3,7 @@ from typing import Annotated
 import frappe
 from frappe import _
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import api_doc, rate_limit_per_user, require_permission
+from oan_auth_service.api.utils import api_doc, handle_api_errors, rate_limit_per_user, require_permission
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from oan_a2c.a2c_marketplace.bank_profile import (
@@ -41,7 +41,6 @@ from oan_a2c.api.utils import (
 	SafeEmail,
 	UserEmail,
 	file_download_response,
-	handle_api_errors,
 	success_response,
 	validate_phone_string,
 	validate_request,

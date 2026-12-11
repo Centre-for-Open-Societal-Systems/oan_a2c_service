@@ -3,7 +3,7 @@ from typing import Annotated
 import frappe
 from frappe import _
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import api_doc
+from oan_auth_service.api.utils import api_doc, handle_api_errors
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import (
@@ -19,7 +19,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	get_user_bank,
 	is_bank_unbound,
 )
-from oan_a2c.api.utils import handle_api_errors, success_response, to_tz_aware_iso, validate_request
+from oan_a2c.api.utils import success_response, to_tz_aware_iso, validate_request
 from oan_a2c.api.v1.seller.taxonomy import LOAN_TYPE_REQUIRED, add_product_terms, assert_terms_exist
 
 route = prefixed("/api")

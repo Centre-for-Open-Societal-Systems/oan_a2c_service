@@ -4,7 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, now_datetime
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import api_doc, require_permission
+from oan_auth_service.api.utils import api_doc, handle_api_errors, require_permission
 from pydantic import BaseModel, Field
 
 from oan_a2c.a2c_marketplace.farmer_identity import (
@@ -22,7 +22,6 @@ from oan_a2c.a2c_marketplace.stages import (
 from oan_a2c.api.utils import (
 	apply_status_transition,
 	assert_product_selectable,
-	handle_api_errors,
 	idempotent,
 	success_response,
 	to_tz_aware_iso,

@@ -7,16 +7,10 @@ from typing import Annotated, Literal
 import frappe  # pyright: ignore[reportMissingImports]
 from frappe import _  # pyright: ignore[reportMissingImports]
 from frappe.utils import flt  # pyright: ignore[reportMissingImports]
-from oan_auth_service.api.utils import api_doc
 from pydantic import AfterValidator, BaseModel, BeforeValidator
-from pydantic import ValidationError as PydanticValidationError
 from werkzeug.wrappers import Response
 
 from oan_a2c.a2c_marketplace.permissions import (  # pyright: ignore[reportMissingTypeStubs]
-	BankNotActive,
-	BankNotOnboarded,
-	NotOwnFaydaId,
-	ProfileNotEditable,
 	is_bank_active,
 )
 
@@ -98,28 +92,12 @@ except ImportError:
 		return fn if fn else lambda f: f
 
 
-class _DummyException(Exception):
-	pass
-
-
-class PasswordChangeRequired(frappe.AuthenticationError):
-	"""Raised when an admin-issued temporary password must be rotated before use.
-
-	Subclasses AuthenticationError so it still fails closed everywhere a plain
-	auth failure would, but handle_api_errors catches it first to return a
-	distinct PASSWORD_CHANGE_REQUIRED code and a 403 rather than a 401: the
-	credentials were correct, the account is simply gated behind an action the
-	user can take. A 401 would also read to the client as an expired session and
-	bounce the user to a global logout instead of the set-password step.
-	"""
-
-
 class FieldValidationError(frappe.ValidationError):
 	"""A ValidationError that names the request field it is about.
 
-	handle_api_errors returns it as a 400 whose ``details`` maps ``field`` to the
-	message -- the same shape as a schema (pydantic) failure -- so a client can show
-	the message under the input that caused it instead of a bare error.
+	oan_auth_service's handle_api_errors returns ``details`` in the 400 envelope --
+	the same shape as a schema (pydantic) failure -- so a client can show the message
+	under the input that caused it instead of a bare error.
 
 	For several fields at once, pass ``errors`` ({field: message}); ``field`` and the
 	message are then those of the first entry.
@@ -130,7 +108,7 @@ class FieldValidationError(frappe.ValidationError):
 			field, message = next(iter(errors.items()))
 		super().__init__(message)
 		self.field = field
-		self.errors = errors or {field: message}
+		self.details = errors or {field: message}
 
 
 def validate_password_complexity(value: str) -> str:
@@ -193,7 +171,8 @@ def validate_request(schema: type[BaseModel]):
 	"""Decorator to validate API inputs using a Pydantic schema.
 
 	Parses, casts types, and validates the inputs.
-	Returns a standardized error response if validation fails.
+	A failed schema raises PydanticValidationError, which oan_auth_service's
+	handle_api_errors turns into the 400 envelope, so it must sit below that decorator.
 	"""
 
 	def decorator(func):
@@ -210,20 +189,7 @@ def validate_request(schema: type[BaseModel]):
 				else:
 					params[k] = v
 
-			try:
-				validated = schema(**params)
-			except PydanticValidationError as e:
-				errors = {}
-				for err in e.errors():
-					loc = ".".join(str(loc_item) for loc_item in err["loc"])
-					msg = err["msg"]
-					if msg.startswith("Value error, "):
-						msg = msg[len("Value error, ") :]
-					errors[loc] = msg
-
-				frappe.response["http_status_code"] = 400
-				frappe.local.message_log = []
-				return error_response(message="Validation failed", code="VALIDATION_ERROR", details=errors)
+			validated = schema(**params)
 
 			# The native ** unpacking operator automatically maps to named parameters
 			# or collects into **kwargs, depending on the decorated function's signature.
@@ -674,95 +640,6 @@ def success_response(data=None, message="Success", meta=None, pagination=None):
 	}
 
 
-def extract_message_from_str(val):
-	if not val:
-		return val
-	if isinstance(val, str) and val.startswith("{") and val.endswith("}"):
-		try:
-			import ast
-			import json
-
-			try:
-				parsed = json.loads(val)
-			except Exception:
-				parsed = ast.literal_eval(val)
-			if isinstance(parsed, dict) and "message" in parsed:
-				val = str(parsed["message"])
-		except Exception:
-			# Best-effort extraction only; unparseable input falls through to the
-			# raw value. Debug level so it's available when troubleshooting but
-			# doesn't add noise (this fires on any non-dict-shaped string).
-			frappe.logger().debug("Could not parse message payload; returning raw value")
-
-	if isinstance(val, str) and "<" in val and ">" in val:
-		import re
-
-		val = re.sub(r"<[^>]+>", "", val).strip()
-	return val
-
-
-def _envelope_success(data=None, message="Success", meta=None, pagination=None):
-	clean_message = extract_message_from_str(message) if isinstance(message, str) else str(message)
-	res = {
-		"status": "success",
-		"message": clean_message,
-		"data": data,
-		"meta": meta or {},
-	}
-	req_id = getattr(frappe.local, "request_id", None)
-	if req_id:
-		res["request_id"] = req_id
-	if pagination:
-		res["pagination"] = pagination
-	return res
-
-
-def error_response(message, code="GENERIC_ERROR", details=None):  # pyright: ignore[reportUnknownParameterType, reportMissingParameterType]
-	clean_message = extract_message_from_str(message) if isinstance(message, str) else str(message)
-	res = {
-		"status": "error",
-		"message": clean_message,
-		"code": code,
-		"details": details or {},
-	}
-	req_id = getattr(frappe.local, "request_id", None)
-	if req_id:
-		res["request_id"] = req_id
-	return res
-
-
-def get_error_message(e, default_msg="Validation Error"):
-	error_msg = ""
-	if hasattr(e, "args") and e.args:
-		first_arg = e.args[0]
-		if isinstance(first_arg, dict):
-			error_msg = first_arg.get("message") or str(first_arg)
-		elif isinstance(first_arg, str):
-			error_msg = extract_message_from_str(first_arg)
-		else:
-			error_msg = str(first_arg)
-	else:
-		error_msg = str(e)
-
-	error_msg = extract_message_from_str(error_msg)
-
-	messages = getattr(frappe.local, "message_log", [])
-	if messages:
-		parsed_msgs = []
-		for m in messages:
-			if isinstance(m, dict):
-				msg_str = m.get("message") or str(m)
-			elif isinstance(m, str):
-				msg_str = extract_message_from_str(m)
-			else:
-				msg_str = str(m)
-			if msg_str:
-				parsed_msgs.append(msg_str)
-		if parsed_msgs:
-			return " | ".join(parsed_msgs)
-	return error_msg or default_msg
-
-
 def file_download_response(file_doc, inline: bool = False) -> Response:
 	"""Stream a File doc back as a raw HTTP response.
 
@@ -793,170 +670,6 @@ def file_download_response(file_doc, inline: bool = False) -> Response:
 	if req_id := getattr(frappe.local, "request_id", None):
 		response.headers["X-Request-Id"] = req_id
 	return response
-
-
-def handle_api_errors(func):
-	@wraps(func)
-	def wrapper(*args, **kwargs):
-		if not getattr(frappe.local, "request_id", None):
-			req_id = None
-			if frappe.request:
-				headers = getattr(frappe.request, "headers", None)
-				environ = getattr(frappe.request, "environ", None)
-				req_id = (headers.get("X-Request-Id") if headers else None) or (
-					environ.get("REQUEST_ID") if environ else None
-				)
-			if not req_id:
-				import uuid
-
-				req_id = str(uuid.uuid4())
-			frappe.local.request_id = req_id
-
-		try:
-			res = func(*args, **kwargs)
-
-			# Raw responses (file downloads) skip the JSON envelope
-			if isinstance(res, Response):
-				return res
-
-			# Bypass JSON envelope wrapping for binary/file download responses
-			if getattr(frappe.local, "response", None) and frappe.local.response.get("type") == "download":
-				return res
-
-			# Pass through error envelopes returned by a delegated @handle_api_errors handler
-			if isinstance(res, dict) and res.get("status") == "error":
-				return res
-
-			message = "Success"
-			pagination = None
-			meta = None
-			data = res
-
-			if isinstance(res, dict) and "data" in res:
-				data = res["data"]
-				message = res.get("message", "Success")
-				pagination = res.get("pagination")
-				meta = res.get("meta")
-
-			return _envelope_success(data=data, message=message, pagination=pagination, meta=meta)
-		except BankNotOnboarded:
-			# Distinct from a plain 403: the user is authenticated and role-correct
-			# but their bank registration isn't complete, so guide them to finish it.
-			frappe.local.message_log = []
-			frappe.response["http_status_code"] = 403
-			return error_response(
-				"Your bank registration is not complete. Finish onboarding to access this resource.",
-				"BANK_NOT_ONBOARDED",
-			)
-		except BankNotActive as e:
-			# Distinct from a plain 403: the user's bank exists but isn't Active yet
-			# (In Review/Suspended), so tell them to complete KYC / await approval
-			# rather than returning an opaque "Permission denied".
-			frappe.local.message_log = []
-			frappe.response["http_status_code"] = 403
-			return error_response(
-				str(e) or "Your bank is not active yet. Complete onboarding to manage products.",
-				"BANK_NOT_ACTIVE",
-			)
-		except NotOwnFaydaId as e:
-			# A2C-563: the farmer needs to know why, but the message is the same for
-			# "someone else's ID" and "not in the registry".
-			frappe.local.message_log = []
-			frappe.response["http_status_code"] = 403
-			return error_response(str(e) or "You can only apply for yourself.", "NOT_OWN_FAYDA_ID")
-		except ProfileNotEditable as e:
-			# A2C-598: My Profile is read-only; say so instead of "Permission denied".
-			frappe.local.message_log = []
-			frappe.response["http_status_code"] = 403
-			return error_response(str(e) or "Profile cannot be edited.", "PROFILE_NOT_EDITABLE")
-		except frappe.PermissionError:
-			frappe.local.message_log = []
-			frappe.response["http_status_code"] = 403
-			return error_response("Permission denied", "PERMISSION_DENIED")
-		except PasswordChangeRequired as e:
-			# Must precede the AuthenticationError branch below — this subclasses it.
-			# Distinct from a 401: the credentials were correct, but the password was
-			# issued by an admin and has to be rotated before any session exists.
-			frappe.local.message_log = []
-			frappe.response["http_status_code"] = 403
-			return error_response(
-				str(e) or "You must set your own password before signing in.",
-				"PASSWORD_CHANGE_REQUIRED",
-			)
-		except frappe.AuthenticationError as e:
-			frappe.local.message_log = []
-			frappe.response["http_status_code"] = 401
-			return error_response(str(e) or "Authentication failed", "AUTHENTICATION_ERROR")
-		except PydanticValidationError as e:
-			errors = {}
-			for err in e.errors():
-				loc = ".".join(str(loc_item) for loc_item in err["loc"])
-				msg = err["msg"]
-				if msg.startswith("Value error, "):
-					msg = msg[len("Value error, ") :]
-				errors[loc] = msg
-			frappe.local.message_log = []
-			frappe.response["http_status_code"] = 400
-			return error_response(message="Validation failed", code="VALIDATION_ERROR", details=errors)
-		except FieldValidationError as e:
-			# Must precede the ValidationError branch below — this subclasses it.
-			frappe.local.message_log = []
-			frappe.response["http_status_code"] = 400
-			return error_response(str(e), "VALIDATION_ERROR", details=dict(e.errors))
-		except frappe.DoesNotExistError as e:
-			error_msg = get_error_message(e, "Resource not found")
-			frappe.local.message_log = []
-			frappe.response["http_status_code"] = 404
-			return error_response(error_msg, "NOT_FOUND")
-		except frappe.ValidationError as e:
-			error_msg = get_error_message(e, "Validation Error")
-			frappe.local.message_log = []
-			frappe.response["http_status_code"] = 400
-			return error_response(error_msg, "VALIDATION_ERROR")
-		except (
-			getattr(frappe, "MandatoryError", _DummyException),
-			getattr(frappe, "UniqueValidationError", _DummyException),
-			getattr(frappe, "DuplicateEntryError", _DummyException),
-			getattr(frappe, "DataError", _DummyException),
-		) as e:
-			import json
-
-			log_title = f"DB/Constraint Error | {func.__name__}"
-			log_message = json.dumps(
-				{
-					"request_id": getattr(frappe.local, "request_id", None),
-					"endpoint": func.__name__,
-					"user": frappe.session.user if frappe.session else None,
-					"traceback": frappe.get_traceback(),
-					"exception": str(e),
-				},
-				indent=2,
-			)
-			frappe.log_error(title=log_title, message=log_message)
-			frappe.local.message_log = []
-			frappe.response["http_status_code"] = 400
-			error_msg = get_error_message(e, "Database constraint or data validation error occurred")
-			return error_response(error_msg, "VALIDATION_ERROR")
-		except Exception as e:
-			import json
-
-			log_title = f"API Error | {func.__name__}"
-			log_message = json.dumps(
-				{
-					"request_id": getattr(frappe.local, "request_id", None),
-					"endpoint": func.__name__,
-					"user": frappe.session.user if frappe.session else None,
-					"traceback": frappe.get_traceback(),
-					"exception": str(e),
-				},
-				indent=2,
-			)
-			frappe.log_error(title=log_title, message=log_message)
-			frappe.local.message_log = []
-			frappe.response["http_status_code"] = 500
-			return error_response("An unexpected error occurred", "INTERNAL_ERROR")
-
-	return wrapper
 
 
 def apply_status_transition(doc, target_status):
