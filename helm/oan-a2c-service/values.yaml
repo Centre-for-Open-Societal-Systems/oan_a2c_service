@@ -138,7 +138,6 @@ frappe:
         v1: keys/jwt_v1.pem
       jwt_self_registerable_roles:
       - A2C Bank Applicant
-      - A2C Farmer
     secretValues:
       # generate_consent_receipt signs consent receipts with it and throws without it.
       secret_key:
