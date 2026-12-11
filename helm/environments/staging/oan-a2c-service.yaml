@@ -110,6 +110,8 @@ frappe:
   siteConfig:
     values:
       host_name: https://a2c-service.qa.oanstaging.com
+      # Frappe sets mute_emails on a new site, which stops the Email Queue from sending anything (password resets included).
+      mute_emails: 0
     # Demo data. Built and pushed alongside the service image from ci/seed.
     seed:
       enabled: true
