@@ -211,10 +211,9 @@ def search_farmer(**kwargs):
 			"farmer": {
 				"id": farmer["internal_record_id"],
 				"name": farmer.get("record_name"),
-				"mobile": farmer.get("phone"),
+				"mobile": None,
 				"phone": farmer.get("phone"),
 				"profile_image_url": farmer.get("image_url"),
-				"profile": farmer.get("profile") or {},
 				"type": "national_id",
 				"register_id": farmer.get("register_id"),
 				"eligible": farmer.get("eligible"),
