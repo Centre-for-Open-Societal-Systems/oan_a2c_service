@@ -5,8 +5,7 @@ from typing import Annotated, Literal
 import frappe  # pyright: ignore[reportMissingImports]
 from frappe import _  # pyright: ignore[reportMissingImports]
 from frappe.utils import flt  # pyright: ignore[reportMissingImports]
-from oan_auth_service.api.utils import validate_email_string
-from pydantic import AfterValidator, BeforeValidator
+from pydantic import AfterValidator
 from werkzeug.wrappers import Response
 
 from oan_a2c.a2c_marketplace.permissions import (  # pyright: ignore[reportMissingTypeStubs]
@@ -168,57 +167,6 @@ def resolve_workflow_transition(doc, target_status: str, roles: list[str] | None
 	}
 
 
-def validate_user_email_string(v):
-	"""Validate an email that names a User and return it as Frappe stores it.
-
-	`User.autoname` stores the name as `email.strip().lower()`. Postgres compares names
-	case-sensitively, so a lookup with the address as typed (`VibhuT@x.in`) misses the
-	user created as `vibhut@x.in`. Normalising here keeps every later lookup, and the
-	comparison with `frappe.session.user`, on the stored name.
-	"""
-	v = validate_email_string(v)
-	return v.strip().lower() if v else v
-
-
-def validate_phone_string(v):
-	"""Validate a phone number with oan_auth_service's `validate_mobile`.
-
-	One rule across login, sign-up and every a2c schema: an international mobile
-	number (`+251912345678`), checked by libphonenumber and returned as E.164.
-	Passes through None/empty so it composes with optional fields; required-ness
-	is enforced by the RequiredPhone variant.
-
-	`validate_mobile` signals failure with `frappe.throw`, which also queues a
-	message for the response. Pydantic validators must raise ValueError, so catch
-	it and drop the queued message.
-	"""
-	if v is None or v == "":
-		return v
-
-	from oan_auth_service.api.utils import validate_mobile
-
-	try:
-		return validate_mobile(v)
-	except frappe.ValidationError as e:
-		if frappe.local.message_log:
-			frappe.local.message_log.pop()
-		msg = str(e)
-		if ": " in msg and any(ch.isdigit() for ch in msg.split(": ")[-1]):
-			msg = msg.rsplit(": ", 1)[0]
-		raise ValueError(msg) from None
-
-
-def validate_required_phone_string(v):
-	"""Like validate_phone_string but rejects a missing/empty value.
-
-	Use for phone fields that are mandatory (e.g. lead / onboarding create),
-	so the same format rule applies and absence is a validation error, not a pass.
-	"""
-	if v is None or str(v).strip() == "":
-		raise ValueError("Phone number is required.")
-	return validate_phone_string(v)
-
-
 # The values the profile screen's gender list offers. Shared by the profile update and
 # the team invite (A2C-565) so the two accept the same set.
 GenderValue = Literal[
@@ -232,9 +180,6 @@ GenderValue = Literal[
 ]
 
 
-UserEmail = Annotated[str, BeforeValidator(validate_user_email_string)]
-SafePhone = Annotated[str | None, BeforeValidator(validate_phone_string)]
-RequiredPhone = Annotated[str, BeforeValidator(validate_required_phone_string)]
 # After, not Before: the rule runs only on a string, so `PersonName | None` still takes None.
 PersonName = Annotated[str, AfterValidator(validate_person_name)]
 

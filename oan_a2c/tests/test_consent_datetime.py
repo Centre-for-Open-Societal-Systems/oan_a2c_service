@@ -3,8 +3,7 @@ from datetime import datetime
 
 import frappe
 from frappe.utils import now_datetime
-
-from oan_a2c.api.utils import from_tz_aware_iso, to_tz_aware_iso
+from oan_auth_service.api.utils import from_tz_aware_iso, to_tz_aware_iso
 
 
 class TestFromTzAwareIso(unittest.TestCase):

@@ -13,6 +13,7 @@ from frappe import _
 from frappe.utils import sanitize_html, strip_html
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import (
+	RequiredPhone,
 	SafeDate,
 	SafeEmail,
 	api_doc,
@@ -25,7 +26,7 @@ from oan_auth_service.api.utils import (
 from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
-from oan_a2c.api.utils import RequiredPhone, apply_status_transition
+from oan_a2c.api.utils import apply_status_transition
 
 route = prefixed("/api")
 

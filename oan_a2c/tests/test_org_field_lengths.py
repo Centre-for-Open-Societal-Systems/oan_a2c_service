@@ -9,9 +9,9 @@ import random
 import unittest
 
 import frappe
+from oan_auth_service.api.utils import validate_request
 
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_APPLICANT_ROLE
-from oan_a2c.api.utils import validate_request
 from oan_a2c.api.v1.seller.onboarding import RegisterBankSchema, UpdateBankProfileSchema
 
 

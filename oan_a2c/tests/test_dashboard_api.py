@@ -4,12 +4,9 @@ from unittest.mock import patch
 
 import frappe
 from frappe.query_builder.functions import Sum
-from werkzeug.test import EnvironBuilder
-from werkzeug.wrappers import Request
 
 from oan_a2c.a2c_marketplace import dashboard_rollup
 from oan_a2c.a2c_marketplace.stages import get_stage_map
-from oan_a2c.api.router import _load_openapi_spec, dispatch_rest_request
 from oan_a2c.api.v1 import dashboard
 from oan_a2c.tests.api_case import ApiTestCase
 
@@ -363,17 +360,6 @@ class TestDashboardApi(unittest.TestCase):
 		status, body = ApiTestCase.api(self, "GET", "/api/v1/catalog/facets")
 		self.assertEqual(status, 401)
 		self.assertEqual(body["status"], "error")
-
-	def test_route_needs_the_dashboard_key_at_the_gateway_only(self):
-		"""The spec asks the gateway for the dashboards' key; the platform treats the route as public."""
-		from oan_a2c.api.router import is_guest_operation
-
-		operation = _load_openapi_spec()["paths"]["/v1/charts/{chart_id}"]["get"]
-		self.assertEqual(operation["security"], [{"DashboardKeyAuth": []}])
-		self.assertEqual(operation["x-legacy-rpc-method"], "oan_a2c.api.v1.dashboard.get_chart")
-		self.assertTrue(is_guest_operation(operation))
-		self.assertFalse(is_guest_operation({"security": [{"BearerAuth": []}]}))
-		self.assertFalse(is_guest_operation({"security": [{"DashboardKeyAuth": [], "BearerAuth": []}]}))
 
 	def test_namespace_declares_one_scheme_per_path(self):
 		"""Charts are public, inbound webhooks take an API key, everything else a JWT."""

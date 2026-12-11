@@ -1,9 +1,8 @@
 import unittest
 
 import frappe
+from oan_auth_service.api.utils import handle_api_errors, validate_request
 from pydantic import BaseModel, Field
-
-from oan_a2c.api.utils import handle_api_errors, validate_request
 
 
 # Simple Schema for testing

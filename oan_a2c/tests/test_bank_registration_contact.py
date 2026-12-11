@@ -15,11 +15,11 @@ import random
 import unittest
 
 import frappe
+from oan_auth_service.api.utils import validate_request
 
 from oan_a2c.a2c_marketplace.bank_profile import POSTAL_CODE_MESSAGE, WEBSITE_MESSAGE
 from oan_a2c.a2c_marketplace.roles import BANK_APPLICANT_ROLE
 from oan_a2c.api.auth import account_email, get_user_profile
-from oan_a2c.api.utils import validate_request
 from oan_a2c.api.v1.seller.onboarding import (
 	PHONE_MISMATCH_MESSAGE,
 	WORK_EMAIL_MISMATCH_MESSAGE,

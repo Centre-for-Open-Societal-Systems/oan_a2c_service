@@ -10,10 +10,10 @@ import random
 import unittest
 
 import frappe
+from oan_auth_service.api.utils import validate_request
 
 from oan_a2c.a2c_marketplace.bank_profile import TIN_MESSAGE, TIN_REQUIRED_MESSAGE
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_APPLICANT_ROLE
-from oan_a2c.api.utils import validate_request
 from oan_a2c.api.v1.seller.onboarding import RegisterBankSchema, UpdateBankProfileSchema
 
 # Arabic-Indic digits: \d would take them, the rule must not. Built with chr() to keep
