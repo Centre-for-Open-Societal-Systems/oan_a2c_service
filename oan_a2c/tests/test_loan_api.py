@@ -760,13 +760,16 @@ class TestLoansV1API(ApiTestCase):
 		self._assert_refused(
 			self._move("Processed"), "Status cannot be moved back from 'Approved' to 'Processed'."
 		)
+		self._assert_refused(self._move("Approved"), "The application is already at 'Approved'.")
+		# A bare archetype name is not a way round the order either.
 		self._assert_refused(
-			self._move("Approved"), "Status cannot be moved back from 'Approved' to 'Approved'."
+			update_loan_status(application_id=self.app_id, status="In Transition"),
+			"Status cannot be moved back from 'Approved' to 'In Transition'.",
 		)
-		# The bare archetype names are not a way round the order either.
-		for status in ("In Transition", "Active"):
-			res = update_loan_status(application_id=self.app_id, status=status)
-			self._assert_refused(res, f"Status cannot be moved back from 'Approved' to '{status}'.")
+		self._assert_refused(
+			update_loan_status(application_id=self.app_id, status="Active"),
+			"Cannot change status from 'In Transition' to 'Active'.",
+		)
 
 		self.assertEqual(self._stage_and_audit_count(), before)
 
@@ -779,21 +782,54 @@ class TestLoansV1API(ApiTestCase):
 		self.assertEqual(res["status"], "success", res)
 		self.assertEqual(self._stage_and_audit_count(), (("Rejected", "Rejected"), 3))
 
+	def _with_second_completed_stage(self):
+		"""A second Completed stage, so a final application can be pointed at another
+		stage of its own archetype -- the one change the workflow itself would allow."""
+		frappe.get_doc(
+			{
+				"doctype": "A2C Loan Status Stage",
+				"bank": "Test Bank",
+				"label": "Closed",
+				"archetype_state": "Completed",
+				"sequence": 7,
+			}
+		).insert(ignore_permissions=True)
+
+		def remove():
+			frappe.db.delete("A2C Loan Status Stage", {"bank": "Test Bank", "label": "Closed"})
+			from oan_a2c.a2c_marketplace.stages import invalidate_stage_map_cache
+
+			invalidate_stage_map_cache("Test Bank")
+
+		self.addCleanup(remove)
+
+	def _assert_refused_after_submission(self, res):
+		# Frappe's own guard on a submitted document's fields; the stage fields are not
+		# allow_on_submit.
+		self.assertEqual(res["status"], "error")
+		self.assertEqual(res["code"], "VALIDATION_ERROR")
+		self.assertIn("Not allowed to change", res["message"])
+		self.assertIn("after submission", res["message"])
+		frappe.local.response["http_status_code"] = 200
+
 	def test_7j_final_applications_cannot_change(self):
 		self._setUp_stage_hierarchy()
+		self._with_second_completed_stage()
 		self._move("Submitted")
 		self._move("Disbursed")
 		before = self._stage_and_audit_count()
 		self.assertEqual(before, (("Completed", "Disbursed"), 2))
 
-		for label in ("Disbursed", "Approved", "Rejected"):
-			self._assert_refused(
-				self._move(label), "Status cannot be changed once the application is 'Disbursed'."
-			)
+		self._assert_refused(self._move("Disbursed"), "The application is already at 'Disbursed'.")
+		self._assert_refused(
+			self._move("Approved"), "Cannot change status from 'Completed' to 'In Transition'."
+		)
+		self._assert_refused(self._move("Rejected"), "Cannot change status from 'Completed' to 'Rejected'.")
 		self._assert_refused(
 			update_loan_status(application_id=self.app_id, status="Rejected"),
-			"Status cannot be changed once the application is 'Disbursed'.",
+			"Cannot change status from 'Completed' to 'Rejected'.",
 		)
+		self._assert_refused_after_submission(self._move("Closed"))
 		self.assertEqual(self._stage_and_audit_count(), before)
 
 	def test_7k_rejected_application_cannot_change(self):
@@ -802,19 +838,22 @@ class TestLoansV1API(ApiTestCase):
 		self._move("Rejected")
 		before = self._stage_and_audit_count()
 
-		for label in ("Rejected", "Disbursed", "Approved"):
-			self._assert_refused(
-				self._move(label), "Status cannot be changed once the application is 'Rejected'."
-			)
+		self._assert_refused(self._move("Rejected"), "The application is already at 'Rejected'.")
+		self._assert_refused(self._move("Disbursed"), "Cannot change status from 'Rejected' to 'Completed'.")
+		self._assert_refused(
+			self._move("Approved"), "Cannot change status from 'Rejected' to 'In Transition'."
+		)
+		# The bare archetype name drops the stage id but keeps the archetype, so the workflow has
+		# nothing to refuse: Frappe's submitted-document guard does.
+		self._assert_refused_after_submission(
+			update_loan_status(application_id=self.app_id, status="Rejected")
+		)
 		self.assertEqual(self._stage_and_audit_count(), before)
 
-	def test_7l_workflow_refusal_leaves_the_stage_unchanged(self):
-		# Active -> Completed passes the hierarchy check but has no workflow transition. The
-		# stage is written before the workflow runs; it must not survive the refusal.
+	def test_7l_workflow_refusal_writes_nothing(self):
+		# Active -> Completed has no workflow transition; it is refused before the stage save.
 		self._setUp_stage_hierarchy()
-		res = self._move("Disbursed")
-		self.assertEqual(res["status"], "error")
-		frappe.local.response["http_status_code"] = 200
+		self._assert_refused(self._move("Disbursed"), "Cannot change status from 'Active' to 'Completed'.")
 
 		row = frappe.db.get_value(
 			"A2C Loan Application", self.app_id, ["status", "stage_id", "stage_label"], as_dict=True
@@ -823,6 +862,39 @@ class TestLoansV1API(ApiTestCase):
 		self.assertEqual(
 			frappe.db.count("A2C Loan Application Audit Event", {"loan_application": self.app_id}), 0
 		)
+
+	def test_7m_failure_inside_the_workflow_takes_the_stage_back(self):
+		# The stage is saved before apply_workflow runs. handle_api_errors does not roll back
+		# and a PATCH commits when it returns, so without the savepoint the new stage would
+		# outlive the 400.
+		self._setUp_stage_hierarchy()
+		with patch("frappe.model.workflow.apply_workflow", side_effect=frappe.ValidationError("boom")):
+			self._assert_refused(self._move("Submitted"), "boom")
+
+		row = frappe.db.get_value(
+			"A2C Loan Application", self.app_id, ["status", "stage_id", "stage_label"], as_dict=True
+		)
+		self.assertEqual((row.status, row.stage_id, row.stage_label), ("Active", None, None))
+		self.assertEqual(
+			frappe.db.count("A2C Loan Application Audit Event", {"loan_application": self.app_id}), 0
+		)
+
+	def test_7n_stage_order_holds_for_a_plain_save(self):
+		# The rule lives in the doctype, so a desk edit or a script cannot move the stage back.
+		self._setUp_stage_hierarchy()
+		self._move("Submitted")
+		self._move("Approved")
+
+		doc = frappe.get_doc("A2C Loan Application", self.app_id)
+		doc.stage_id, doc.stage_label = self._stage_id("Verified"), "Verified"
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Status cannot be moved back from 'Approved' to 'Verified'.", doc.save
+		)
+
+		doc.reload()
+		doc.stage_id, doc.stage_label = self._stage_id("Rejected"), "Rejected"
+		doc.save()  # Rejected is the exception to the order
+		self.assertEqual(frappe.db.get_value("A2C Loan Application", self.app_id, "stage_label"), "Rejected")
 
 	def test_8_create_loan_application_copies_profile_details(self):
 		# 1. Clean up any existing loan application for TEST_LEAD_999 first (since setUp creates one)
