@@ -522,7 +522,10 @@ class TestLoansV1API(ApiTestCase):
 		# 1.5 Download supporting document
 		response = download_supporting_document(file_id=file_id)
 		self.assertEqual(response.get_data(), b"dummy content")
-		self.assertEqual(response.headers["Content-Disposition"], "attachment; filename*=UTF-8''test_doc.png")
+		self.assertEqual(
+			response.headers["Content-Disposition"],
+			"attachment; filename=\"test_doc.png\"; filename*=UTF-8''test_doc.png",
+		)
 		self.assertEqual(response.content_type, "image/png")
 
 		# Test downloading with view=1 (inline)
