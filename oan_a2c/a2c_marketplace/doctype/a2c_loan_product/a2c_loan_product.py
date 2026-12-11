@@ -2,11 +2,16 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
+from frappe.utils import flt
 from oan_auth_service.api.v1.notifications import notify_users
+from pydantic import ValidationError
 
+from oan_a2c.a2c_marketplace.doctype_schemas import SingleProductSchema
 from oan_a2c.a2c_marketplace.lookups import refresh_product_lookups
 from oan_a2c.a2c_marketplace.permissions import get_bank_members
+from oan_a2c.api.utils import FieldValidationError
 
 
 class A2CLoanProduct(Document):
@@ -21,32 +26,54 @@ class A2CLoanProduct(Document):
 		)
 
 	def validate(self):
-		from pydantic import ValidationError
+		"""The one home of the product rules, for the API and Desk alike (A2C-604).
 
-		from oan_a2c.a2c_marketplace.doctype_schemas import SingleProductSchema
+		Per-field limits come from SingleProductSchema; the rules that compare fields
+		are below. Both see the whole document, so an edit that sends one end of a
+		range is compared with the stored other end. A save that changes none of
+		CONTENT_FIELDS (archive, approve, reject) is not checked: it must not fail on
+		stored values it did not touch.
+		"""
+		if not self.is_new() and not any(self.has_value_changed(f) for f in self.CONTENT_FIELDS):
+			return
 
-		data = {
-			"product_name": self.product_name,
-			"min_interest_rate": self.min_interest_rate,
-			"max_interest_rate": self.max_interest_rate,
-			"min_amount": self.min_amount,
-			"max_amount": self.max_amount,
-			"tenure_months": self.tenure_months,
-			"description": self.description,
-			"image": self.image,
-		}
+		errors = self._field_limit_errors()
+		# Max Interest Rate is optional, but a blank one is stored as 0 (Percent
+		# column), so 0 means "not set" and is not compared.
+		if flt(self.max_interest_rate) and flt(self.min_interest_rate) > flt(self.max_interest_rate):
+			errors.setdefault(
+				"min_interest_rate", self._order_message("min_interest_rate", "max_interest_rate")
+			)
+		if self.max_amount is not None and flt(self.min_amount) > flt(self.max_amount):
+			errors.setdefault("min_amount", self._order_message("min_amount", "max_amount"))
 
+		if errors:
+			# The dialog for Desk; the field-keyed error for an API caller, which
+			# handle_api_errors answers with a 400 whose details name the fields.
+			frappe.msgprint(
+				list(errors.values()), title=_("Invalid loan product"), indicator="red", as_list=True
+			)
+			raise FieldValidationError(errors=errors)
+
+	def _field_limit_errors(self) -> dict[str, str]:
+		"""SingleProductSchema's errors, keyed by field, each message led by the field label."""
+		data = {field: self.get(field) for field in self.CONTENT_FIELDS}
 		try:
 			SingleProductSchema.model_validate(data)
 		except ValidationError as exc:
-			messages = []
+			errors = {}
 			for err in exc.errors():
-				msg = err.get("msg", "")
-				if msg.startswith("Value error, "):
-					msg = msg[len("Value error, ") :]
-				loc = ".".join([str(l) for l in err.get("loc", [])])
-				messages.append(f"{loc}: {msg}" if loc else msg)
-			frappe.throw("; ".join(messages), frappe.ValidationError)
+				field = str(err["loc"][0])
+				msg = err["msg"].removeprefix("Value error, ")
+				errors.setdefault(field, f"{_(self.meta.get_label(field))}: {msg}")
+			return errors
+		return {}
+
+	def _order_message(self, low: str, high: str) -> str:
+		"""'Minimum interest rate cannot be greater than maximum interest rate.', from the labels."""
+		return _("{0} cannot be greater than {1}.").format(
+			_(self.meta.get_label(low)).capitalize(), _(self.meta.get_label(high)).lower()
+		)
 
 	# Content fields: the product's offer as a farmer sees it. They can be changed only
 	# while the product is under review (Pending Approval) or after a rejection.
@@ -107,7 +134,10 @@ class A2CLoanProduct(Document):
 					),
 					frappe.ValidationError,
 				)
-			self.slug = candidate_slug
+			# The slug is the product's id in links, so it is set once (set_only_once):
+			# a rename keeps it. The check above still runs on a rename.
+			if self.is_new():
+				self.slug = candidate_slug
 
 	def on_update(self):
 		refresh_product_lookups(self)

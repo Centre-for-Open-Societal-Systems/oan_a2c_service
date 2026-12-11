@@ -34,37 +34,39 @@
    "in_standard_filter": 1,
    "label": "Bank",
    "options": "A2C Participating Bank",
-   "reqd": 1
+   "reqd": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "slug",
    "fieldtype": "Data",
    "label": "Slug",
+   "set_only_once": 1,
    "unique": 1
   },
   {
    "fieldname": "min_interest_rate",
    "fieldtype": "Percent",
-   "label": "Min Interest Rate",
+   "label": "Minimum Interest Rate",
    "precision": "2",
    "reqd": 1
   },
   {
    "fieldname": "max_interest_rate",
    "fieldtype": "Percent",
-   "label": "Max Interest Rate",
+   "label": "Maximum Interest Rate",
    "precision": "2"
   },
   {
    "fieldname": "min_amount",
    "fieldtype": "Currency",
-   "label": "Min Amount (ETB)",
+   "label": "Minimum Loan Amount",
    "precision": "2"
   },
   {
    "fieldname": "max_amount",
    "fieldtype": "Currency",
-   "label": "Max Amount (ETB)",
+   "label": "Maximum Loan Amount",
    "precision": "2",
    "reqd": 1
   },
@@ -108,7 +110,7 @@
   }
  ],
  "links": [],
- "modified": "2026-07-20 00:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "A2C Marketplace",
  "name": "A2C Loan Product",
