@@ -132,7 +132,7 @@ pipeline {
                             # so a frontend restart does not recreate the link.
 
                             echo "=== Setting self-registerable roles and installing oan_auth_service ==="
-                            docker compose exec -T backend bench --site mysite.localhost set-config jwt_self_registerable_roles '["A2C Bank Admin", "A2C Farmer"]' --parse || true
+                            docker compose exec -T backend bench --site mysite.localhost set-config jwt_self_registerable_roles '["A2C Bank Applicant"]' --parse || true
                             docker compose exec -T backend bench --site mysite.localhost install-app oan_auth_service || true
 
                             echo "=== Running migrations ==="
