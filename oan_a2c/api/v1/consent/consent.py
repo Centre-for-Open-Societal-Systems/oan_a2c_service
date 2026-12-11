@@ -206,16 +206,15 @@ def search_farmer(**kwargs):
 	else:
 		farmer = OpenG2PClient().lookup_beneficiary(fayda_id)
 
-	# mobile / phone / profile_image_url are kept for client compatibility; the
-	# registry lookup does not return them.
 	return success_response(
 		data={
 			"farmer": {
 				"id": farmer["internal_record_id"],
 				"name": farmer.get("record_name"),
-				"mobile": None,
-				"phone": None,
-				"profile_image_url": None,
+				"mobile": farmer.get("phone"),
+				"phone": farmer.get("phone"),
+				"profile_image_url": farmer.get("image_url"),
+				"profile": farmer.get("profile") or {},
 				"type": "national_id",
 				"register_id": farmer.get("register_id"),
 				"eligible": farmer.get("eligible"),

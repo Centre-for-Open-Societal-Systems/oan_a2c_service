@@ -109,6 +109,11 @@ class AgentLookupResult(DriftWarnModel):
 	# False when the record exists but is not ACTIVE in the registry.
 	eligible: bool = True
 	reason: str | None = None
+	phone: str | None = None
+	# A presigned storage URL; it stops working an hour after the registry issued it.
+	image_url: str | None = None
+	# The registry's display_fields as {field_name: value}.
+	profile: dict[str, Any] = {}
 
 
 class SubjectId(DriftWarnModel):
@@ -452,14 +457,21 @@ class OpenG2PClient:
 			frappe.throw(
 				_("Farmer with Fayda ID '{0}' not found.").format(national_id), frappe.DoesNotExistError
 			)
+		profile = {
+			f["field_name"]: f.get("value") for f in match.get("display_fields") or [] if f.get("field_name")
+		}
 		payload = {
 			"internal_record_id": match.get("internal_record_id"),
 			"register_id": self.settings.get("farmer_register_id") or FARMER_REGISTER_ID,
 			"record_name": match.get("record_name"),
+			"phone": profile.get("primary_phone_number"),
+			"image_url": match.get("record_image_url"),
+			"profile": profile,
 		}
 
 		farmer = self._parse(AgentLookupResult, payload, "lookup_beneficiary").model_dump()
-		frappe.cache().set_value(cache_key, farmer, expires_in_sec=3600)
+		# Shorter than the picture link's own hour, so a cached hit never hands out a dead link.
+		frappe.cache().set_value(cache_key, farmer, expires_in_sec=1800)
 		return farmer
 
 	# -------------------------------------------------------------------------
