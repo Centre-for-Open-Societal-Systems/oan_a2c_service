@@ -134,7 +134,9 @@ class TestPydanticValidation(unittest.TestCase):
 				max_amount=5000.0,
 				tenure_months=12,
 			)
-		self.assertIn("min_interest_rate cannot be greater than max_interest_rate", str(ctx.exception))
+		self.assertIn(
+			"Minimum interest rate cannot be greater than maximum interest rate", str(ctx.exception)
+		)
 
 		# min_amount > max_amount
 		with self.assertRaises(ValidationError) as ctx:
@@ -145,7 +147,7 @@ class TestPydanticValidation(unittest.TestCase):
 				max_amount=5000.0,
 				tenure_months=12,
 			)
-		self.assertIn("min_amount cannot be greater than max_amount", str(ctx.exception))
+		self.assertIn("Minimum loan amount cannot be greater than maximum loan amount", str(ctx.exception))
 
 		# interest rate > 20% capped
 		with self.assertRaises(ValidationError) as ctx:

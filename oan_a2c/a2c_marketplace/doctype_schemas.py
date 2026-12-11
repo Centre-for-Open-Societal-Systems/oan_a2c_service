@@ -36,6 +36,24 @@ TIN_MAX_LENGTH = 10
 TIN_REGEX = rf"[0-9]{{{TIN_MIN_LENGTH},{TIN_MAX_LENGTH}}}"
 
 
+INTEREST_RATE_ORDER_MESSAGE = "Minimum interest rate cannot be greater than maximum interest rate."
+LOAN_AMOUNT_ORDER_MESSAGE = "Minimum loan amount cannot be greater than maximum loan amount."
+
+
+def product_range_error(min_interest_rate, max_interest_rate, min_amount, max_amount) -> str | None:
+	"""The message for a loan product's min/max that are out of order, or None (A2C-604).
+
+	Max Interest Rate is optional, but the column is a Percent, so a blank one is
+	stored as 0. A max of 0 or None therefore means "not set" and is not compared:
+	otherwise every later save of a product created without one would fail.
+	"""
+	if max_interest_rate and (min_interest_rate or 0) > max_interest_rate:
+		return INTEREST_RATE_ORDER_MESSAGE
+	if min_amount is not None and max_amount is not None and min_amount > max_amount:
+		return LOAN_AMOUNT_ORDER_MESSAGE
+	return None
+
+
 class ProductMetaSchema(BaseModel):
 	meta_key: str = Field(..., min_length=1, max_length=140)
 	meta_value: str = Field(..., min_length=1, max_length=2000)
@@ -61,10 +79,9 @@ class SingleProductSchema(BaseModel):
 
 	@model_validator(mode="after")
 	def validate_min_max_ordering(self):
-		if self.min_interest_rate is not None and self.max_interest_rate is not None:
-			if self.min_interest_rate > self.max_interest_rate:
-				raise ValueError("min_interest_rate cannot be greater than max_interest_rate.")
-		if self.min_amount is not None and self.max_amount is not None:
-			if self.min_amount > self.max_amount:
-				raise ValueError("min_amount cannot be greater than max_amount.")
+		error = product_range_error(
+			self.min_interest_rate, self.max_interest_rate, self.min_amount, self.max_amount
+		)
+		if error:
+			raise ValueError(error)
 		return self

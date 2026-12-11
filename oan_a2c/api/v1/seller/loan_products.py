@@ -2,6 +2,7 @@ from typing import Annotated
 
 import frappe
 from frappe import _
+from frappe.utils import flt
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import (
@@ -10,6 +11,7 @@ from oan_a2c.a2c_marketplace.doctype_schemas import (
 	MAX_TENURE_MONTHS,
 	ProductMetaSchema,
 	SingleProductSchema,
+	product_range_error,
 )
 from oan_a2c.a2c_marketplace.permissions import (
 	assert_bank_active,
@@ -92,12 +94,11 @@ class CreateProductSchema(BaseModel):
 				"Required fields missing: {0}. Send them, or a 'products' array.".format(", ".join(missing))
 			)
 
-		if self.min_interest_rate is not None and self.max_interest_rate is not None:
-			if self.min_interest_rate > self.max_interest_rate:
-				raise ValueError("min_interest_rate cannot be greater than max_interest_rate.")
-		if self.min_amount is not None and self.max_amount is not None:
-			if self.min_amount > self.max_amount:
-				raise ValueError("min_amount cannot be greater than max_amount.")
+		error = product_range_error(
+			self.min_interest_rate, self.max_interest_rate, self.min_amount, self.max_amount
+		)
+		if error:
+			raise ValueError(error)
 		if not self.categories:
 			raise ValueError(LOAN_TYPE_REQUIRED)
 		return self
@@ -124,12 +125,11 @@ class UpdateProductSchema(BaseModel):
 
 	@model_validator(mode="after")
 	def validate_min_max_ordering(self):
-		if self.min_interest_rate is not None and self.max_interest_rate is not None:
-			if self.min_interest_rate > self.max_interest_rate:
-				raise ValueError("min_interest_rate cannot be greater than max_interest_rate.")
-		if self.min_amount is not None and self.max_amount is not None:
-			if self.min_amount > self.max_amount:
-				raise ValueError("min_amount cannot be greater than max_amount.")
+		error = product_range_error(
+			self.min_interest_rate, self.max_interest_rate, self.min_amount, self.max_amount
+		)
+		if error:
+			raise ValueError(error)
 		return self
 
 
@@ -224,15 +224,12 @@ def update_product(**kwargs):
 		if field in kwargs and kwargs[field] is not None:
 			setattr(doc, field, kwargs[field])
 
-	if doc.min_interest_rate is not None and doc.max_interest_rate is not None:
-		if float(doc.min_interest_rate) > float(doc.max_interest_rate):
-			frappe.throw(
-				_("min_interest_rate cannot be greater than max_interest_rate."), frappe.ValidationError
-			)
-
-	if doc.min_amount is not None and doc.max_amount is not None:
-		if float(doc.min_amount) > float(doc.max_amount):
-			frappe.throw(_("min_amount cannot be greater than max_amount."), frappe.ValidationError)
+	# The merged values: a request may change only one end of a range.
+	error = product_range_error(
+		flt(doc.min_interest_rate), flt(doc.max_interest_rate), flt(doc.min_amount), flt(doc.max_amount)
+	)
+	if error:
+		frappe.throw(_(error), frappe.ValidationError)
 
 	doc.save(ignore_permissions=False)
 	return success_response(

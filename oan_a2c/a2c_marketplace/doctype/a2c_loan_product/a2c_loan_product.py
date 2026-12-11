@@ -21,6 +21,15 @@ class A2CLoanProduct(Document):
 		)
 
 	def validate(self):
+		"""Check the product details when they are new or changed (A2C-604).
+
+		A save that changes none of CONTENT_FIELDS (archive, approve, reject) is not
+		checked: it must not fail on stored values it did not touch. When any of them
+		changed, all of them are checked together, because min/max are compared.
+		"""
+		if not self.is_new() and not any(self.has_value_changed(f) for f in self.CONTENT_FIELDS):
+			return
+
 		from pydantic import ValidationError
 
 		from oan_a2c.a2c_marketplace.doctype_schemas import SingleProductSchema
