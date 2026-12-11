@@ -1323,3 +1323,116 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 		# Clean up
 		frappe.delete_doc("A2C Lead", lead_id, ignore_permissions=True, force=True)
 		frappe.db.commit()
+
+
+class TestLeadAssignmentPermissions(unittest.TestCase):
+	"""Permission-based lead assignment: `share` can assign/reassign anyone; `write` without `share` can only self-assign once."""
+
+	SELF_ASSIGN_ROLE = "A2C Lead Self Assign Test Role"
+
+	@classmethod
+	def setUpClass(cls):
+		frappe.set_user("Administrator")
+		if not frappe.db.exists("Role", cls.SELF_ASSIGN_ROLE):
+			frappe.get_doc({"doctype": "Role", "role_name": cls.SELF_ASSIGN_ROLE}).insert(
+				ignore_permissions=True
+			)
+		meta = frappe.get_meta("A2C Lead")
+		if not any(p.role == cls.SELF_ASSIGN_ROLE for p in meta.permissions):
+			dt = frappe.get_doc("DocType", "A2C Lead")
+			dt.append(
+				"permissions",
+				{"role": cls.SELF_ASSIGN_ROLE, "read": 1, "create": 1, "write": 1, "share": 0},
+			)
+			dt.save(ignore_permissions=True)
+			frappe.clear_cache(doctype="A2C Lead")
+
+		cls.lead_mgr = cls._ensure_user("lead_mgr_perm@test.com", "A2C Development Agent")
+		cls.self_agent = cls._ensure_user("lead_self_perm@test.com", cls.SELF_ASSIGN_ROLE)
+		cls.other_agent = cls._ensure_user("lead_other_perm@test.com", cls.SELF_ASSIGN_ROLE)
+
+	@classmethod
+	def _ensure_user(cls, email, role):
+		if not frappe.db.exists("User", email):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": email,
+					"first_name": email.split("@")[0],
+					"send_welcome_email": 0,
+				}
+			).insert(ignore_permissions=True)
+		user = frappe.get_doc("User", email)
+		if role not in [r.role for r in user.roles]:
+			user.add_roles(role)
+		return email
+
+	def _make_lead(self, phone, assigned_to=None):
+		frappe.set_user("Administrator")
+		for existing in frappe.get_all("A2C Lead", filters={"phone_number": phone}, pluck="name"):
+			frappe.delete_doc("A2C Lead", existing, ignore_permissions=True, force=True)
+		doc = frappe.get_doc(
+			{
+				"doctype": "A2C Lead",
+				"first_name": "Perm",
+				"last_name": "Lead",
+				"phone_number": phone,
+				"lead_source": "Missed Call",
+				"status": "Active",
+				"assigned_to": assigned_to,
+			}
+		).insert(ignore_permissions=True)
+		return doc.name
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	def test_self_assign_role_can_claim_unassigned_lead_once_only(self):
+		from oan_a2c.api.v1.leads import assign_lead
+
+		lead_id = self._make_lead("+251977110001")
+		frappe.set_user(self.self_agent)
+
+		# Cannot assign an unassigned lead to someone else.
+		res_other = assign_lead(lead_id=lead_id, assigned_to=self.other_agent)
+		self.assertEqual(res_other["status"], "error")
+		self.assertEqual(res_other["code"], "PERMISSION_DENIED")
+
+		# Can assign an unassigned lead to themselves.
+		res_self = assign_lead(lead_id=lead_id, assigned_to=self.self_agent)
+		self.assertEqual(res_self["status"], "success")
+		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "assigned_to"), self.self_agent)
+
+		# Once assigned, cannot reassign to someone else.
+		res_reassign = assign_lead(lead_id=lead_id, assigned_to=self.other_agent)
+		self.assertEqual(res_reassign["status"], "error")
+		self.assertEqual(res_reassign["code"], "PERMISSION_DENIED")
+
+	def test_self_assign_role_cannot_edit_another_agents_lead_but_can_edit_own(self):
+		lead_id = self._make_lead("+251977110002", assigned_to=self.other_agent)
+		doc = frappe.get_doc("A2C Lead", lead_id)
+
+		frappe.set_user(self.self_agent)
+		self.assertFalse(frappe.has_permission("A2C Lead", "write", doc=doc))
+
+		frappe.set_user(self.other_agent)
+		self.assertTrue(frappe.has_permission("A2C Lead", "write", doc=doc))
+		doc.first_name = "Updated"
+		doc.save()
+		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "first_name"), "Updated")
+
+	def test_share_permission_role_can_assign_edit_and_reassign_any_lead(self):
+		from oan_a2c.api.v1.leads import assign_lead
+
+		lead_id = self._make_lead("+251977110003")
+		frappe.set_user(self.lead_mgr)
+
+		res1 = assign_lead(lead_id=lead_id, assigned_to=self.self_agent)
+		self.assertEqual(res1["status"], "success")
+
+		doc = frappe.get_doc("A2C Lead", lead_id)
+		self.assertTrue(frappe.has_permission("A2C Lead", "write", doc=doc))
+
+		res2 = assign_lead(lead_id=lead_id, assigned_to=self.other_agent)
+		self.assertEqual(res2["status"], "success")
+		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "assigned_to"), self.other_agent)

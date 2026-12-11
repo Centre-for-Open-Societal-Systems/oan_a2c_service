@@ -607,3 +607,20 @@ def farmer_own_consent_doc(doc, ptype=None, user=None):
 	if not is_farmer(user):
 		return True
 	return doc.owner == user
+
+
+def lead_has_permission(doc, ptype=None, user=None):
+	"""Gate A2C Lead writes by the `share` DocPerm.
+
+	- Holders of `share` on A2C Lead can edit any lead and assign/reassign anyone.
+	- Holders of `write` without `share` can only edit unassigned leads or leads
+	  assigned to themselves (and `A2CLead.before_save` blocks reassignment).
+	"""
+	if ptype != "write":
+		return True
+	if not user:
+		user = frappe.session.user
+	if holds(user, "A2C Lead", "share"):
+		return True
+	assigned_to = doc.get("assigned_to") if doc else None
+	return not assigned_to or assigned_to == user

@@ -797,14 +797,23 @@ def get_assignable_users(**kwargs):
 	start_idx = kwargs.get("start") or 0
 	page_len = kwargs.get("page_length") or 20
 
-	# Fetch Users linked to the 'Development Agent' role.
+	# Fetch Users holding write (non-admin) permission on A2C Lead.
 	# ignore_permissions=True is required here because standard users (like Bank Agent)
 	# do not have permission to read/query the Has Role doctype.
-	role_users = frappe.get_list(
-		"Has Role",
-		filters={"role": DEVELOPMENT_AGENT_ROLE},
-		pluck="parent",
-		ignore_permissions=True,
+	assignable_roles = [
+		p.role
+		for p in frappe.get_meta("A2C Lead").permissions
+		if not p.permlevel and p.write and not p.delete
+	]
+	role_users = (
+		frappe.get_list(
+			"Has Role",
+			filters={"role": ["in", assignable_roles]},
+			pluck="parent",
+			ignore_permissions=True,
+		)
+		if assignable_roles
+		else []
 	)
 
 	if not role_users:
@@ -952,7 +961,7 @@ def assign_lead(**kwargs):
 	audit_event.event_type = "Assigned"
 	audit_event.event_title = "Assigned to Owner"
 	audit_event.event_description = _("Assigned to {0}").format(assignee_name)
-	audit_event.insert()
+	audit_event.insert(ignore_permissions=True)
 
 	return success_response(
 		data={"lead_id": lead_id, "assigned_to": assigned_to, "assigned_date": now_date},
