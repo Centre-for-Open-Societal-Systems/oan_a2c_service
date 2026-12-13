@@ -36,6 +36,7 @@ from oan_a2c.api.utils import to_tz_aware_iso
 
 SETTINGS_DOCTYPE = "A2C OpenG2P Settings"
 TOKEN_CACHE_KEY = "openg2p_partner_token"
+LEGACY_SOURCE = "Aggregation Layer (legacy)"
 TIMEOUT = (5, 15)
 
 
@@ -97,6 +98,18 @@ class DriftWarnModel(BaseModel):
 FARMER_REGISTER_ID = "a1a4d25a-1cd4-4356-abac-985a0b3c6bcd"
 
 
+def _mask_phone(value) -> str | None:
+	"""A phone number with the middle hidden, e.g. "+251910000123" -> "+251*****123"."""
+	number = str(value or "").strip()
+	if not number:
+		return None
+	head = number[:4] if number.startswith("+") and len(number) >= 8 else ""
+	tail = number[-3:] if len(number) >= 8 else number[-2:]
+	if len(number) <= len(head) + len(tail):
+		return "*" * len(number)
+	return head + "*" * (len(number) - len(head) - len(tail)) + tail
+
+
 def _fayda_digits(value) -> str:
 	"""A Fayda ID with any "FAN-" prefix and spacing removed, so IDs compare by their digits."""
 	return "".join(ch for ch in str(value or "") if ch.isdigit())
@@ -109,6 +122,10 @@ class AgentLookupResult(DriftWarnModel):
 	# False when the record exists but is not ACTIVE in the registry.
 	eligible: bool = True
 	reason: str | None = None
+	# Masked: the full number is only shared once the farmer consents.
+	phone: str | None = None
+	# A presigned storage URL; it stops working an hour after the registry issued it.
+	image_url: str | None = None
 
 
 class SubjectId(DriftWarnModel):
@@ -194,17 +211,9 @@ class OpenG2PClient:
 
 	def __init__(self):
 		self.settings = frappe.get_cached_doc(SETTINGS_DOCTYPE)
-		required = (
-			"keycloak_url",
-			"consent_manager_url",
-			"composite_url",
-			"partner_client_id",
-			"partner_id",
-			"composite_partner_id",
-			"partner_kid",
-			"partner_private_key",
-			"use_case",
-		)
+		required = ("keycloak_url", "consent_manager_url", "composite_url", "partner_client_id", "partner_id")
+		if not self.legacy_aggregation:
+			required += ("composite_partner_id", "partner_kid", "partner_private_key", "use_case")
 		missing = [
 			f
 			for f in required
@@ -232,6 +241,11 @@ class OpenG2PClient:
 			requests.packages.urllib3.disable_warnings(
 				requests.packages.urllib3.exceptions.InsecureRequestWarning
 			)
+
+	@property
+	def legacy_aggregation(self) -> bool:
+		"""True while farmer data still comes from the deprecated Aggregation Layer."""
+		return self.settings.farmer_data_source == LEGACY_SOURCE
 
 	# -------------------------------------------------------------------------
 	# Internal helpers
@@ -394,11 +408,6 @@ class OpenG2PClient:
 
 	def lookup_beneficiary(self, national_id) -> dict:
 		"""Find the farmer's registry record by national (Fayda) ID."""
-		cache_key = f"farmer_by_fayda:{national_id}"
-		cached = frappe.cache().get_value(cache_key)
-		if cached:
-			return cached
-
 		if not self.settings.agent_api_url:
 			frappe.throw(_("OpenG2P integration is not configured. Please contact the administrator."))
 
@@ -408,6 +417,13 @@ class OpenG2PClient:
 			frappe.throw(
 				_("An agent sign-in is required to search the farmer registry."), frappe.PermissionError
 			)
+
+		# Per caller: the registry decides which agent sees which farmer, so one agent's hit
+		# must not be served to another. Read only after the caller's registry sign-in is checked.
+		cache_key = f"farmer_by_fayda:{frappe.session.user}:{national_id}"
+		cached = frappe.cache().get_value(cache_key)
+		if cached:
+			return cached
 
 		wanted = _fayda_digits(national_id)
 		envelope = {
@@ -452,14 +468,25 @@ class OpenG2PClient:
 			frappe.throw(
 				_("Farmer with Fayda ID '{0}' not found.").format(national_id), frappe.DoesNotExistError
 			)
+		phone = next(
+			(
+				f.get("value")
+				for f in match.get("display_fields") or []
+				if f.get("field_name") == "primary_phone_number"
+			),
+			None,
+		)
 		payload = {
 			"internal_record_id": match.get("internal_record_id"),
 			"register_id": self.settings.get("farmer_register_id") or FARMER_REGISTER_ID,
 			"record_name": match.get("record_name"),
+			"phone": _mask_phone(phone),
+			"image_url": match.get("record_image_url"),
 		}
 
 		farmer = self._parse(AgentLookupResult, payload, "lookup_beneficiary").model_dump()
-		frappe.cache().set_value(cache_key, farmer, expires_in_sec=3600)
+		# Shorter than the picture link's own hour, so a cached hit never hands out a dead link.
+		frappe.cache().set_value(cache_key, farmer, expires_in_sec=1800)
 		return farmer
 
 	# -------------------------------------------------------------------------
@@ -571,7 +598,15 @@ class OpenG2PClient:
 		(`sources` status per registry, `data` the mapped result).
 
 		The envelope is signed with the partner's key (detached RS256 JWS over the canonical
-		{header, message}); no bearer token is sent."""
+		{header, message}); no bearer token is sent.
+
+		With `farmer_data_source` set to the legacy Aggregation Layer the same shape is returned
+		from the old API (deprecated, see legacy_aggregation.py)."""
+		if self.legacy_aggregation:
+			from .legacy_aggregation import fetch_farmer_profile
+
+			return fetch_farmer_profile(self, _fayda_digits(national_id), consent_id, AL_ERROR_MESSAGES)
+
 		header = {
 			"version": "1.0.0",
 			"message_id": str(uuid.uuid4()),

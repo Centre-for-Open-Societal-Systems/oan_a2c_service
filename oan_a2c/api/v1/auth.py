@@ -1,5 +1,7 @@
 import frappe
 
+from oan_a2c.api.auth import user_by_email
+
 
 def create_user_account(
 	email: str,
@@ -22,9 +24,16 @@ def create_user_account(
 
 	Returns None, without creating anything, when the phone number belongs to
 	another account.
+
+	An account that already has this address is returned unchanged, including one
+	oan_auth_service created (named `<hash>@id.openagrinet.internal`, address in
+	`oan_login_email`). A new account is named by the address and has it in
+	`oan_login_email` too, where oan_auth_service's login looks first.
 	"""
-	if frappe.db.exists("User", email):
-		return frappe.get_doc("User", email)
+	email = email.strip().lower()
+	existing = user_by_email(email)
+	if existing:
+		return frappe.get_doc("User", existing)
 
 	phone_number = (phone_number or "").strip()
 	if phone_number and frappe.db.exists("User", {"mobile_no": phone_number}):
@@ -35,6 +44,7 @@ def create_user_account(
 	user_data = {
 		"doctype": "User",
 		"email": email,
+		"oan_login_email": email,
 		"first_name": first_name,
 		"last_name": last_name,
 		"mobile_no": phone_number or None,

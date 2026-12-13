@@ -2,7 +2,7 @@ import unittest
 
 import frappe
 
-from oan_a2c.api.v1.seller.loan_products import create_product
+from oan_a2c.api.v1.seller.loan_products import create_product, set_product_status, update_product
 
 
 class TestLoanProductOnboarding(unittest.TestCase):
@@ -253,6 +253,129 @@ class TestLoanProductOnboarding(unittest.TestCase):
 		self._assert_rejected(res, "Loan Type is required")
 		self.assertEqual(self._terms(product_id, "Category"), [self.category])
 
+	# --- A2C-603: content edits never activate a product; Active and Archived are locked ---
+
+	def _agent_product(self):
+		self._login(self.agent_email)
+		res = create_product(**self._payload())
+		self.assertEqual(res.get("status"), "success", str(res))
+		return res["data"]["product_ids"][0]
+
+	def _product_with_status(self, status):
+		product_id = self._agent_product()
+		frappe.db.set_value("A2C Loan Product", product_id, "status", status)
+		return product_id
+
+	def test_bank_admin_edit_keeps_pending_approval_product_pending(self):
+		from oan_a2c.api.v1.seller.loan_products import update_product
+
+		product_id = self._agent_product()
+		self._login(self.admin_email)
+
+		res = update_product(product_id=product_id, max_amount=75000)
+
+		self.assertEqual(res.get("status"), "success", str(res))
+		self.assertEqual(res["data"]["status"], "Pending Approval")
+		doc = frappe.get_doc("A2C Loan Product", product_id)
+		self.assertEqual(doc.status, "Pending Approval")
+		self.assertEqual(doc.max_amount, 75000)
+
+	def test_bank_admin_edit_of_pending_product_is_audited_without_status_change(self):
+		from oan_a2c.api.v1.seller.loan_products import update_product
+
+		product_id = self._agent_product()
+		self._login(self.admin_email)
+		update_product(product_id=product_id, max_amount=75000)
+
+		events = frappe.get_all(  # bank-scope-exempt: test reads back its own product
+			"A2C Loan Product Audit Event",
+			filters={"loan_product": product_id},
+			fields=["event_type", "from_status", "to_status", "event_description"],
+		)
+		self.assertEqual(len(events), 1, str(events))
+		self.assertEqual(events[0]["event_type"], "Product Updated")
+		self.assertEqual(events[0]["from_status"], "Pending Approval")
+		self.assertEqual(events[0]["to_status"], "Pending Approval")
+		self.assertIn("max_amount", events[0]["event_description"])
+
+	def test_pending_product_edited_by_bank_admin_can_then_be_approved(self):
+		from oan_a2c.api.v1.seller.loan_products import set_product_status, update_product
+
+		product_id = self._agent_product()
+		self._login(self.admin_email)
+		update_product(product_id=product_id, max_amount=75000)
+
+		res = set_product_status(product_id=product_id, status="Active", reason="Reviewed")
+
+		self.assertEqual(res.get("status"), "success", str(res))
+		self.assertEqual(frappe.db.get_value("A2C Loan Product", product_id, "status"), "Active")
+		self.assertTrue(
+			frappe.db.exists(
+				"A2C Loan Product Audit Event",
+				{
+					"loan_product": product_id,
+					"from_status": "Pending Approval",
+					"to_status": "Active",
+					"reason": "Reviewed",
+				},
+			)
+		)
+
+	def test_bank_agent_edit_keeps_pending_approval_product_pending(self):
+		from oan_a2c.api.v1.seller.loan_products import update_product
+
+		product_id = self._agent_product()
+
+		res = update_product(product_id=product_id, max_amount=75000)
+
+		self.assertEqual(res.get("status"), "success", str(res))
+		self.assertEqual(frappe.db.get_value("A2C Loan Product", product_id, "status"), "Pending Approval")
+
+	def test_no_role_can_edit_an_active_or_archived_product(self):
+		"""PR #216 review: a live (Active) product is not editable, for a Bank Admin either."""
+		from oan_a2c.api.v1.seller.loan_products import update_product
+
+		for status in ("Active", "Archived"):
+			for email in (self.admin_email, self.agent_email):
+				with self.subTest(status=status, user=email):
+					product_id = self._product_with_status(status)
+					self._login(email)
+
+					res = update_product(product_id=product_id, max_amount=75000)
+
+					self.assertEqual(res.get("status"), "error", str(res))
+					doc = frappe.get_doc("A2C Loan Product", product_id)
+					self.assertEqual(doc.status, status)
+					self.assertEqual(doc.max_amount, 50000, "the edit must not be saved")
+
+	def test_editing_a_rejected_product_resubmits_it_for_every_role(self):
+		"""An edit never activates: a Bank Admin's edit of a Rejected product also goes back to review."""
+		from oan_a2c.api.v1.seller.loan_products import update_product
+
+		for email in (self.admin_email, self.agent_email):
+			with self.subTest(user=email):
+				product_id = self._product_with_status("Rejected")
+				self._login(email)
+
+				res = update_product(product_id=product_id, max_amount=75000)
+
+				self.assertEqual(res.get("status"), "success", str(res))
+				doc = frappe.get_doc("A2C Loan Product", product_id)
+				self.assertEqual(doc.status, "Pending Approval")
+				self.assertEqual(doc.max_amount, 75000)
+
+	def test_status_only_changes_on_an_active_product_still_work(self):
+		"""The edit lock covers content only: archiving a live product is not an edit."""
+		from oan_a2c.api.v1.seller.loan_products import set_product_status
+
+		product_id = self._product_with_status("Active")
+		self._login(self.admin_email)
+
+		res = set_product_status(product_id=product_id, status="Archived", reason="Discontinued")
+
+		self.assertEqual(res.get("status"), "success", str(res))
+		self.assertEqual(frappe.db.get_value("A2C Loan Product", product_id, "status"), "Archived")
+
 	def test_each_missing_mandatory_field_is_named(self):
 		self._login(self.agent_email)
 		for field in ("product_name", "min_interest_rate", "max_amount", "tenure_months"):
@@ -261,3 +384,119 @@ class TestLoanProductOnboarding(unittest.TestCase):
 				del payload[field]
 				res = create_product(**payload)
 				self._assert_rejected(res, field)
+
+	# --- A2C-604: a blank Max Interest Rate (stored as 0) is "not set" ---
+
+	def _create(self, email, **overrides):
+		self._login(email)
+		res = create_product(**self._payload(**overrides))
+		self.assertEqual(res.get("status"), "success", str(res))
+		return res["data"]["product_ids"][0]
+
+	def _without_max_rate(self, email=None):
+		product_id = self._create(email or self.agent_email, max_interest_rate=None)
+		# The Percent column keeps a blank as 0: that stored 0 is what used to fail.
+		self.assertEqual(frappe.db.get_value("A2C Loan Product", product_id, "max_interest_rate"), 0)
+		return product_id
+
+	def _set_status(self, product_id, status):
+		self._login(self.admin_email)
+		res = set_product_status(product_id=product_id, status=status, reason="A2C-604 test")
+		self.assertEqual(res.get("status"), "success", str(res))
+		self.assertEqual(frappe.db.get_value("A2C Loan Product", product_id, "status"), status)
+
+	def test_product_without_max_rate_can_be_archived(self):
+		self._set_status(self._without_max_rate(self.admin_email), "Archived")
+
+	def test_product_without_max_rate_can_be_approved(self):
+		self._set_status(self._without_max_rate(), "Active")
+
+	def test_product_without_max_rate_can_be_rejected(self):
+		self._set_status(self._without_max_rate(), "Rejected")
+
+	def test_product_without_max_rate_can_be_edited(self):
+		product_id = self._without_max_rate()
+		res = update_product(product_id=product_id, description="Changed by A2C-604 test")
+		self.assertEqual(res.get("status"), "success", str(res))
+		self.assertEqual(
+			frappe.db.get_value("A2C Loan Product", product_id, "description"), "Changed by A2C-604 test"
+		)
+
+	def test_min_rate_above_max_rate_is_rejected_on_edit(self):
+		product_id = self._create(self.agent_email)
+		res = update_product(product_id=product_id, min_interest_rate=10, max_interest_rate=5)
+		self._assert_rejected(res, "Minimum interest rate cannot be greater than maximum interest rate.")
+		self.assertEqual(frappe.db.get_value("A2C Loan Product", product_id, "min_interest_rate"), 5)
+
+	def test_min_rate_above_stored_max_rate_is_rejected_on_edit(self):
+		# Only one end sent: the check uses the stored max (12).
+		product_id = self._create(self.agent_email)
+		res = update_product(product_id=product_id, min_interest_rate=15)
+		self._assert_rejected(res, "Minimum interest rate cannot be greater than maximum interest rate.")
+
+	def test_min_rate_above_max_rate_is_rejected_on_create(self):
+		self._login(self.agent_email)
+		before = self._product_count()
+		res = create_product(**self._payload(min_interest_rate=10, max_interest_rate=5))
+		self._assert_rejected(res, "Minimum interest rate cannot be greater than maximum interest rate.")
+		# Field-keyed, like a schema error, so the UI can show it under the input.
+		self.assertEqual(
+			res["details"],
+			{"min_interest_rate": "Minimum interest rate cannot be greater than maximum interest rate."},
+		)
+		self.assertEqual(self._product_count(), before)
+
+	def test_explicit_zero_max_rate_is_not_set(self):
+		product_id = self._create(self.agent_email, max_interest_rate=0)
+		self._set_status(product_id, "Active")
+
+	def test_bulk_create_with_one_bad_range_creates_nothing(self):
+		self._login(self.agent_email)
+		before = self._product_count()
+		good = self._payload()
+		bad = self._payload(min_interest_rate=10, max_interest_rate=5)
+		res = create_product(products=[good, bad])
+		self._assert_rejected(res, "Minimum interest rate cannot be greater than maximum interest rate.")
+		self.assertEqual(self._product_count(), before, "the first product must be rolled back too")
+
+	def test_desk_save_names_the_field_by_its_label(self):
+		product_id = self._create(self.agent_email)
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc("A2C Loan Product", product_id)
+		doc.max_interest_rate = 25
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			doc.save()
+		self.assertIn("Maximum Interest Rate: Input should be less than or equal to 20", str(ctx.exception))
+
+	def test_rename_keeps_the_slug(self):
+		product_id = self._create(self.agent_email)
+		slug = frappe.db.get_value("A2C Loan Product", product_id, "slug")
+		res = update_product(product_id=product_id, product_name=f"Renamed {frappe.generate_hash(length=6)}")
+		self.assertEqual(res.get("status"), "success", str(res))
+		self.assertEqual(frappe.db.get_value("A2C Loan Product", product_id, "slug"), slug)
+
+	def test_min_amount_above_max_amount_message_has_no_field_names(self):
+		self._login(self.agent_email)
+		res = create_product(**self._payload(min_amount=50000, max_amount=1000))
+		self._assert_rejected(res, "Minimum loan amount cannot be greater than maximum loan amount.")
+
+	def test_product_with_both_rates_can_be_archived(self):
+		self._set_status(self._create(self.admin_email), "Archived")
+
+	def test_status_change_does_not_recheck_untouched_details(self):
+		# A stored value the rules would refuse (here min > max, saved before a rule
+		# existed) does not block a status-only change.
+		product_id = self._create(self.admin_email)
+		frappe.db.set_value("A2C Loan Product", product_id, "min_interest_rate", 15)
+		self._set_status(product_id, "Archived")
+
+	def test_doctype_save_rejects_min_rate_above_max_rate(self):
+		product_id = self._create(self.agent_email)
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc("A2C Loan Product", product_id)
+		doc.max_interest_rate = 3
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			doc.save()
+		self.assertIn(
+			"Minimum interest rate cannot be greater than maximum interest rate.", str(ctx.exception)
+		)

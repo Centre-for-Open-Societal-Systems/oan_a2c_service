@@ -9,6 +9,7 @@
     "keycloak_url",
     "consent_manager_url",
     "column_break_endpoints",
+    "farmer_data_source",
     "composite_url",
     "composite_partner_id",
     "agent_api_url",
@@ -61,14 +62,23 @@
       "fieldtype": "Column Break"
     },
     {
-      "description": "Agri Stack composite base URL, e.g. https://agri-composite.development.oanstaging.com. Farmer data is fetched with a signed query to {URL}/composite/v1/use-cases/{use case}/query.",
+      "default": "Agri Composite",
+      "description": "Where the farmer's registry data comes from after consent. Aggregation Layer (legacy) is the old oan-aggregation-api and will be removed.",
+      "fieldname": "farmer_data_source",
+      "fieldtype": "Select",
+      "label": "Farmer Data Source",
+      "options": "Agri Composite\nAggregation Layer (legacy)"
+    },
+    {
+      "description": "Base URL of the farmer data service: the Agri Stack composite, e.g. https://agri-composite.development.oanstaging.com (signed query to {URL}/composite/v1/use-cases/{use case}/query), or, with the legacy source, the Aggregation Layer, e.g. https://aggregation.development.oanstaging.com (POST {URL}/dci/registry/sync/search).",
       "fieldname": "composite_url",
       "fieldtype": "Data",
       "options": "URL",
-      "label": "Agri Composite URL"
+      "label": "Farmer Data Service URL"
     },
     {
       "default": "agri-composite",
+      "depends_on": "eval:doc.farmer_data_source!='Aggregation Layer (legacy)'",
       "description": "The composite's partner id; sent as receiver_id in the signed query header.",
       "fieldname": "composite_partner_id",
       "fieldtype": "Data",

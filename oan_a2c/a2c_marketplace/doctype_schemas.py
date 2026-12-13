@@ -1,4 +1,6 @@
-from pydantic import BaseModel, Field, field_validator, model_validator
+from typing import Annotated
+
+from pydantic import BaseModel, Field, field_validator
 
 # Global limits for A2C Loan Products.
 #
@@ -41,13 +43,30 @@ class ProductMetaSchema(BaseModel):
 	meta_value: str = Field(..., min_length=1, max_length=2000)
 
 
-class SingleProductSchema(BaseModel):
-	product_name: str = Field(..., min_length=1, max_length=140)
-	min_interest_rate: float = Field(..., ge=0, le=MAX_INTEREST_RATE)
-	max_interest_rate: float | None = Field(None, ge=0, le=MAX_INTEREST_RATE)
-	min_amount: int | None = Field(None, ge=0, le=MAX_LOAN_AMOUNT)
-	max_amount: int = Field(..., ge=0, le=MAX_LOAN_AMOUNT)
-	tenure_months: int = Field(..., ge=1, le=MAX_TENURE_MONTHS)
+# Per-field limits of a loan product, defined once: ProductFields uses them as
+# optional fields and SingleProductSchema as required ones.
+ProductName = Annotated[str, Field(min_length=1, max_length=140)]
+InterestRate = Annotated[float, Field(ge=0, le=MAX_INTEREST_RATE)]
+LoanAmount = Annotated[int, Field(ge=0, le=MAX_LOAN_AMOUNT)]
+TenureMonths = Annotated[int, Field(ge=1, le=MAX_TENURE_MONTHS)]
+
+
+class ProductFields(BaseModel):
+	"""Every field of a loan product, all optional, with its per-field limits.
+
+	The base of every product schema: the update request uses it as it is, and
+	SingleProductSchema makes the create-required fields required. Only the shape
+	and the per-field limits live here. Rules that compare fields (minimum not
+	above maximum) or need the stored values are in A2CLoanProduct.validate(),
+	which sees the whole document on create and edit.
+	"""
+
+	product_name: ProductName | None = None
+	min_interest_rate: InterestRate | None = None
+	max_interest_rate: InterestRate | None = None
+	min_amount: LoanAmount | None = None
+	max_amount: LoanAmount | None = None
+	tenure_months: TenureMonths | None = None
 	description: str | None = Field(None, max_length=2000)
 	image: str | None = Field(None, max_length=500)
 	product_meta: list[ProductMetaSchema] | None = None
@@ -59,12 +78,18 @@ class SingleProductSchema(BaseModel):
 			raise ValueError("Interest rate must have at most 2 decimal places.")
 		return v
 
-	@model_validator(mode="after")
-	def validate_min_max_ordering(self):
-		if self.min_interest_rate is not None and self.max_interest_rate is not None:
-			if self.min_interest_rate > self.max_interest_rate:
-				raise ValueError("min_interest_rate cannot be greater than max_interest_rate.")
-		if self.min_amount is not None and self.max_amount is not None:
-			if self.min_amount > self.max_amount:
-				raise ValueError("min_amount cannot be greater than max_amount.")
-		return self
+
+class SingleProductSchema(ProductFields):
+	"""One product to create: ProductFields with the fields a product must have."""
+
+	product_name: ProductName
+	min_interest_rate: InterestRate
+	max_amount: LoanAmount
+	tenure_months: TenureMonths
+
+
+# The fields a new product must have, read from SingleProductSchema so that the
+# create request's own check (single or bulk form) cannot drift from it.
+REQUIRED_PRODUCT_FIELDS = tuple(
+	name for name, field in SingleProductSchema.model_fields.items() if field.is_required()
+)

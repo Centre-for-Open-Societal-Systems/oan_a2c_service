@@ -52,7 +52,7 @@ bench --site mysite.localhost set-config jwt_refresh_token_ttl 86400
 bench --site mysite.localhost set-config jwt_refresh_token_ttl_remember_me 2592000
 
 # Roles a caller may pick at POST /api/v1/auth/register without being an administrator.
-bench --site mysite.localhost set-config jwt_self_registerable_roles '["A2C Bank Admin", "A2C Farmer"]' --parse
+bench --site mysite.localhost set-config jwt_self_registerable_roles '["A2C Bank Applicant"]' --parse
 
 # Development Agents sign in only through the OpenG2P IAM service (SSO). IAM logins are
 # not site config: each is one `OAN IAM Service` row (base URL, provider id, issuer,

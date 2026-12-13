@@ -13,6 +13,7 @@ from oan_a2c.a2c_marketplace.permissions import (  # pyright: ignore[reportMissi
 	BankNotActive,
 	BankNotOnboarded,
 	NotOwnFaydaId,
+	ProfileNotEditable,
 	is_bank_active,
 )
 
@@ -850,6 +851,11 @@ def handle_api_errors(func):
 			frappe.local.message_log = []
 			frappe.response["http_status_code"] = 403
 			return error_response(str(e) or "You can only apply for yourself.", "NOT_OWN_FAYDA_ID")
+		except ProfileNotEditable as e:
+			# A2C-598: My Profile is read-only; say so instead of "Permission denied".
+			frappe.local.message_log = []
+			frappe.response["http_status_code"] = 403
+			return error_response(str(e) or "Profile cannot be edited.", "PROFILE_NOT_EDITABLE")
 		except frappe.PermissionError:
 			frappe.local.message_log = []
 			frappe.response["http_status_code"] = 403
@@ -940,21 +946,18 @@ def handle_api_errors(func):
 	return wrapper
 
 
-def apply_status_transition(doc, target_status):
-	"""
-	Move `doc` to `target_status` through its workflow.
+def check_status_transition(doc, target_status):
+	"""Refuse a workflow move of `doc` to `target_status` that would fail, writing nothing.
 
-	Resolves the workflow action for (current_state -> target_status) and calls
-	apply_workflow, which enforces legality + role permissions. Raises
-	frappe.ValidationError with a clear message if the transition is not allowed
-	from the current state (mirroring the old imperative "status is locked" /
-	"invalid status" errors). No-op if already in the target state.
+	Raises frappe.ValidationError if no transition leads there from the current state
+	(mirroring the old imperative "status is locked" / "invalid status" errors),
+	frappe.PermissionError if the caller's roles may not take it, and the doctype's own
+	prerequisite errors. Returns the workflow action, or None if `doc` is already in
+	`target_status`.
 	"""
-	from frappe.model.workflow import apply_workflow
-
 	current = doc.get("workflow_state") or doc.get("status")
 	if current == target_status:
-		return doc
+		return None
 
 	transition = resolve_workflow_transition(doc, target_status, roles=frappe.get_roles())
 	if not transition["exists"]:
@@ -967,10 +970,9 @@ def apply_status_transition(doc, target_status):
 			_("You are not allowed to change status from '{0}' to '{1}'.").format(current, target_status),
 			frappe.PermissionError,
 		)
-	action = transition["action"]
 
-	# The workflow engine (apply_workflow) and the db_set mirror below both
-	# BYPASS Document.before_save, so the doctype's own verification gate never
+	# The workflow engine (apply_workflow) and the db_set mirror in
+	# apply_status_transition both BYPASS Document.before_save, so the doctype's own verification gate never
 	# runs on this path. Enforce the business prerequisites here, before the
 	# transition, so a lead cannot become Verified without credit info + an
 	# approved consent regardless of workflow/role permissions.
@@ -979,6 +981,23 @@ def apply_status_transition(doc, target_status):
 
 	if doc.doctype == "A2C Loan Application" and target_status == "In Transition":
 		doc._enforce_submission_prerequisites()
+
+	return transition["action"]
+
+
+def apply_status_transition(doc, target_status):
+	"""
+	Move `doc` to `target_status` through its workflow.
+
+	check_status_transition resolves the workflow action for (current_state ->
+	target_status) and refuses an illegal or unauthorised one; apply_workflow then
+	applies it. No-op if already in the target state.
+	"""
+	from frappe.model.workflow import apply_workflow
+
+	action = check_status_transition(doc, target_status)
+	if action is None:
+		return doc
 
 	doc.flags.in_workflow_transition = True
 	try:

@@ -15,6 +15,11 @@ openg2pSettings:
   # The dev partner client has no service account: it logs in with the username and password
   # of Secret oan-a2c-openg2p-partner.
   partner_grant_type: password
+  # Deprecated: farmer data comes from the old Aggregation Layer (oan-aggregation-api) instead of the
+  # Agri Stack composite; composite_url is then the Aggregation Layer's host. Remove both lines to go back to
+  # the composite.
+  farmer_data_source: "Aggregation Layer (legacy)"
+  composite_url: "https://aggregation.{{ .Values.global.baseDomain }}"
 
 frappe:
   image:
@@ -110,6 +115,8 @@ frappe:
   siteConfig:
     values:
       host_name: https://a2c-service.qa.oanstaging.com
+      # Frappe sets mute_emails on a new site, which stops the Email Queue from sending anything (password resets included).
+      mute_emails: 0
     # Demo data. Built and pushed alongside the service image from ci/seed.
     seed:
       enabled: true
@@ -131,3 +138,23 @@ frappe:
       fixVolume: false
     createSite:
       siteName: a2c-service.qa.oanstaging.com
+
+iamServices:
+- key: agent
+  label: Agent
+  enabled: 1
+  sort_order: 20
+  base_url: "https://staff-iam.{{ .Values.global.baseDomain }}"
+  provider_id: 1
+  issuer: "https://keycloak.{{ .Values.global.baseDomain }}/realms/staff"
+  client_id: staff-portal
+  application: a2c-service
+- key: beneficiary
+  label: National ID (eSignet)
+  enabled: 1
+  sort_order: 30
+  base_url: "https://bene-iam.{{ .Values.global.baseDomain }}"
+  provider_id: 11
+  issuer: "https://esignet.{{ .Values.global.baseDomain }}"
+  default_roles:
+  - A2C Farmer

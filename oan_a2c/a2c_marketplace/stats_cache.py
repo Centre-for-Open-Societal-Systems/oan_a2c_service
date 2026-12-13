@@ -72,23 +72,6 @@ def _incr_stage(bank: str, stage: str, amount=1) -> None:
 	frappe.cache().set_value(key, counts)
 
 
-def on_stage_moved(bank: str, before_stage: str | None, after_stage: str | None) -> None:
-	"""Move `stage_counts` for a stage change that no document save can announce.
-
-	The stage normally rides along on the save inside apply_status_transition, which
-	fires on_application_change and updates the counter there. A submitted document
-	(docstatus 1) cannot be saved again, so update_loan_status writes its stage with
-	db_set -- which fires no doc_events -- and calls this to keep the cached
-	breakdown honest. Nothing else should need it.
-	"""
-	if not bank or before_stage == after_stage:
-		return
-	if before_stage:
-		_incr_stage(bank, before_stage, -1)
-	if after_stage:
-		_incr_stage(bank, after_stage, 1)
-
-
 def get_stats_for_bank(bank: str) -> dict | None:
 	"""Return cached stats dict, or None if cache is cold (any counter missing)."""
 	result = {}

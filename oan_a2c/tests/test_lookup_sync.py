@@ -5,7 +5,7 @@ The lookup is a denormalized copy (bank stamp + accepting_applications) kept in
 sync by doc_events in hooks.py. Denormalization is correctness-by-convention:
 every lifecycle event must keep the mirror consistent, and a single missed hook
 is silent data skew. These tests pin the whole lifecycle -- create, status
-change, bank re-stamp, delete, rename -- so a dropped hook fails loudly.
+change, bank (fixed once set), delete, rename -- so a dropped hook fails loudly.
 """
 
 import unittest
@@ -115,17 +115,16 @@ class TestLoanProductLookupSync(unittest.TestCase):
 		product.save(ignore_permissions=True)
 		self.assertEqual(self._lookup(product.name).accepting_applications, 1)
 
-	def test_lookup_rebanks_on_bank_change(self):
+	def test_product_bank_cannot_change_and_lookup_keeps_it(self):
+		# A2C-604: bank is set_only_once, so a product never moves bank and the
+		# lookup's bank stamp never needs re-stamping.
 		product = self._make_product(bank=self.BANK_A_ID)
 		self.assertEqual(self._lookup(product.name).bank, self.BANK_A_ID)
 
 		product.bank = self.BANK_B_ID
-		product.save(ignore_permissions=True)
-		self.assertEqual(
-			self._lookup(product.name).bank,
-			self.BANK_B_ID,
-			"lookup.bank must re-stamp when the product's bank changes",
-		)
+		with self.assertRaises(frappe.CannotChangeConstantError):
+			product.save(ignore_permissions=True)
+		self.assertEqual(self._lookup(product.name).bank, self.BANK_A_ID)
 
 	def test_lookup_deleted_on_trash(self):
 		product = self._make_product()

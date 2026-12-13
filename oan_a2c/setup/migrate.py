@@ -10,13 +10,15 @@ from oan_a2c.setup.service_users import ensure_partner_service_user
 
 
 def setup_self_registerable_roles():
-	"""Ensure jwt_self_registerable_roles in site_config.json includes A2C Bank Applicant and A2C
-	Farmer, and not A2C Bank Admin: that role comes with a bank binding (register_bank), and
-	holding it without one would mean seeing every bank."""
+	"""Ensure jwt_self_registerable_roles in site_config.json includes A2C Bank Applicant,
+	and not A2C Bank Admin or A2C Farmer: A2C Bank Admin comes with a bank binding
+	(register_bank), and holding it without one would mean seeing every bank; farmers
+	cannot self-register."""
 	current_roles = list(frappe.conf.get("jwt_self_registerable_roles") or [])
-	required_roles = [BANK_APPLICANT_ROLE, FARMER_ROLE]
-	updated = BANK_ADMIN_ROLE in current_roles
-	current_roles = [r for r in current_roles if r != BANK_ADMIN_ROLE]
+	required_roles = [BANK_APPLICANT_ROLE]
+	disallowed_roles = {BANK_ADMIN_ROLE, FARMER_ROLE}
+	updated = any(r in disallowed_roles for r in current_roles)
+	current_roles = [r for r in current_roles if r not in disallowed_roles]
 	for role in required_roles:
 		if role not in current_roles:
 			current_roles.append(role)

@@ -1167,6 +1167,12 @@ REQ["IAMLoginRequest"] = {
 }
 REQ["ChangePasswordRequest"] = adapt_request_schema("ChangePasswordSchema")
 REQ["UpdateProfileRequest"] = adapt_request_schema("UpdateProfileSchema")
+# A2C-598: added here because the original-spec snapshot predates it.
+REQ["UpdateProfileRequest"]["description"] = (
+	"Not accepted: My Profile is read-only for every user (A2C-598). Any request is refused "
+	'with 403 PROFILE_NOT_EDITABLE "Profile cannot be edited." and nothing is saved. The fields '
+	"below are what the endpoint used to take."
+)
 
 REQ["RegisterBankRequest"] = adapt_request_schema("RegisterBankSchema")
 REQ["UpdateBankProfileRequest"] = adapt_request_schema("UpdateBankProfileSchema")
@@ -1318,6 +1324,15 @@ REQ["CreateLoanApplicationRequest"] = OBJ(
 REQ["UpdateBasicProfileRequest"] = adapt_request_schema("UpdateBasicProfileSchema", strip_fields=["lead_id"])
 REQ["UpdateLoanStatusRequest"] = adapt_request_schema(
 	"UpdateLoanStatusSchema", strip_fields=["application_id"]
+)
+REQ["UpdateLoanStatusRequest"]["properties"]["status"]["description"] = (
+	"Stage id, stage label or archetype to move to. Forward only (A2C-605): a stage with a "
+	"higher sequence in the bank's pipeline (stages may be skipped), or a Rejected stage from "
+	"any stage that is not final. A lower or equal sequence returns 400 VALIDATION_ERROR "
+	"\"Status cannot be moved back from '{current}' to '{target}'.\" and the current stage "
+	"\"The application is already at '{target}'.\" A Completed or Rejected application cannot "
+	"be changed (400). A refused change leaves the application unchanged and records no audit "
+	"event."
 )
 REQ["UpdateLoanStepRequest"] = adapt_request_schema("UpdateLoanStepSchema", strip_fields=["application_id"])
 REQ["AssignLoanOfficerRequest"] = adapt_request_schema(
