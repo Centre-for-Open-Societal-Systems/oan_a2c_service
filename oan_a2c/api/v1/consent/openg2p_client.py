@@ -36,6 +36,7 @@ from oan_a2c.api.utils import to_tz_aware_iso
 
 SETTINGS_DOCTYPE = "A2C OpenG2P Settings"
 TOKEN_CACHE_KEY = "openg2p_partner_token"
+LEGACY_SOURCE = "Aggregation Layer (legacy)"
 TIMEOUT = (5, 15)
 
 
@@ -210,17 +211,9 @@ class OpenG2PClient:
 
 	def __init__(self):
 		self.settings = frappe.get_cached_doc(SETTINGS_DOCTYPE)
-		required = (
-			"keycloak_url",
-			"consent_manager_url",
-			"composite_url",
-			"partner_client_id",
-			"partner_id",
-			"composite_partner_id",
-			"partner_kid",
-			"partner_private_key",
-			"use_case",
-		)
+		required = ("keycloak_url", "consent_manager_url", "composite_url", "partner_client_id", "partner_id")
+		if not self.legacy_aggregation:
+			required += ("composite_partner_id", "partner_kid", "partner_private_key", "use_case")
 		missing = [
 			f
 			for f in required
@@ -248,6 +241,11 @@ class OpenG2PClient:
 			requests.packages.urllib3.disable_warnings(
 				requests.packages.urllib3.exceptions.InsecureRequestWarning
 			)
+
+	@property
+	def legacy_aggregation(self) -> bool:
+		"""True while farmer data still comes from the deprecated Aggregation Layer."""
+		return self.settings.farmer_data_source == LEGACY_SOURCE
 
 	# -------------------------------------------------------------------------
 	# Internal helpers
@@ -600,7 +598,15 @@ class OpenG2PClient:
 		(`sources` status per registry, `data` the mapped result).
 
 		The envelope is signed with the partner's key (detached RS256 JWS over the canonical
-		{header, message}); no bearer token is sent."""
+		{header, message}); no bearer token is sent.
+
+		With `farmer_data_source` set to the legacy Aggregation Layer the same shape is returned
+		from the old API (deprecated, see legacy_aggregation.py)."""
+		if self.legacy_aggregation:
+			from .legacy_aggregation import fetch_farmer_profile
+
+			return fetch_farmer_profile(self, _fayda_digits(national_id), consent_id, AL_ERROR_MESSAGES)
+
 		header = {
 			"version": "1.0.0",
 			"message_id": str(uuid.uuid4()),
