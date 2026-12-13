@@ -2,7 +2,7 @@
 
 DEPRECATED: used only while `A2C OpenG2P Settings.farmer_data_source` is
 "Aggregation Layer (legacy)". The Agri Stack composite is the default. To retire this
-path, delete this module, the `aggregation_url` / `farmer_data_source` fields and the
+path, delete this module, the `farmer_data_source` field and the
 one `if` in `OpenG2PClient.fetch_farmer_profile`.
 
 The Aggregation Layer answers a beneficiary360 tree; the rest of A2C reads the
@@ -43,7 +43,7 @@ def fetch_farmer_profile(client, national_digits, consent_id, error_messages) ->
 	}
 	result = client._request(
 		"POST",
-		f"{settings.aggregation_url}/dci/registry/sync/search",
+		f"{settings.composite_url}/dci/registry/sync/search",
 		json=body,
 		error_messages=error_messages,
 	)
@@ -60,6 +60,6 @@ def fetch_farmer_profile(client, national_digits, consent_id, error_messages) ->
 
 	records = (search_response.get("data") or {}).get("reg_records") or []
 	message = _convert_legacy_to_composite(records[0]) if records else None
-	if message is None:
+	if message is None or not message["data"]["farmer"]["record"]:
 		frappe.throw(_("No registry data was returned for this farmer."), frappe.DoesNotExistError)
 	return message

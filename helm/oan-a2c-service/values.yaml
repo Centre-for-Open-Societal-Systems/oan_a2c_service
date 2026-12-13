@@ -76,9 +76,9 @@ openg2pSettings:
   consent_manager_url: "https://consent-manager.{{ .Values.global.baseDomain }}"
   composite_url: "https://agri-composite.{{ .Values.global.baseDomain }}"
   # Deprecated: to fetch farmer data from the old oan-aggregation-api instead of the composite, set
-  # farmer_data_source to "Aggregation Layer (legacy)" and give aggregation_url.
+  # farmer_data_source to "Aggregation Layer (legacy)" and point composite_url at the aggregation host.
   # farmer_data_source: "Aggregation Layer (legacy)"
-  # aggregation_url: "https://aggregation.{{ .Values.global.baseDomain }}"
+  # composite_url: "https://aggregation.{{ .Values.global.baseDomain }}"
   agent_api_url: "https://staff-farmer.{{ .Values.global.baseDomain }}"
   # Must equal the partner_id claim of the partner token.
   partner_id: a2c_service

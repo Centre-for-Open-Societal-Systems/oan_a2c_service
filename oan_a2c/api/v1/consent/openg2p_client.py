@@ -211,17 +211,9 @@ class OpenG2PClient:
 
 	def __init__(self):
 		self.settings = frappe.get_cached_doc(SETTINGS_DOCTYPE)
-		required = ("keycloak_url", "consent_manager_url", "partner_client_id", "partner_id")
-		if self.legacy_aggregation:
-			required += ("aggregation_url",)
-		else:
-			required += (
-				"composite_url",
-				"composite_partner_id",
-				"partner_kid",
-				"partner_private_key",
-				"use_case",
-			)
+		required = ("keycloak_url", "consent_manager_url", "composite_url", "partner_client_id", "partner_id")
+		if not self.legacy_aggregation:
+			required += ("composite_partner_id", "partner_kid", "partner_private_key", "use_case")
 		missing = [
 			f
 			for f in required
