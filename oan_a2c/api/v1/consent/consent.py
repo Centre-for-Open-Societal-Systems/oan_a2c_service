@@ -26,7 +26,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	is_same_fayda_id,
 	refuse_not_own_fayda_id,
 )
-from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE, FARMER_ROLE
+from oan_a2c.a2c_marketplace.roles import FARMER_ROLE
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_lead.a2c_lead import A2CLead
 
@@ -245,8 +245,9 @@ def search_farmer(**kwargs):
 		farmer = OpenG2PClient().lookup_beneficiary(fayda_id)
 
 	location_warning = None
-	if DEVELOPMENT_AGENT_ROLE in frappe.get_roles():
-		da_id = frappe.db.get_value("User", frappe.session.user, "da_registry_id")
+	# Only a DA has a DA-ID (the IAM `da_id` claim), so no role check is needed.
+	da_id = frappe.db.get_value("User", frappe.session.user, "da_registry_id")
+	if da_id:
 		agent_location = OpenG2PClient().lookup_agent_location(da_id)
 		location_warning = _location_warning(farmer.get("location") or {}, agent_location)
 
