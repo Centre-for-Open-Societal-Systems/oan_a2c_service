@@ -30,9 +30,8 @@ import jwt
 import requests
 from frappe import _
 from frappe.utils import now_datetime
+from oan_auth_service.api.utils import to_tz_aware_iso
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
-
-from oan_a2c.api.utils import to_tz_aware_iso
 
 SETTINGS_DOCTYPE = "A2C OpenG2P Settings"
 TOKEN_CACHE_KEY = "openg2p_partner_token"
