@@ -26,6 +26,41 @@ def _tables_by_mnemonic(register, mnemonic):
 			stack.extend(table.get("tables") or [])
 
 
+def _with_child_tables(register):
+	"""A register's attributes plus every child table, keyed `<mnemonic>_details` (`FARM` -> `farm_details`).
+
+	Crop and livestock scopes such as farm, cluster or animal details arrive as tables under the
+	register, not in its attributes, so they would be lost if only the attributes were read.
+	The key follows the aggregation layer's own scope naming and is derived from the payload, so a
+	new table needs no code change here.
+
+	Each row keeps the registry's `record_status` so a deleted row is not shown as active. The
+	parent link (`internalRecordId` / `linkInternalRecordId`) is deliberately not carried over: the
+	registry view shows every table flat, with no navigation between rows, and this legacy path is
+	temporary, so the link would be unused data.
+	"""
+	attrs = dict(register.get("attributes") or {})
+	stack = list(register.get("tables") or [])
+	while stack:
+		table = stack.pop(0)
+		if not isinstance(table, dict):
+			continue
+		mnemonic = table.get("tableMnemonic")
+		if mnemonic and table.get("attributes"):
+			key = f"{str(mnemonic).lower()}_details"
+			rows = attrs.get(key)
+			if isinstance(rows, dict):
+				rows = [rows]
+			elif not isinstance(rows, list):
+				rows = []
+			row = dict(table["attributes"])
+			if table.get("recordStatus"):
+				row["record_status"] = table["recordStatus"]
+			attrs[key] = [*rows, row]
+		stack.extend(table.get("tables") or [])
+	return attrs
+
+
 def _convert_legacy_to_composite(legacy: dict) -> dict | None:
 	"""Convert a legacy beneficiary360 dict into the composite `message` dict, or None if not legacy."""
 	if "data" in legacy and "sources" in legacy:
@@ -78,7 +113,7 @@ def _convert_legacy_to_composite(legacy: dict) -> dict | None:
 			farmer_record = attrs
 		elif code == "CROPSOWN_REGISTRY":
 			for reg in registers:
-				attrs = reg.get("attributes") or {}
+				attrs = _with_child_tables(reg)
 				if attrs:
 					crop_records.append(attrs)
 				if not crop_farmer_id:
@@ -87,7 +122,7 @@ def _convert_legacy_to_composite(legacy: dict) -> dict | None:
 					)
 		elif code == "LIVESTOCK_REGISTRY":
 			for reg in registers:
-				attrs = reg.get("attributes") or {}
+				attrs = _with_child_tables(reg)
 				if attrs:
 					livestock_records.append(attrs)
 
