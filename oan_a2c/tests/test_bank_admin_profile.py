@@ -3,7 +3,7 @@
 - GET /v1/me/profile returns the address the account was created with in
   `email_address`, and never the synthetic `<hash>@id.openagrinet.internal` id
   oan_auth_service names its users by (`employee_id` used to fall back to it).
-- PATCH /v1/me/profile refuses every user with 403 PROFILE_NOT_EDITABLE and saves
+- PATCH /v1/me/profile refuses every user with 403 PERMISSION_DENIED and saves
   nothing (review of PR #215: bank staff are the only local users, and Farmer and
   Development Agent profiles do not come from oan_a2c).
 - Team list, invite, member update / password reset and create_user_account find
@@ -147,7 +147,7 @@ class TestMyProfile(unittest.TestCase):
 	def _assert_refused(self, res, user, before):
 		self.assertEqual(frappe.response.get("http_status_code"), 403)
 		self.assertEqual(res.get("status"), "error", res)
-		self.assertEqual(res.get("code"), "PROFILE_NOT_EDITABLE")
+		self.assertEqual(res.get("code"), "PERMISSION_DENIED")
 		self.assertEqual(res.get("message"), NOT_EDITABLE_MESSAGE)
 		self.assertEqual(self._stored(user), before)
 

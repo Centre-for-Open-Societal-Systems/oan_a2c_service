@@ -30,9 +30,8 @@ import jwt
 import requests
 from frappe import _
 from frappe.utils import now_datetime
+from oan_auth_service.api.utils import to_tz_aware_iso
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
-
-from oan_a2c.api.utils import to_tz_aware_iso
 
 SETTINGS_DOCTYPE = "A2C OpenG2P Settings"
 TOKEN_CACHE_KEY = "openg2p_partner_token"
@@ -227,6 +226,7 @@ class OpenG2PClient:
 			frappe.log_error(
 				f"A2C OpenG2P Settings is missing: {', '.join(missing)}",
 				"OpenG2P Configuration",
+				defer_insert=True,
 			)
 			frappe.throw(_("OpenG2P integration is not configured. Please contact the administrator."))
 
@@ -269,7 +269,7 @@ class OpenG2PClient:
 		try:
 			response = self.session.post(url, data=data, timeout=TIMEOUT)
 		except requests.exceptions.RequestException as e:
-			frappe.log_error(f"Keycloak connection error: {e}", "OpenG2P Connection")
+			frappe.log_error(f"Keycloak connection error: {e}", "OpenG2P Connection", defer_insert=True)
 			frappe.throw(_("Unable to reach OpenG2P. Please try again later."))
 
 		if not response.ok:
@@ -278,6 +278,7 @@ class OpenG2PClient:
 				f"Partner token request failed for client {s.partner_client_id}: "
 				f"{response.status_code} {response.text[:500]}",
 				"OpenG2P Authentication",
+				defer_insert=True,
 			)
 			frappe.throw(_("Unable to authenticate with OpenG2P. Please try again later."))
 
@@ -347,7 +348,9 @@ class OpenG2PClient:
 			if fails >= 3:
 				frappe.cache().set_value("cb:openg2p", "open", expires_in_sec=60)
 
-			frappe.log_error(f"OpenG2P connection error on {url}: {e}", "OpenG2P Connection")
+			frappe.log_error(
+				f"OpenG2P connection error on {url}: {e}", "OpenG2P Connection", defer_insert=True
+			)
 			frappe.throw(_("Unable to reach OpenG2P. Please try again later."))
 
 		if response.status_code == 401 and use_partner_token and attempt == 0:
@@ -369,7 +372,9 @@ class OpenG2PClient:
 			return response.json() if response.content else {}
 
 		frappe.log_error(
-			f"OpenG2P returned {response.status_code} on {url}: {response.text[:1000]}", "OpenG2P Error"
+			f"OpenG2P returned {response.status_code} on {url}: {response.text[:1000]}",
+			"OpenG2P Error",
+			defer_insert=True,
 		)
 		try:
 			body = response.json()
@@ -399,7 +404,7 @@ class OpenG2PClient:
 		try:
 			return model.model_validate(body)
 		except ValidationError as e:
-			frappe.log_error(f"{what} response validation failed: {e!s}", "OpenG2P Error")
+			frappe.log_error(f"{what} response validation failed: {e!s}", "OpenG2P Error", defer_insert=True)
 			frappe.throw(_("Invalid response from OpenG2P ({0}).").format(what))
 
 	# -------------------------------------------------------------------------
@@ -458,6 +463,7 @@ class OpenG2PClient:
 			frappe.log_error(
 				f"Registry search_in_a_register error {header.get('response_error_code')}: {error_message}",
 				"OpenG2P Error",
+				defer_insert=True,
 			)
 			frappe.throw(_(error_message or "Farmer lookup failed."))
 

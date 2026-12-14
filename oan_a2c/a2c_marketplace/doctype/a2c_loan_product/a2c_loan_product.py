@@ -50,9 +50,7 @@ class A2CLoanProduct(Document):
 		if errors:
 			# The dialog for Desk; the field-keyed error for an API caller, which
 			# handle_api_errors answers with a 400 whose details name the fields.
-			frappe.msgprint(
-				list(errors.values()), title=_("Invalid loan product"), indicator="red", as_list=True
-			)
+			frappe.msgprint("\n".join(errors.values()), title=_("Invalid loan product"), indicator="red")
 			raise FieldValidationError(errors=errors)
 
 	def _field_limit_errors(self) -> dict[str, str]:

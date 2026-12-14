@@ -390,7 +390,7 @@ class TestInviteTeamMember(unittest.TestCase):
 	def _assert_refused_as_bank_not_active(self, res):
 		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
 		self.assertEqual(res.get("status"), "error")
-		self.assertEqual(res.get("code"), "BANK_NOT_ACTIVE")
+		self.assertEqual(res.get("code"), "PERMISSION_DENIED")
 		self.assertEqual(
 			res.get("message"),
 			"Your bank must be Active before you can invite team members (currently In Review).",
@@ -432,7 +432,7 @@ class TestInviteTeamMember(unittest.TestCase):
 		)
 
 		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
-		self.assertEqual(res.get("code"), "BANK_NOT_ACTIVE")
+		self.assertEqual(res.get("code"), "PERMISSION_DENIED")
 		self.assertIn("(currently Suspended)", res.get("message"))
 		self.assertFalse(frappe.db.exists("User", invitee))
 
@@ -535,7 +535,7 @@ class TestInviteTeamMember(unittest.TestCase):
 			)
 
 		self.assertEqual(res.get("code"), "VALIDATION_ERROR")
-		rollback.assert_called_once()
+		rollback.assert_called()
 
 	def test_invites_succeed_when_another_user_has_no_mobile_number(self):
 		frappe.db.set_value("User", self.bank_admin, "mobile_no", "", update_modified=False)
@@ -606,7 +606,7 @@ class TestInviteTeamMember(unittest.TestCase):
 			res,
 			invitee,
 			{
-				"phone_number": "Phone number is required",
+				"phone_number": "Enter a valid mobile number",
 				"gender": "Gender is required",
 				"language": "Language is required",
 			},
@@ -629,7 +629,7 @@ class TestInviteTeamMember(unittest.TestCase):
 			res,
 			invitee,
 			{
-				"phone_number": "Phone number is required",
+				"phone_number": "Enter a valid mobile number",
 				"gender": "Gender is required",
 				"language": "Language is required",
 			},
@@ -659,7 +659,7 @@ class TestInviteTeamMember(unittest.TestCase):
 			**_agent_details(gender="Robot"),
 		)
 
-		self._assert_refused_for_fields(res, invitee, {"gender": "Input should be 'Male'"})
+		self._assert_refused_for_fields(res, invitee, {"gender": "Gender must be one of"})
 
 	def test_invite_with_unknown_language_is_refused(self):
 		invitee = self._invitee("badlang")

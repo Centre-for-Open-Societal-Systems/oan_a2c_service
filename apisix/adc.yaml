@@ -211,6 +211,31 @@ services:
         redis_host: redis
         redis_port: 6379
         allow_degradation: false
+  - name: oan-a2c-auth-public-read-bearer-get
+    description: Public discovery and health check endpoints.
+    labels:
+      app: oan-a2c
+      tier: auth-public-read
+      auth: bearer
+    uris:
+    - /v1/administrative-areas
+    methods:
+    - GET
+    plugins:
+      limit-count:
+        rules:
+        - count: 120
+          time_window: 60
+          key: $remote_addr:min
+        - count: 2000
+          time_window: 3600
+          key: $remote_addr:hour
+        rejected_code: 429
+        show_limit_quota_header: true
+        policy: redis
+        redis_host: redis
+        redis_port: 6379
+        allow_degradation: true
   - name: oan-a2c-auth-public-read-public-get
     description: Public discovery and health check endpoints.
     labels:
@@ -218,7 +243,6 @@ services:
       tier: auth-public-read
       auth: public
     uris:
-    - /v1/administrative-areas
     - /v1/auth/iam/providers
     methods:
     - GET
@@ -334,8 +358,8 @@ services:
     - /v1/banks/me/kyc-documents
     - /v1/banks/me/pipeline-stages
     - /v1/banks/me/products
-    - /v1/banks/me/products/:id
-    - /v1/banks/me/products/:id/audit-log
+    - /v1/banks/me/products/:product_id
+    - /v1/banks/me/products/:product_id/audit-log
     - /v1/banks/me/team
     - /v1/consent/allowed-fields
     - /v1/consent/farmers
@@ -343,7 +367,7 @@ services:
     - /v1/consent/reasons
     - /v1/consent/requests/:consentRequestId
     - /v1/loan-applications
-    - /v1/loan-applications/:id/full-profile
+    - /v1/loan-applications/:application_id/full-profile
     - /v1/loan-applications/metadata
     - /v1/loan-applications/summary
     methods:
@@ -371,11 +395,11 @@ services:
       auth: bearer
     uris:
     - /v1/banks/me
-    - /v1/banks/me/products/:id
-    - /v1/banks/me/products/:id/status
+    - /v1/banks/me/products/:product_id
+    - /v1/banks/me/products/:product_id/status
     - /v1/banks/me/status
-    - /v1/banks/me/team/:userId
-    - /v1/loan-applications/:id/status
+    - /v1/banks/me/team/:email
+    - /v1/loan-applications/:application_id/status
     methods:
     - PATCH
     plugins:
@@ -404,7 +428,7 @@ services:
     - /v1/banks/me/pipeline-stages
     - /v1/banks/me/products
     - /v1/banks/me/team
-    - /v1/banks/me/team/:userId/password-reset
+    - /v1/banks/me/team/:email/password-reset
     - /v1/consent/otp
     - /v1/consent/otp/resend
     - /v1/consent/otp/verify
@@ -439,9 +463,9 @@ services:
     uris:
     - /v1/banks/me/contacts
     - /v1/banks/me/pipeline-stages
-    - /v1/banks/me/products/:id/attributes
-    - /v1/banks/me/products/:id/categories
-    - /v1/banks/me/products/:id/tags
+    - /v1/banks/me/products/:product_id/attributes
+    - /v1/banks/me/products/:product_id/categories
+    - /v1/banks/me/products/:product_id/tags
     methods:
     - PUT
     plugins:
@@ -466,7 +490,7 @@ services:
       tier: crm-internal
       auth: bearer
     uris:
-    - /v1/loan-applications/:id/documents/:docId
+    - /v1/loan-applications/:application_id/documents/:file_id
     methods:
     - DELETE
     plugins:
@@ -492,15 +516,15 @@ services:
       auth: bearer
     uris:
     - /v1/leads
-    - /v1/leads/:id/call-logs
-    - /v1/leads/:id/credit-info
-    - /v1/leads/:id/timeline
+    - /v1/leads/:lead_id/call-logs
+    - /v1/leads/:lead_id/credit-info
+    - /v1/leads/:lead_id/timeline
     - /v1/leads/assignable-users
     - /v1/leads/metadata
     - /v1/leads/summary
-    - /v1/loan-applications/:id/basic-profile
-    - /v1/loan-applications/:id/documents
-    - /v1/loan-applications/:id/documents/:docId/content
+    - /v1/loan-applications/:application_id/documents
+    - /v1/loan-applications/:application_id/documents/:file_id/content
+    - /v1/loan-applications/:lead_id/basic-profile
     - /v1/loan-applications/basic-profile
     - /v1/visit-schedules
     methods:
@@ -527,14 +551,14 @@ services:
       tier: crm-internal
       auth: bearer
     uris:
-    - /v1/leads/:id/assignment
-    - /v1/leads/:id/credit-info/:credit_info_id
-    - /v1/leads/:id/status
-    - /v1/loan-applications/:id/basic-profile
-    - /v1/loan-applications/:id/officer
-    - /v1/loan-applications/:id/step
+    - /v1/leads/:lead_id/assignment
+    - /v1/leads/:lead_id/credit-info/:credit_info_id
+    - /v1/leads/:lead_id/status
+    - /v1/loan-applications/:application_id/officer
+    - /v1/loan-applications/:application_id/step
+    - /v1/loan-applications/:lead_id/basic-profile
     - /v1/loan-applications/basic-profile
-    - /v1/visit-schedules/:id/status
+    - /v1/visit-schedules/:schedule_id/status
     methods:
     - PATCH
     plugins:
@@ -563,8 +587,8 @@ services:
     - /v1/admin/taxonomy/categories
     - /v1/admin/taxonomy/tags
     - /v1/leads
-    - /v1/leads/:id/comments
-    - /v1/leads/:id/credit-info
+    - /v1/leads/:lead_id/comments
+    - /v1/leads/:lead_id/credit-info
     - /v1/loan-applications
     - /v1/visit-schedules
     methods:
@@ -591,7 +615,7 @@ services:
       tier: farmer-app
       auth: bearer
     uris:
-    - /v1/catalog/saved-products/:productId
+    - /v1/catalog/saved-products/:loan_product
     methods:
     - DELETE
     plugins:
@@ -617,8 +641,8 @@ services:
       auth: bearer
     uris:
     - /v1/applications
-    - /v1/applications/:id
-    - /v1/catalog/banks/:bankId
+    - /v1/applications/:application_id
+    - /v1/catalog/banks/:bank
     - /v1/catalog/facets
     - /v1/catalog/products
     - /v1/catalog/saved-products
@@ -647,7 +671,7 @@ services:
       tier: farmer-app
       auth: bearer
     uris:
-    - /v1/applications/:id
+    - /v1/applications/:application_id
     methods:
     - PATCH
     plugins:
@@ -673,7 +697,7 @@ services:
       auth: bearer
     uris:
     - /v1/applications
-    - /v1/applications/:id/submit
+    - /v1/applications/:application_id/submit
     methods:
     - POST
     plugins:
@@ -698,7 +722,7 @@ services:
       tier: farmer-app
       auth: bearer
     uris:
-    - /v1/catalog/saved-products/:productId
+    - /v1/catalog/saved-products/:loan_product
     methods:
     - PUT
     plugins:
@@ -791,7 +815,7 @@ services:
     uris:
     - /v1/banks/me/kyc-documents
     - /v1/images
-    - /v1/loan-applications/:id/documents
+    - /v1/loan-applications/:application_id/documents
     methods:
     - POST
     plugins:

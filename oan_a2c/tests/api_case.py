@@ -1,6 +1,6 @@
 """Base class for tests that call the REST API the way the gateway does.
 
-Requests go through the JWT middleware and `dispatch_rest_request`, so routing,
+Requests go through the JWT middleware and `dispatch_request`, so routing,
 auth and the response envelope are covered, not just the endpoint function.
 Inheriting `IntegrationTestCase` rolls the database back after the class; a test
 that needs to cross a commit should not use this base.
@@ -10,10 +10,10 @@ import json
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from oan_auth_service.testing import api_request
+from oan_auth_service.testing import api_request, dispatch_request
 from oan_auth_service.tests.utils import configured_keys
 
-from oan_a2c.api.router import dispatch_rest_request, ensure_routes_registered
+from oan_a2c.api.router import ensure_routes_registered
 
 
 def set_column(doctype, column, value, **where):
@@ -40,7 +40,7 @@ class ApiTestCase(IntegrationTestCase):
 		ensure_routes_registered()
 		# Keys are set here, not in setUp: subclasses define their own setUp.
 		with configured_keys():
-			response = api_request(dispatch_rest_request, method, path, **kwargs)
+			response = api_request(dispatch_request, method, path, **kwargs)
 		return response.status_code, json.loads(response.get_data(as_text=True))
 
 	def make_user(self, email: str, roles: list[str]) -> str:

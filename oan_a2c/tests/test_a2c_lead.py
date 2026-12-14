@@ -680,7 +680,7 @@ class TestLeadCreationAPI(unittest.TestCase):
 		# Attempting to create a duplicate active lead
 		r2 = create_lead(phone_number=self.TEST_PHONE, first_name="Second", last_name="Last")
 		self.assertEqual(r2["status"], "error")
-		self.assertEqual(r2["code"], "VALIDATION_ERROR")
+		self.assertEqual(r2["code"], "DUPLICATE_ENTRY")
 
 
 class TestVisitScheduleAPI(unittest.TestCase):
