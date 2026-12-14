@@ -31,9 +31,13 @@ def _with_child_tables(register):
 
 	Crop and livestock scopes such as farm, cluster or animal details arrive as tables under the
 	register, not in its attributes, so they would be lost if only the attributes were read.
-	Each row keeps the registry's `record_status`, its own `record_id` and its parent's
-	`parent_record_id`, so a deleted row is recognisable and a crop production or vaccination
-	row can be traced back to its farm or animal.
+	The key follows the aggregation layer's own scope naming and is derived from the payload, so a
+	new table needs no code change here.
+
+	Each row keeps the registry's `record_status` so a deleted row is not shown as active. The
+	parent link (`internalRecordId` / `linkInternalRecordId`) is deliberately not carried over: the
+	registry view shows every table flat, with no navigation between rows, and this legacy path is
+	temporary, so the link would be unused data.
 	"""
 	attrs = dict(register.get("attributes") or {})
 	stack = list(register.get("tables") or [])
@@ -50,13 +54,8 @@ def _with_child_tables(register):
 			elif not isinstance(rows, list):
 				rows = []
 			row = dict(table["attributes"])
-			for source, target in (
-				("recordStatus", "record_status"),
-				("internalRecordId", "record_id"),
-				("linkInternalRecordId", "parent_record_id"),
-			):
-				if table.get(source):
-					row[target] = table[source]
+			if table.get("recordStatus"):
+				row["record_status"] = table["recordStatus"]
 			attrs[key] = [*rows, row]
 		stack.extend(table.get("tables") or [])
 	return attrs
