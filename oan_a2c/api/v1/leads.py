@@ -25,6 +25,7 @@ from oan_auth_service.api.utils import (
 )
 from pydantic import BaseModel, Field, model_validator
 
+from oan_a2c.a2c_marketplace.permissions import is_platform_admin
 from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
 from oan_a2c.api.utils import apply_status_transition
 
@@ -815,7 +816,9 @@ def update_lead_status(**kwargs):
 @api_doc(summary="List assignable agents", tags=["CRM - Leads & Field Ops"])
 def get_assignable_users(**kwargs):
 	"""
-	Retrieves potential lead assignees: active Users having the 'Development Agent' role.
+	Retrieves potential lead assignees.
+	- Platform admins see active Users having the 'A2C Development Agent' role.
+	- Non-admin users can only self-assign, so they only see themselves.
 	Optionally filters by search_query (full_name, name, or email) and supports pagination.
 	"""
 	frappe.has_permission("A2C Lead", "read", throw=True)
@@ -824,24 +827,19 @@ def get_assignable_users(**kwargs):
 	start_idx = kwargs.get("start") or 0
 	page_len = kwargs.get("page_length") or 20
 
-	# Fetch Users holding write (non-admin) permission on A2C Lead.
-	# ignore_permissions=True is required here because standard users (like Bank Agent)
-	# do not have permission to read/query the Has Role doctype.
-	assignable_roles = [
-		p.role
-		for p in frappe.get_meta("A2C Lead").permissions
-		if not p.permlevel and p.write and not p.delete
-	]
-	role_users = (
-		frappe.get_list(
+	if is_platform_admin(frappe.session.user):
+		# Fetch Users linked to the 'A2C Development Agent' role.
+		# ignore_permissions=True is required here because standard users (like Bank Agent)
+		# do not have permission to read/query the Has Role doctype.
+		role_users = frappe.get_list(
 			"Has Role",
-			filters={"role": ["in", assignable_roles]},
+			filters={"role": DEVELOPMENT_AGENT_ROLE},
 			pluck="parent",
 			ignore_permissions=True,
 		)
-		if assignable_roles
-		else []
-	)
+	else:
+		# Non-admin agents can only self-assign unassigned leads.
+		role_users = [frappe.session.user]
 
 	if not role_users:
 		return success_response(
