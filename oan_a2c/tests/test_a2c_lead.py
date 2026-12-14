@@ -1323,3 +1323,171 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 		# Clean up
 		frappe.delete_doc("A2C Lead", lead_id, ignore_permissions=True, force=True)
 		frappe.db.commit()
+
+
+class TestLeadAssignmentPermissions(unittest.TestCase):
+	"""Lead assignment & ownership: platform admins can assign/reassign anyone; Development Agents can only self-assign once."""
+
+	TEST_PHONES = (
+		"+251977110001",
+		"+251977110002",
+		"+251977110003",
+		"+251977110004",
+		"+251977110005",
+	)
+	TEST_USERS = (
+		"lead_mgr_perm@test.com",
+		"lead_self_perm@test.com",
+		"lead_other_perm@test.com",
+	)
+
+	@classmethod
+	def setUpClass(cls):
+		frappe.set_user("Administrator")
+		cls.admin_user = cls._ensure_user("lead_mgr_perm@test.com", "A2C Administrator")
+		cls.self_agent = cls._ensure_user("lead_self_perm@test.com", "A2C Development Agent")
+		cls.other_agent = cls._ensure_user("lead_other_perm@test.com", "A2C Development Agent")
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		for phone in cls.TEST_PHONES:
+			for lead_name in frappe.get_all("A2C Lead", filters={"phone_number": phone}, pluck="name"):
+				for evt in frappe.get_all("A2C Lead Audit Event", filters={"lead": lead_name}, pluck="name"):
+					frappe.delete_doc("A2C Lead Audit Event", evt, ignore_permissions=True, force=True)
+				frappe.delete_doc("A2C Lead", lead_name, ignore_permissions=True, force=True)
+		for email in cls.TEST_USERS:
+			if frappe.db.exists("User", email):
+				frappe.delete_doc("User", email, ignore_permissions=True, force=True)
+		frappe.clear_cache(doctype="A2C Lead")
+
+	@classmethod
+	def _ensure_user(cls, email, role):
+		if not frappe.db.exists("User", email):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": email,
+					"first_name": email.split("@")[0],
+					"send_welcome_email": 0,
+				}
+			).insert(ignore_permissions=True)
+		user = frappe.get_doc("User", email)
+		if role not in [r.role for r in user.roles]:
+			user.add_roles(role)
+		return email
+
+	def _make_lead(self, phone, assigned_to=None):
+		frappe.set_user("Administrator")
+		for existing in frappe.get_all("A2C Lead", filters={"phone_number": phone}, pluck="name"):
+			frappe.delete_doc("A2C Lead", existing, ignore_permissions=True, force=True)
+		doc = frappe.get_doc(
+			{
+				"doctype": "A2C Lead",
+				"first_name": "Perm",
+				"last_name": "Lead",
+				"phone_number": phone,
+				"lead_source": "Missed Call",
+				"status": "Active",
+				"assigned_to": assigned_to,
+			}
+		).insert(ignore_permissions=True)
+		return doc.name
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	def test_agent_can_claim_unassigned_lead_once_only(self):
+		from oan_a2c.api.v1.leads import assign_lead
+
+		lead_id = self._make_lead("+251977110001")
+		frappe.set_user(self.self_agent)
+
+		# Cannot assign an unassigned lead to someone else.
+		res_other = assign_lead(lead_id=lead_id, assigned_to=self.other_agent)
+		self.assertEqual(res_other["status"], "error")
+		self.assertEqual(res_other["code"], "PERMISSION_DENIED")
+
+		# Can assign an unassigned lead to themselves.
+		res_self = assign_lead(lead_id=lead_id, assigned_to=self.self_agent)
+		self.assertEqual(res_self["status"], "success")
+		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "assigned_to"), self.self_agent)
+
+		# Once assigned, cannot reassign to someone else.
+		res_reassign = assign_lead(lead_id=lead_id, assigned_to=self.other_agent)
+		self.assertEqual(res_reassign["status"], "error")
+		self.assertEqual(res_reassign["code"], "PERMISSION_DENIED")
+
+	def test_agent_cannot_insert_lead_assigned_to_another_agent(self):
+		frappe.set_user(self.self_agent)
+		doc = frappe.get_doc(
+			{
+				"doctype": "A2C Lead",
+				"first_name": "Perm",
+				"last_name": "Insert",
+				"phone_number": "+251977110004",
+				"lead_source": "Missed Call",
+				"status": "Active",
+				"assigned_to": self.other_agent,
+			}
+		)
+		with self.assertRaises(frappe.PermissionError):
+			doc.insert()
+
+		# Inserting unassigned or self-assigned is allowed.
+		doc_self = frappe.get_doc(
+			{
+				"doctype": "A2C Lead",
+				"first_name": "Perm",
+				"last_name": "SelfInsert",
+				"phone_number": "+251977110005",
+				"lead_source": "Missed Call",
+				"status": "Active",
+				"assigned_to": self.self_agent,
+			}
+		).insert()
+		self.assertEqual(doc_self.assigned_to, self.self_agent)
+
+	def test_agent_cannot_edit_another_agents_lead_but_can_edit_own(self):
+		lead_id = self._make_lead("+251977110002", assigned_to=self.other_agent)
+		doc = frappe.get_doc("A2C Lead", lead_id)
+
+		frappe.set_user(self.self_agent)
+		self.assertFalse(frappe.has_permission("A2C Lead", "write", doc=doc))
+
+		frappe.set_user(self.other_agent)
+		self.assertTrue(frappe.has_permission("A2C Lead", "write", doc=doc))
+		doc.first_name = "Updated"
+		doc.save()
+		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "first_name"), "Updated")
+
+	def test_admin_can_assign_edit_and_reassign_any_lead(self):
+		from oan_a2c.api.v1.leads import assign_lead
+
+		lead_id = self._make_lead("+251977110003")
+		frappe.set_user(self.admin_user)
+
+		res1 = assign_lead(lead_id=lead_id, assigned_to=self.self_agent)
+		self.assertEqual(res1["status"], "success")
+
+		doc = frappe.get_doc("A2C Lead", lead_id)
+		self.assertTrue(frappe.has_permission("A2C Lead", "write", doc=doc))
+
+		res2 = assign_lead(lead_id=lead_id, assigned_to=self.other_agent)
+		self.assertEqual(res2["status"], "success")
+		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "assigned_to"), self.other_agent)
+
+	def test_get_assignable_users_admin_vs_agent(self):
+		from oan_a2c.api.v1.leads import get_assignable_users
+
+		frappe.set_user(self.admin_user)
+		admin_res = get_assignable_users(page_length=100)
+		self.assertEqual(admin_res["status"], "success")
+		admin_emails = {u["email"] for u in admin_res["data"]}
+		self.assertIn(self.self_agent, admin_emails)
+		self.assertIn(self.other_agent, admin_emails)
+
+		frappe.set_user(self.self_agent)
+		agent_res = get_assignable_users(page_length=100)
+		self.assertEqual(agent_res["status"], "success")
+		self.assertEqual([u["email"] for u in agent_res["data"]], [self.self_agent])

@@ -598,3 +598,22 @@ def farmer_own_consent_doc(doc, ptype=None, user=None):
 	if not is_farmer(user):
 		return True
 	return doc.owner == user
+
+
+def lead_has_permission(doc, ptype=None, user=None):
+	"""Gate A2C Lead writes by platform-admin status.
+
+	- Platform admins (`A2C Administrator`, `System Manager`, `Administrator`) can
+	  edit any lead and assign/reassign anyone.
+	- Non-admin roles with `write` on A2C Lead (e.g. `A2C Development Agent`) can
+	  only edit unassigned leads or leads assigned to themselves (and
+	  `A2CLead.before_save` blocks reassignment).
+	"""
+	if ptype != "write":
+		return True
+	if not user:
+		user = frappe.session.user
+	if is_platform_admin(user):
+		return True
+	assigned_to = doc.get("assigned_to") if doc else None
+	return not assigned_to or assigned_to == user

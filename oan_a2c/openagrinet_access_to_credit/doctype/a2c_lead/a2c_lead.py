@@ -2,6 +2,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from oan_a2c.a2c_marketplace.permissions import is_platform_admin
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
 	CONSENT_WITH_DATA,
 )
@@ -33,6 +34,24 @@ class A2CLead(Document):
 			# Verified lead), so the prerequisites are enforced once, up front.
 			if self.status == "Verified" and db_status != "Verified":
 				self._enforce_verification_prerequisites()
+		if not self.flags.ignore_permissions and not is_platform_admin(frappe.session.user):
+			if self.is_new():
+				if self.assigned_to and self.assigned_to != frappe.session.user:
+					frappe.throw(
+						_("You can only assign unassigned leads to yourself."),
+						frappe.PermissionError,
+					)
+			elif self.has_value_changed("assigned_to"):
+				if self.get_db_value("assigned_to"):
+					frappe.throw(
+						_("Lead is already assigned and cannot be reassigned."),
+						frappe.PermissionError,
+					)
+				if self.assigned_to != frappe.session.user:
+					frappe.throw(
+						_("You can only assign unassigned leads to yourself."),
+						frappe.PermissionError,
+					)
 		self._enforce_phone_uniqueness()
 		self._enforce_external_id_uniqueness()
 
