@@ -1360,7 +1360,6 @@ class TestLeadAssignmentPermissions(unittest.TestCase):
 			if frappe.db.exists("User", email):
 				frappe.delete_doc("User", email, ignore_permissions=True, force=True)
 		frappe.clear_cache(doctype="A2C Lead")
-		frappe.db.commit()
 
 	@classmethod
 	def _ensure_user(cls, email, role):
