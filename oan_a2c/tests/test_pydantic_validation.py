@@ -60,7 +60,7 @@ class TestPydanticValidation(unittest.TestCase):
 		self.assertEqual(res.get("code"), "VALIDATION_ERROR")
 		self.assertEqual(frappe.response.get("http_status_code"), 400)
 		self.assertIn("name", res.get("details", {}))
-		self.assertIn("String should have at least 3 characters", res["details"]["name"])
+		self.assertIn("at least 3", res["details"]["name"])
 
 	def test_validation_failure_underage(self):
 		res = dummy_endpoint(name="Alice", age=17)
@@ -69,7 +69,7 @@ class TestPydanticValidation(unittest.TestCase):
 		self.assertEqual(res.get("code"), "VALIDATION_ERROR")
 		self.assertEqual(frappe.response.get("http_status_code"), 400)
 		self.assertIn("age", res.get("details", {}))
-		self.assertIn("Input should be greater than or equal to 18", res["details"]["age"])
+		self.assertIn("at least 18", res["details"]["age"])
 
 	def test_validation_missing_required_fields(self):
 		# Missing name and age
@@ -169,7 +169,8 @@ class TestPydanticValidation(unittest.TestCase):
 		self.assertIn("first_name", str(ctx.exception))
 
 	def test_create_lead_schema_phone_validation_error_clean(self):
-		from oan_a2c.api.utils import validate_request
+		from oan_auth_service.api.utils import validate_request
+
 		from oan_a2c.api.v1.leads import CreateLeadSchema
 
 		@validate_request(CreateLeadSchema)

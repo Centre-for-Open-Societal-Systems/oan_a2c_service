@@ -293,7 +293,7 @@ class TestBankDocTypeRules(unittest.TestCase):
 				with self.assertRaises(frappe.ValidationError) as ctx:
 					_bank_doc(**{field: value}).insert(ignore_permissions=True)
 				# Keyed by field, so an API caller gets it under the right input.
-				self.assertEqual(ctx.exception.errors, {field: message})
+				self.assertEqual(ctx.exception.details, {field: message})
 
 	def test_edit_is_checked_and_saved_trimmed(self):
 		doc = _bank_doc().insert(ignore_permissions=True)
