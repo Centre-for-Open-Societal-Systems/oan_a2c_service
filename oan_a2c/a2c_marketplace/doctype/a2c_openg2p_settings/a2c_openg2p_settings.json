@@ -14,6 +14,8 @@
     "composite_partner_id",
     "agent_api_url",
     "farmer_register_id",
+    "da_registry_api_url",
+    "da_register_id",
     "verify_ssl",
     "partner_section",
     "partner_realm",
@@ -97,6 +99,20 @@
       "fieldname": "farmer_register_id",
       "fieldtype": "Data",
       "label": "Farmer Register ID"
+    },
+    {
+      "description": "DA Registry staff API base URL, used to read the signed-in Development Agent's kebele (POST /register-data/search_in_a_register) for the out-of-kebele warning on the farmer search. Leave empty to turn the warning off.",
+      "fieldname": "da_registry_api_url",
+      "fieldtype": "Data",
+      "options": "URL",
+      "label": "DA Registry Staff API URL"
+    },
+    {
+      "default": "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90",
+      "description": "Id of the DA register in the DA registry, searched for the Development Agent's kebele.",
+      "fieldname": "da_register_id",
+      "fieldtype": "Data",
+      "label": "DA Register ID"
     },
     {
       "default": "1",
@@ -234,7 +250,7 @@
   ],
   "issingle": 1,
   "links": [],
-  "modified": "2026-11-07 12:00:00.000000",
+  "modified": "2026-12-14 17:30:00.000000",
   "modified_by": "Administrator",
   "module": "A2C Marketplace",
   "name": "A2C OpenG2P Settings",

@@ -26,7 +26,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	is_same_fayda_id,
 	refuse_not_own_fayda_id,
 )
-from oan_a2c.a2c_marketplace.roles import FARMER_ROLE
+from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE, FARMER_ROLE
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_lead.a2c_lead import A2CLead
 
@@ -170,6 +170,33 @@ def _refuse_rejected_lead(lead_id):
 		frappe.throw(_(LEAD_REJECTED_MESSAGE), frappe.ValidationError)
 
 
+def _norm(name) -> str:
+	return " ".join(str(name or "").casefold().split())
+
+
+def _location_warning(farmer_location, agent_location) -> dict | None:
+	"""A notice when the farmer lives outside the agent's kebele, else None.
+
+	Only a warning: assignments in the registry can lag the field, so the agent is never
+	blocked. Kebele names repeat across woredas, so the woreda is compared too. Nothing is
+	said when either side lacks a name to compare.
+	"""
+	farmer_kebele = _norm(farmer_location.get("kebele_name"))
+	agent_kebele = _norm(agent_location.get("kebele_name"))
+	if not (farmer_kebele and agent_kebele):
+		return None
+	farmer_woreda = _norm(farmer_location.get("woreda_name"))
+	agent_woreda = _norm(agent_location.get("woreda_name"))
+	same_woreda = not (farmer_woreda and agent_woreda) or farmer_woreda == agent_woreda
+	if farmer_kebele == agent_kebele and same_woreda:
+		return None
+	return {
+		"message": _("This farmer is registered in a different kebele from yours. You can still continue."),
+		"farmer_location": farmer_location,
+		"agent_location": agent_location,
+	}
+
+
 def _lookup_own_record(fayda_id) -> dict:
 	"""Registry lookup for a farmer searching for themselves (A2C-563).
 
@@ -217,8 +244,15 @@ def search_farmer(**kwargs):
 	else:
 		farmer = OpenG2PClient().lookup_beneficiary(fayda_id)
 
+	location_warning = None
+	if DEVELOPMENT_AGENT_ROLE in frappe.get_roles():
+		da_id = frappe.db.get_value("User", frappe.session.user, "da_registry_id")
+		agent_location = OpenG2PClient().lookup_agent_location(da_id)
+		location_warning = _location_warning(farmer.get("location") or {}, agent_location)
+
 	return success_response(
 		data={
+			"location_warning": location_warning,
 			"farmer": {
 				"id": farmer["internal_record_id"],
 				"name": farmer.get("record_name"),
@@ -229,7 +263,8 @@ def search_farmer(**kwargs):
 				"register_id": farmer.get("register_id"),
 				"eligible": farmer.get("eligible"),
 				"reason": farmer.get("reason"),
-			}
+				"location": farmer.get("location") or {},
+			},
 		},
 		message="Farmer found successfully.",
 	)

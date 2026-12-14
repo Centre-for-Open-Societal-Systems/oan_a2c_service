@@ -95,6 +95,44 @@ class DriftWarnModel(BaseModel):
 
 # The Farmer register's id in the farmer registry (g2p_register_definitions); overridable in settings.
 FARMER_REGISTER_ID = "a1a4d25a-1cd4-4356-abac-985a0b3c6bcd"
+# The DA register's id in the DA registry; overridable in settings.
+DA_REGISTER_ID = "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90"
+# Place names both registers return in a search hit's display_fields.
+LOCATION_FIELDS = ("region_name", "woreda_name", "kebele_name")
+
+
+def _display_value(hit, field_name):
+	return next(
+		(f.get("value") for f in hit.get("display_fields") or [] if f.get("field_name") == field_name),
+		None,
+	)
+
+
+def _search_envelope(register_id, search_text) -> dict:
+	return {
+		"request_header": {
+			"request_id": str(uuid.uuid4()),
+			"request_timestamp": now_datetime().isoformat(),
+			"sender_app_mnemonic": "oan_a2c",
+			"sender_app_url": frappe.utils.get_url(),
+		},
+		"request_body": {
+			"pagination_request": {"current_page": 1, "page_size": 10, "search_text": search_text},
+			"request_payload": {"register_id": register_id},
+		},
+	}
+
+
+def _csrf_headers() -> dict:
+	"""iam_core's CsrfMiddleware wants the double-submit pair on every POST, even with a bearer
+	token: the same random value as X-CSRF-Token cookie and header."""
+	csrf = frappe.generate_hash(length=32)
+	return {"X-CSRF-Token": csrf, "Cookie": f"X-CSRF-Token={csrf}"}
+
+
+def _location(hit) -> dict:
+	"""Region, woreda and kebele names from a search hit; a name the register does not return is None."""
+	return {f: _display_value(hit, f) for f in LOCATION_FIELDS}
 
 
 def _mask_phone(value) -> str | None:
@@ -125,6 +163,8 @@ class AgentLookupResult(DriftWarnModel):
 	phone: str | None = None
 	# A presigned storage URL; it stops working an hour after the registry issued it.
 	image_url: str | None = None
+	# Where the farmer lives: region_name, woreda_name, kebele_name.
+	location: dict[str, str | None] = {}
 
 
 class SubjectId(DriftWarnModel):
@@ -431,30 +471,13 @@ class OpenG2PClient:
 			return cached
 
 		wanted = _fayda_digits(national_id)
-		envelope = {
-			"request_header": {
-				"request_id": str(uuid.uuid4()),
-				"request_timestamp": now_datetime().isoformat(),
-				"sender_app_mnemonic": "oan_a2c",
-				"sender_app_url": frappe.utils.get_url(),
-			},
-			"request_body": {
-				# The registry's search text indexes the bare foundational (Fayda) number, so a "FAN-" prefix is dropped.
-				"pagination_request": {"current_page": 1, "page_size": 10, "search_text": wanted},
-				"request_payload": {
-					"register_id": self.settings.get("farmer_register_id") or FARMER_REGISTER_ID
-				},
-			},
-		}
-		# iam_core's CsrfMiddleware wants the double-submit pair on every POST, even
-		# with a bearer token: the same random value as X-CSRF-Token cookie and header.
-		csrf = frappe.generate_hash(length=32)
 		body = self._request(
 			"POST",
 			f"{self.settings.agent_api_url}/register-data/search_in_a_register",
 			token=token,
-			json=envelope,
-			headers={"X-CSRF-Token": csrf, "Cookie": f"X-CSRF-Token={csrf}"},
+			# The registry's search text indexes the bare foundational (Fayda) number, so a "FAN-" prefix is dropped.
+			json=_search_envelope(self.settings.get("farmer_register_id") or FARMER_REGISTER_ID, wanted),
+			headers=_csrf_headers(),
 		)
 
 		header = body.get("response_header") or {}
@@ -474,26 +497,64 @@ class OpenG2PClient:
 			frappe.throw(
 				_("Farmer with Fayda ID '{0}' not found.").format(national_id), frappe.DoesNotExistError
 			)
-		phone = next(
-			(
-				f.get("value")
-				for f in match.get("display_fields") or []
-				if f.get("field_name") == "primary_phone_number"
-			),
-			None,
-		)
 		payload = {
 			"internal_record_id": match.get("internal_record_id"),
 			"register_id": self.settings.get("farmer_register_id") or FARMER_REGISTER_ID,
 			"record_name": match.get("record_name"),
-			"phone": _mask_phone(phone),
+			"phone": _mask_phone(_display_value(match, "primary_phone_number")),
 			"image_url": match.get("record_image_url"),
+			"location": _location(match),
 		}
 
 		farmer = self._parse(AgentLookupResult, payload, "lookup_beneficiary").model_dump()
 		# Shorter than the picture link's own hour, so a cached hit never hands out a dead link.
 		frappe.cache().set_value(cache_key, farmer, expires_in_sec=1800)
 		return farmer
+
+	def lookup_agent_location(self, da_id) -> dict:
+		"""The Development Agent's work place in the DA registry (region_name, woreda_name, kebele_name).
+
+		Feeds a warning only, so it never raises and never holds up the farmer search: one try
+		with a short timeout, outside `_request`'s retries and circuit breaker, and {} on any
+		failure. Cached for an hour, so a reassignment in the registry shows up the same day.
+		"""
+		base_url = self.settings.get("da_registry_api_url")
+		auth_header = frappe.get_request_header("Authorization") or ""
+		token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+		if not (base_url and da_id and token):
+			return {}
+
+		cache_key = f"da_location:{da_id}"
+		cached = frappe.cache().get_value(cache_key)
+		if cached is not None:
+			return cached
+
+		location = {}
+		try:
+			response = self.session.post(
+				f"{base_url}/register-data/search_in_a_register",
+				json=_search_envelope(self.settings.get("da_register_id") or DA_REGISTER_ID, da_id),
+				headers={"Authorization": f"Bearer {token}", **_csrf_headers()},
+				timeout=(3, 5),
+			)
+			response.raise_for_status()
+			body = response.json()
+			header = body.get("response_header") or {}
+			if str(header.get("response_status", "")).upper() == "ERROR":
+				raise ValueError(header.get("response_error_message") or header.get("response_error_code"))
+			# search_text also matches names and phones, so only this DA-ID counts.
+			hits = (body.get("response_body") or {}).get("response_payload") or []
+			match = next((h for h in hits if h.get("functional_record_id") == da_id), None)
+			if match:
+				location = _location(match)
+		except Exception as e:
+			frappe.log_error(
+				f"DA registry lookup for {da_id} failed: {e!s}", "OpenG2P Error", defer_insert=True
+			)
+
+		# A miss is retried after five minutes rather than an hour.
+		frappe.cache().set_value(cache_key, location, expires_in_sec=3600 if location else 300)
+		return location
 
 	# -------------------------------------------------------------------------
 	# Consent Manager — OTP consent
