@@ -31,6 +31,9 @@ def _with_child_tables(register):
 
 	Crop and livestock scopes such as farm, cluster or animal details arrive as tables under the
 	register, not in its attributes, so they would be lost if only the attributes were read.
+	Each row keeps the registry's `record_status`, its own `record_id` and its parent's
+	`parent_record_id`, so a deleted row is recognisable and a crop production or vaccination
+	row can be traced back to its farm or animal.
 	"""
 	attrs = dict(register.get("attributes") or {})
 	stack = list(register.get("tables") or [])
@@ -40,7 +43,21 @@ def _with_child_tables(register):
 			continue
 		mnemonic = table.get("tableMnemonic")
 		if mnemonic and table.get("attributes"):
-			attrs.setdefault(f"{str(mnemonic).lower()}_details", []).append(table["attributes"])
+			key = f"{str(mnemonic).lower()}_details"
+			rows = attrs.get(key)
+			if isinstance(rows, dict):
+				rows = [rows]
+			elif not isinstance(rows, list):
+				rows = []
+			row = dict(table["attributes"])
+			for source, target in (
+				("recordStatus", "record_status"),
+				("internalRecordId", "record_id"),
+				("linkInternalRecordId", "parent_record_id"),
+			):
+				if table.get(source):
+					row[target] = table[source]
+			attrs[key] = [*rows, row]
 		stack.extend(table.get("tables") or [])
 	return attrs
 
