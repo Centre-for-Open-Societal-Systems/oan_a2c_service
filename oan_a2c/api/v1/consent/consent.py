@@ -26,7 +26,6 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	is_same_fayda_id,
 	refuse_not_own_fayda_id,
 )
-from oan_a2c.a2c_marketplace.roles import FARMER_ROLE
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_lead.a2c_lead import A2CLead
 
@@ -239,7 +238,7 @@ def search_farmer(**kwargs):
 		if not frappe.has_permission("A2C Consent Request", "create"):
 			frappe.throw(_("Not permitted to search farmer profile"), frappe.PermissionError)
 
-	if not lead_id and FARMER_ROLE in frappe.get_roles():
+	if not lead_id and _acts_for_self():
 		farmer = _lookup_own_record(fayda_id)
 	else:
 		farmer = OpenG2PClient().lookup_beneficiary(fayda_id)
