@@ -670,7 +670,7 @@ def _decode_evidence(filename: str, content_base64: str) -> tuple[bytes, str]:
 	b64_data += "=" * (-len(b64_data) % 4)
 	try:
 		file_content = base64.b64decode(b64_data, validate=True)
-	except (binascii.Error, ValueError):
+	except binascii.Error, ValueError:
 		frappe.throw(_("Invalid base64 content."), frappe.ValidationError)
 
 	if len(file_content) > 10 * 1024 * 1024:
@@ -875,7 +875,7 @@ def submit_consent(**kwargs):
 		# The consent stays granted upstream and the request stays Approved with no
 		# data_fetched_at, so calling submit_consent again simply re-fetches the data.
 		frappe.db.rollback(save_point="before_submit")
-		frappe.log_error(frappe.get_traceback(), f"Consent submission failed: {e!s}")
+		frappe.log_error(frappe.get_traceback(), f"Consent submission failed: {e!s}", defer_insert=True)
 		raise e
 
 	return success_response(

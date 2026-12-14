@@ -5490,11 +5490,8 @@ components:
           type: string
           minLength: 1
           maxLength: 140
-        bank:
-          type: string
       required:
       - lead_id
-      - bank
       description: Converts a qualified lead into a bank-scoped loan application.
     UpdateBasicProfileRequest:
       type: object
