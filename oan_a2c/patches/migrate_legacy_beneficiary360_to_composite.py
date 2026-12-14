@@ -26,6 +26,25 @@ def _tables_by_mnemonic(register, mnemonic):
 			stack.extend(table.get("tables") or [])
 
 
+def _with_child_tables(register):
+	"""A register's attributes plus every child table, keyed `<mnemonic>_details` (`FARM` -> `farm_details`).
+
+	Crop and livestock scopes such as farm, cluster or animal details arrive as tables under the
+	register, not in its attributes, so they would be lost if only the attributes were read.
+	"""
+	attrs = dict(register.get("attributes") or {})
+	stack = list(register.get("tables") or [])
+	while stack:
+		table = stack.pop(0)
+		if not isinstance(table, dict):
+			continue
+		mnemonic = table.get("tableMnemonic")
+		if mnemonic and table.get("attributes"):
+			attrs.setdefault(f"{str(mnemonic).lower()}_details", []).append(table["attributes"])
+		stack.extend(table.get("tables") or [])
+	return attrs
+
+
 def _convert_legacy_to_composite(legacy: dict) -> dict | None:
 	"""Convert a legacy beneficiary360 dict into the composite `message` dict, or None if not legacy."""
 	if "data" in legacy and "sources" in legacy:
@@ -78,7 +97,7 @@ def _convert_legacy_to_composite(legacy: dict) -> dict | None:
 			farmer_record = attrs
 		elif code == "CROPSOWN_REGISTRY":
 			for reg in registers:
-				attrs = reg.get("attributes") or {}
+				attrs = _with_child_tables(reg)
 				if attrs:
 					crop_records.append(attrs)
 				if not crop_farmer_id:
@@ -87,7 +106,7 @@ def _convert_legacy_to_composite(legacy: dict) -> dict | None:
 					)
 		elif code == "LIVESTOCK_REGISTRY":
 			for reg in registers:
-				attrs = reg.get("attributes") or {}
+				attrs = _with_child_tables(reg)
 				if attrs:
 					livestock_records.append(attrs)
 
