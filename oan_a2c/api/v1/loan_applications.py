@@ -35,7 +35,7 @@ from oan_a2c.api.utils import (
 	to_tz_aware_iso,
 	validate_request,
 )
-from oan_a2c.api.v1.consent.bene360 import extract_uin
+from oan_a2c.api.v1.consent.bene360 import extract_identifier
 from oan_a2c.api.v1.consent.registry_view import build_registry_view
 
 
@@ -289,7 +289,7 @@ def _farmer_data_for_caller(raw_data, *fayda_ids) -> tuple:
 	the record's own UIN is added to them.
 	"""
 	if raw_data and hides_fayda_id():
-		raw_data = redact_fayda_ids(raw_data, [*fayda_ids, extract_uin(raw_data)])
+		raw_data = redact_fayda_ids(raw_data, [*fayda_ids, extract_identifier(raw_data, "UIN")])
 	return raw_data or {}, build_registry_view(raw_data)
 
 

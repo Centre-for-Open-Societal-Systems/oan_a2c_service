@@ -12,7 +12,6 @@ import frappe
 
 from oan_a2c.a2c_marketplace.farmer_identity import (
 	FAYDA_MASK,
-	fayda_id_for_caller,
 	hides_fayda_id,
 	mask_fayda_id,
 	redact_fayda_ids,
@@ -228,11 +227,6 @@ class TestFaydaIdMaskedForDevelopmentAgent(ApiTestCase):
 		self.assertTrue(hides_fayda_id(self.dev_agent))
 		for user in (self.bank_admin, self.bank_agent, self.farmer, "Administrator"):
 			self.assertFalse(hides_fayda_id(user), user)
-
-		frappe.set_user(self.dev_agent)
-		self.assertEqual(fayda_id_for_caller(self.fayda), self.masked)
-		frappe.set_user(self.bank_admin)
-		self.assertEqual(fayda_id_for_caller(self.fayda), self.fayda)
 
 	# ── Development Agent ──────────────────────────────────────────────────────
 

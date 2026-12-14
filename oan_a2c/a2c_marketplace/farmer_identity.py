@@ -148,11 +148,6 @@ def hides_fayda_id(user=None) -> bool:
 	return is_development_agent(user or frappe.session.user)
 
 
-def fayda_id_for_caller(value, user=None):
-	"""`value` as the caller may see it: masked for a Development Agent."""
-	return mask_fayda_id(value) if hides_fayda_id(user) else value
-
-
 def redact_fayda_ids(data, fayda_ids):
 	"""A copy of `data` (any JSON value) with every occurrence of `fayda_ids` masked.
 
