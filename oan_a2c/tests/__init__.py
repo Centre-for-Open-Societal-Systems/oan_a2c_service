@@ -11,6 +11,12 @@ def _install_test_db_guards():
 		return
 	_INSTALLED = True
 
+	# Frappe refuses to create more than 60 Users an hour. The savepoints below keep every test's
+	# users, so a full run would hit that and fail setUpClass with "Throttled".
+	import frappe.core.doctype.user.user as _user
+
+	_user.throttle_user_creation = lambda: None
+
 	# Keep test transactions uncommitted while scoping error-handler rollbacks
 	# (`frappe.db.rollback()`) to the failing endpoint call (or last test commit)
 	# instead of wiping out uncommitted `setUpClass` / `setUp` / test fixtures.
