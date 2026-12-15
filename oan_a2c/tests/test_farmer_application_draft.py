@@ -17,7 +17,6 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 		cls.fayda_a = f"{int(cls.h, 16) % 10**10:010d}"
 		cls.consent_a = cls._approved_consent(cls.farmer_a, cls.fayda_a)
 		frappe.db.set_value("A2C Farmer Profile", cls.profile_a.name, "consent_id", cls.consent_a)
-		frappe.db.commit()
 
 	@classmethod
 	def _approved_consent(cls, owner, fayda_id, data_fetched=True):
