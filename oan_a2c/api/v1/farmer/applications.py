@@ -45,7 +45,8 @@ route = prefixed("/api")
 
 class CreateFarmerApplicationSchema(BaseModel):
 	loan_product: str = Field(..., min_length=1, max_length=140)
-	requested_amount: float = Field(..., ge=1)
+	# Optional so a farmer can save a draft before deciding the amount; submit requires it.
+	requested_amount: float | None = Field(None, ge=1)
 	loan_reason: str | None = Field(None, max_length=2000)
 	consent_request: str | None = Field(None, max_length=140)
 
@@ -54,6 +55,39 @@ class UpdateFarmerApplicationSchema(BaseModel):
 	application_id: str = Field(..., min_length=1, max_length=140)
 	requested_amount: float | None = Field(None, ge=1)
 	loan_reason: str | None = Field(None, max_length=2000)
+	consent_request: str | None = Field(None, max_length=140)
+
+
+def _assert_consent_usable(consent_id, user):
+	"""A consent nominated by the client must be the caller's own, approved, with data fetched.
+
+	A consent id is a claim about identity verification, so it is never taken on the
+	client's word.
+	"""
+	consent = frappe.db.get_value("A2C Consent Request", consent_id, ["status", "owner"], as_dict=True)
+	if not consent:
+		frappe.throw(_("Consent Request not found."), frappe.DoesNotExistError)
+	if consent.owner != user:
+		frappe.throw(_("Consent Request does not belong to you."), frappe.PermissionError)
+	if not has_farmer_data(consent_id):
+		frappe.throw(
+			_("Consent Request is not approved, or the farmer's data has not been fetched under it."),
+			frappe.ValidationError,
+		)
+
+
+def _assert_consent_is_own_fayda_id(consent_id, user):
+	"""A2C-563: the consent has to be for the farmer's own Fayda ID.
+
+	A consent approved by OTP proves the ID belongs to whoever answered it, so a farmer
+	with no recorded ID yet takes the ID of their own approved consent.
+	"""
+	consent_fayda_id, consent_status = frappe.db.get_value(
+		"A2C Consent Request", consent_id, ["farmer_fayda_id", "status"]
+	) or (None, None)
+	if not get_own_fayda_id(user) and consent_status == "Approved" and consent_fayda_id:
+		bind_fayda_id(consent_fayda_id, user)
+	assert_own_fayda_id(consent_fayda_id, user)
 
 
 @route("/v1/applications", methods=("GET",), summary="List the farmer's applications")
@@ -155,6 +189,9 @@ def get_application(**kwargs):
 		"farmer_id": doc.farmer_id,
 		"fayda_id": doc.id_number if doc.id_type == "uid" else None,
 		"consent_id": doc.consent_id,
+		# True when the linked consent is approved with the farmer's data fetched: a
+		# resumed draft can then be submitted without the farmer repeating the OTP.
+		"consent_verified": has_farmer_data(doc.consent_id),
 		"loan_type": _resolve_loan_type(doc),
 		"loan_product": doc.loan_product,
 		"loan_product_name": doc.loan_product_name,
@@ -193,7 +230,11 @@ def get_application(**kwargs):
 @require_farmer
 @require_permission("A2C Loan Application", "write")
 def update_application(**kwargs):
-	"""Allows a farmer to update their Active application."""
+	"""Allows a farmer to update their Active (draft) application.
+
+	`consent_request` re-links the draft to a consent the farmer completed after saving
+	it, for example when the consent the draft was saved with has since expired.
+	"""
 	application_id = kwargs.get("application_id")
 	frappe.has_permission("A2C Loan Application", "write", doc=application_id, throw=True)
 
@@ -202,6 +243,13 @@ def update_application(**kwargs):
 		frappe.throw(_("Only Active applications can be updated."), frappe.ValidationError)
 
 	changed = False
+	consent_id = kwargs.get("consent_request")
+	if consent_id and consent_id != doc.consent_id:
+		user = frappe.session.user
+		_assert_consent_usable(consent_id, user)
+		_assert_consent_is_own_fayda_id(consent_id, user)
+		doc.consent_id = consent_id
+		changed = True
 	if kwargs.get("requested_amount") is not None:
 		doc.requested_amount = kwargs["requested_amount"]
 		doc.loan_amount = kwargs["requested_amount"]
@@ -238,34 +286,21 @@ def create_application(**kwargs):
 	profile = frappe.get_doc("A2C Farmer Profile", profile_name)
 
 	# A caller may nominate the consent they just completed; otherwise fall back to
-	# whichever consent is already bound to the profile. Either way the request is
-	# verified to be this farmer's and approved -- a consent id is a claim about
-	# identity verification, so it can never be taken on the client's word.
+	# whichever consent is already bound to the profile. Either way it is linked to the
+	# draft, so a resumed draft does not send the farmer through the OTP again.
 	consent_id = kwargs.get("consent_request")
 	if consent_id:
-		consent = frappe.db.get_value("A2C Consent Request", consent_id, ["status", "owner"], as_dict=True)
-		if not consent:
-			frappe.throw(_("Consent Request not found."), frappe.DoesNotExistError)
-		if consent.owner != user:
-			frappe.throw(_("Consent Request does not belong to you."), frappe.PermissionError)
-		if not has_farmer_data(consent_id):
-			frappe.throw(
-				_("Consent Request is not approved, or the farmer's data has not been fetched under it."),
-				frappe.ValidationError,
-			)
+		_assert_consent_usable(consent_id, user)
 	else:
 		consent_id = profile.consent_id
 
-	# A2C-563: the consent has to be for the farmer's own Fayda ID. A consent
-	# approved by OTP proves the ID belongs to whoever answered it, so a farmer with
-	# no recorded ID yet takes the ID of their own approved consent.
 	if consent_id:
-		consent_fayda_id, consent_status = frappe.db.get_value(
-			"A2C Consent Request", consent_id, ["farmer_fayda_id", "status"]
-		) or (None, None)
-		if not get_own_fayda_id(user) and consent_status == "Approved" and consent_fayda_id:
-			bind_fayda_id(consent_fayda_id, user)
-		assert_own_fayda_id(consent_fayda_id, user)
+		_assert_consent_is_own_fayda_id(consent_id, user)
+
+	# A draft may be saved before the amount is known. The doctype requires the
+	# amount fields, and 0 is what the list and detail endpoints already report for
+	# "no amount"; submit_application refuses an application still at 0.
+	requested_amount = kwargs.get("requested_amount") or 0
 
 	# Self-service applications carry no lead. A lead is the Development Agent's
 	# CRM record for a farmer they are working, and everything hanging off it --
@@ -281,8 +316,8 @@ def create_application(**kwargs):
 			"farmer_profile": profile.name,
 			"bank": product.bank,
 			"loan_product": product.name,
-			"requested_amount": kwargs["requested_amount"],
-			"loan_amount": kwargs["requested_amount"],
+			"requested_amount": requested_amount,
+			"loan_amount": requested_amount,
 			"loan_reason": kwargs.get("loan_reason"),
 			"consent_id": consent_id,
 			"status": "Active",
@@ -318,6 +353,12 @@ def submit_application(**kwargs):
 	doc = _get_app(application_id)
 	if doc.status != "Active":
 		frappe.throw(_("Only Active applications can be submitted."), frappe.ValidationError)
+	# A draft can be saved without an amount (see create_application); a bank cannot act on one.
+	if flt(doc.requested_amount) <= 0:
+		frappe.throw(
+			_("Enter the requested loan amount before submitting the application."),
+			frappe.ValidationError,
+		)
 
 	from oan_a2c.a2c_marketplace.stages import get_initial_pipeline_stage
 

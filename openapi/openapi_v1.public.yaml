@@ -2227,6 +2227,9 @@ paths:
   /v1/applications:
     post:
       summary: Create a draft application
+      description: Only `loan_product` is required, so a farmer can save a draft at any step and
+        resume it later. The consent passed as `consent_request`, or else the one on the farmer's
+        profile, is linked to the draft.
       tags:
       - Applications (Farmer Self-Service)
       operationId: post_v1_applications
@@ -2334,6 +2337,8 @@ paths:
       - BearerAuth: []
     patch:
       summary: Update a draft application
+      description: Fills in a saved draft. `consent_request` re-links it to a newer approved consent
+        of the farmer's own.
       tags:
       - Applications (Farmer Self-Service)
       operationId: patch_v1_applications_id
@@ -2379,6 +2384,7 @@ paths:
   /v1/applications/{application_id}/submit:
     post:
       summary: Submit an application to the bank
+      description: Refused with 400 while the draft has no `requested_amount`.
       tags:
       - Applications (Farmer Self-Service)
       operationId: post_v1_applications_id_submit
@@ -5823,6 +5829,8 @@ components:
           minimum: 1
           title: Requested Amount
           type: number
+          nullable: true
+          description: Optional while the application is a draft; required before submit.
         loan_reason:
           maxLength: 2000
           type: string
@@ -5833,7 +5841,6 @@ components:
           nullable: true
       required:
       - loan_product
-      - requested_amount
     UpdateApplicationRequest:
       type: object
       properties:
@@ -5845,6 +5852,11 @@ components:
           maxLength: 2000
           type: string
           nullable: true
+        consent_request:
+          maxLength: 140
+          type: string
+          nullable: true
+          description: Links the draft to a consent the farmer completed after saving it.
     CreateLeadRequest:
       type: object
       properties:
@@ -7206,6 +7218,10 @@ components:
         consent_request:
           type: string
           nullable: true
+        consent_verified:
+          type: boolean
+          description: True when the linked consent is approved with the farmer's data fetched,
+            so the draft can be submitted without a new OTP.
         status:
           type: string
           enum:
