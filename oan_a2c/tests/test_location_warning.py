@@ -39,7 +39,11 @@ class TestLocationWarning(IntegrationTestCase):
 	def test_lookup_uses_only_this_das_hit_and_survives_a_registry_failure(self):
 		frappe.cache().delete_keys("da_location")
 		client = OpenG2PClient.__new__(OpenG2PClient)
-		client.settings = frappe._dict(da_registry_api_url="https://da-registry.example")
+		client.settings = frappe._dict(
+			da_registry_api_url="https://da-registry.example",
+			da_register_id="da-reg",
+			location_levels="woreda_name,kebele_name",
+		)
 		client.session = MagicMock()
 		header = "oan_a2c.api.v1.consent.openg2p_client.frappe.get_request_header"
 

@@ -83,6 +83,10 @@ openg2pSettings:
   # The DA registry staff API, read for the signed-in agent's area (out-of-area warning on the farmer
   # search). Empty turns the warning off.
   da_registry_api_url: "https://da-registry.{{ .Values.global.baseDomain }}"
+  da_register_id: "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90"
+  # Admin levels compared for that warning, broadest first; each is a display_fields name that both the
+  # farmer and DA registers return in a search hit. Differs per country.
+  location_levels: "woreda_name,kebele_name"
   # Must equal the partner_id claim of the partner token.
   partner_id: a2c_service
 

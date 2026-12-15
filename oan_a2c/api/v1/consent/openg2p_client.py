@@ -95,11 +95,6 @@ class DriftWarnModel(BaseModel):
 
 # The Farmer register's id in the farmer registry (g2p_register_definitions); overridable in settings.
 FARMER_REGISTER_ID = "a1a4d25a-1cd4-4356-abac-985a0b3c6bcd"
-# The DA register's id in the DA registry; overridable in settings.
-DA_REGISTER_ID = "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90"
-# Admin levels compared for the out-of-area warning, broadest first, as the registers' search
-# hits name them in display_fields; overridable in settings because the hierarchy differs per country.
-LOCATION_LEVELS = "woreda_name,kebele_name"
 
 
 def _display_value(hit, field_name):
@@ -513,8 +508,9 @@ class OpenG2PClient:
 		return farmer
 
 	def location_levels(self) -> list[str]:
-		"""The search-hit fields compared for the out-of-area warning, broadest first."""
-		configured = self.settings.get("location_levels") or LOCATION_LEVELS
+		"""The search-hit fields compared for the out-of-area warning, broadest first (settings
+		`location_levels`; the hierarchy differs per country). None configured: no warning."""
+		configured = self.settings.get("location_levels") or ""
 		return [level.strip() for level in configured.split(",") if level.strip()]
 
 	def lookup_agent_location(self, da_id) -> dict:
@@ -525,9 +521,10 @@ class OpenG2PClient:
 		failure. Cached for an hour, so a reassignment in the registry shows up the same day.
 		"""
 		base_url = self.settings.get("da_registry_api_url")
+		register_id = self.settings.get("da_register_id")
 		auth_header = frappe.get_request_header("Authorization") or ""
 		token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
-		if not (base_url and da_id and token):
+		if not (base_url and register_id and da_id and token):
 			return {}
 
 		cache_key = f"da_location:{da_id}"
@@ -539,7 +536,7 @@ class OpenG2PClient:
 		try:
 			response = self.session.post(
 				f"{base_url}/register-data/search_in_a_register",
-				json=_search_envelope(self.settings.get("da_register_id") or DA_REGISTER_ID, da_id),
+				json=_search_envelope(register_id, da_id),
 				headers={"Authorization": f"Bearer {token}", **_csrf_headers()},
 				timeout=(3, 5),
 			)
