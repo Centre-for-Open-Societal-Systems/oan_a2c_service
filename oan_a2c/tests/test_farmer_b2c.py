@@ -945,8 +945,9 @@ class TestFarmerProfileAndConsent(FarmerB2CFixtures):
 		frappe.db.set_value("A2C Consent Request", new_cr_name, "status", "Rejected")
 
 		# Create a new application - it should fail or use the rejected consent and fail on submission
-		# When creating application with default profile consent (which is now Rejected):
-		app_res2 = create_application(loan_product=self.prod_1.name, requested_amount=200)
+		# When creating application with default profile consent (which is now Rejected).
+		# Another product: the first draft for prod_1 is still Active (one draft per product).
+		app_res2 = create_application(loan_product=self.prod_2.name, requested_amount=200)
 		app_id2 = app_res2["data"]["application_id"]
 		doc2 = frappe.get_doc("A2C Loan Application", app_id2)
 		self.assertEqual(doc2.consent_id, new_cr_name)
