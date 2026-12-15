@@ -1,4 +1,5 @@
 import frappe
+from frappe.utils import flt
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import (
 	api_doc,
@@ -79,7 +80,8 @@ def get_dashboard_summary(**kwargs):
 			"application_id": app.name,
 			"bank": app.bank,
 			"loan_product_name": app.loan_product_name,
-			"requested_amount": app.requested_amount,
+			# A draft saved before the amount was entered holds 0: report it as not set.
+			"requested_amount": flt(app.requested_amount) or None,
 			"status": app.status,
 			"stage_id": app.stage_id,
 			"sequence": app.sequence,

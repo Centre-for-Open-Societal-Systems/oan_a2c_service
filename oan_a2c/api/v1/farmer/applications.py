@@ -58,6 +58,21 @@ class UpdateFarmerApplicationSchema(BaseModel):
 	consent_request: str | None = Field(None, max_length=140)
 
 
+class DraftAlreadyExists(frappe.ValidationError):
+	"""The farmer already has an Active draft for this product; `details.application_id` names it."""
+
+	http_status_code = 409
+
+	def __init__(self, message, application_id):
+		super().__init__(message)
+		self.details = {"application_id": application_id}
+
+
+def _amount_or_none(value):
+	"""An amount the farmer has not entered yet is stored as 0 and reported as None."""
+	return flt(value) or None
+
+
 def _profile_snapshot(profile, user):
 	"""The farmer's details an application keeps its own copy of, taken from their profile.
 
@@ -166,8 +181,8 @@ def list_applications(**kwargs):
 	build_status_payloads(records)
 	_batch_resolve_loan_types(records)
 	for r in records:
-		r["loan_amount"] = float(r["loan_amount"]) if r.get("loan_amount") else 0.0
-		r["requested_amount"] = float(r["requested_amount"]) if r.get("requested_amount") else 0.0
+		r["loan_amount"] = _amount_or_none(r.get("loan_amount"))
+		r["requested_amount"] = _amount_or_none(r.get("requested_amount"))
 		r["creation"] = to_tz_aware_iso(r["creation"])
 		r["submitted_at"] = to_tz_aware_iso(r["submitted_at"]) if r.get("submitted_at") else None
 
@@ -213,8 +228,8 @@ def get_application(**kwargs):
 		"loan_type": _resolve_loan_type(doc),
 		"loan_product": doc.loan_product,
 		"loan_product_name": doc.loan_product_name,
-		"requested_amount": flt(doc.requested_amount),
-		"loan_amount": flt(doc.loan_amount),
+		"requested_amount": _amount_or_none(doc.requested_amount),
+		"loan_amount": _amount_or_none(doc.loan_amount),
 		"loan_reason": doc.loan_reason,
 		"status": status_info["status"],
 		"stage_id": status_info["stage_id"],
@@ -308,6 +323,26 @@ def create_application(**kwargs):
 	product = frappe.get_doc("A2C Loan Product", kwargs["loan_product"])
 	assert_product_selectable(product.name, product.status, product.bank)
 
+	# One Active self-service draft per product: a farmer saving again resumes the
+	# draft they have (PATCH) instead of starting a second one. The profile row lock
+	# makes two concurrent creates for the same farmer queue up behind this check.
+	frappe.db.get_value("A2C Farmer Profile", profile_name, "name", for_update=True)
+	existing = frappe.db.get_value(
+		"A2C Loan Application",
+		{
+			"farmer_profile": profile_name,
+			"loan_product": product.name,
+			"application_source": "Self Service",
+			"status": "Active",
+		},
+		"name",
+	)
+	if existing:
+		raise DraftAlreadyExists(
+			_("You already have a draft application for this loan product. Resume it instead."),
+			existing,
+		)
+
 	profile = frappe.get_doc("A2C Farmer Profile", profile_name)
 
 	# A caller may nominate the consent they just completed; otherwise fall back to
@@ -323,8 +358,8 @@ def create_application(**kwargs):
 		_assert_consent_is_own_fayda_id(consent_id, user)
 
 	# A draft may be saved before the amount is known. The doctype requires the
-	# amount fields, and 0 is what the list and detail endpoints already report for
-	# "no amount"; submit_application refuses an application still at 0.
+	# amount fields, so "not entered" is stored as 0 and reported as null (see
+	# _amount_or_none); submit_application refuses an application still at 0.
 	requested_amount = kwargs.get("requested_amount") or 0
 
 	# Self-service applications carry no lead. A lead is the Development Agent's

@@ -1976,7 +1976,9 @@ paths:
       summary: Create a draft application
       description: Only `loan_product` is required, so a farmer can save a draft at any step and
         resume it later. The consent passed as `consent_request`, or else the one on the farmer's
-        profile, is linked to the draft.
+        profile, is linked to the draft. A farmer holds one Active draft per product; a second
+        create answers 409 `DUPLICATE_ENTRY` with `details.application_id` naming the draft to
+        resume.
       tags:
       - Applications (Farmer Self-Service)
       operationId: post_v1_applications
@@ -6601,6 +6603,12 @@ components:
           nullable: true
         requested_amount:
           type: number
+          nullable: true
+          description: null while the farmer has not entered an amount.
+        loan_amount:
+          type: number
+          nullable: true
+          description: null while the farmer has not entered an amount.
         loan_reason:
           type: string
           nullable: true

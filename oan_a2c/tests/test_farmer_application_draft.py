@@ -69,14 +69,15 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 		data = self._get(app_id)
 		self.assertEqual(data["status"], "Active")
 		self.assertEqual(data["loan_product"], self.prod_1.name)
-		self.assertEqual(data["requested_amount"], 0.0)
+		self.assertIsNone(data["requested_amount"])
+		self.assertIsNone(data["loan_amount"])
 		self.assertFalse(data["loan_reason"])
 
 	def test_a_draft_keeps_a_purpose_without_an_amount(self):
 		app_id = self._create(loan_reason="Seeds for the next season")
 
 		data = self._get(app_id)
-		self.assertEqual(data["requested_amount"], 0.0)
+		self.assertIsNone(data["requested_amount"])
 		self.assertEqual(data["loan_reason"], "Seeds for the next season")
 
 	def test_a_draft_keeps_an_amount_without_a_purpose(self):
@@ -105,7 +106,64 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 		draft = next((r for r in rows if r["application_id"] == app_id), None)
 		self.assertIsNotNone(draft, "the saved draft must show in My Applications")
 		self.assertEqual(draft["status"], "Active")
-		self.assertEqual(draft["requested_amount"], 0.0)
+		self.assertIsNone(draft["requested_amount"])
+		self.assertIsNone(draft["loan_amount"])
+
+	def test_the_dashboard_reports_an_unentered_amount_as_null(self):
+		from oan_a2c.api.v1.farmer.dashboard import get_dashboard_summary
+
+		app_id = self._create()
+
+		recent = get_dashboard_summary()["data"]["recent_applications"]
+		draft = next((r for r in recent if r["application_id"] == app_id), None)
+		self.assertIsNotNone(draft)
+		self.assertIsNone(draft["requested_amount"])
+
+	# ── One draft per product ────────────────────────────────────────────────
+
+	def test_a_second_draft_for_the_same_product_is_refused(self):
+		from oan_a2c.api.v1.farmer.applications import create_application
+
+		app_id = self._create()
+
+		res = create_application(loan_product=self.prod_1.name, requested_amount=300)
+		self.assertEqual(res["status"], "error")
+		self.assertEqual(res["code"], "DUPLICATE_ENTRY")
+		self.assertIn("already have a draft", res["message"])
+		# The UI resumes the existing draft with PATCH, so the error names it.
+		self.assertEqual(res["details"], {"application_id": app_id})
+
+	def test_a_draft_for_another_product_is_allowed(self):
+		from oan_a2c.api.v1.farmer.applications import create_application
+
+		first = self._create()
+
+		res = create_application(loan_product=self.prod_2.name)
+		self.assertEqual(res["status"], "success", res)
+		self.assertNotEqual(res["data"]["application_id"], first)
+
+	def test_a_new_draft_is_allowed_once_the_previous_one_is_submitted(self):
+		from oan_a2c.api.v1.farmer.applications import submit_application
+
+		first = self._create(requested_amount=500)
+		self.assertEqual(submit_application(application_id=first)["status"], "success")
+
+		second = self._create()
+		self.assertNotEqual(second, first)
+
+	def test_another_farmers_draft_does_not_block(self):
+		import frappe
+
+		from oan_a2c.api.v1.farmer.applications import create_application
+
+		self._create()
+		# farmer_b gets a filled profile with an approved consent of their own.
+		consent_b = self._approved_consent(self.farmer_b, "8" * 10)
+		frappe.db.set_value("A2C Farmer Profile", self.profile_b.name, "consent_id", consent_b)
+
+		frappe.set_user(self.farmer_b)
+		res = create_application(loan_product=self.prod_1.name)
+		self.assertEqual(res["status"], "success", res)
 
 	# ── Consent linked to the draft ──────────────────────────────────────────
 
@@ -177,7 +235,7 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 		res = update_application(application_id=app_id, requested_amount=5000)
 		self.assertEqual(res["status"], "error")
 		self.assertIn("exceeds", res["message"].lower())
-		self.assertEqual(self._get(app_id)["requested_amount"], 0.0)
+		self.assertIsNone(self._get(app_id)["requested_amount"])
 
 	def test_a_draft_can_be_relinked_to_a_newer_consent(self):
 		import frappe
