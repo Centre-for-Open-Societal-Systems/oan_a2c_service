@@ -26,7 +26,6 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	is_same_fayda_id,
 	refuse_not_own_fayda_id,
 )
-from oan_a2c.a2c_marketplace.roles import FARMER_ROLE
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_lead.a2c_lead import A2CLead
 
@@ -37,6 +36,37 @@ from .utils import generate_consent_receipt
 route = prefixed("/api")
 
 # ─── Pydantic Validation Schemas ──────────────────────────────────────────────
+
+
+class FarmerSearchRecord(BaseModel):
+	id: str
+	name: str | None = None
+	mobile: str | None = None
+	phone: str | None = Field(None, description="Masked: the full number is shared only after consent.")
+	profile_image_url: str | None = None
+	type: str
+	register_id: str | None = None
+	eligible: bool | None = None
+	reason: str | None = None
+	location: dict[str, str | None] = Field(
+		default_factory=dict,
+		description="The farmer's place name per configured location level, broadest first.",
+	)
+
+
+class LocationWarning(BaseModel):
+	message: str
+	farmer_location: dict[str, str | None]
+	agent_location: dict[str, str | None]
+
+
+class FarmerSearchData(BaseModel):
+	farmer: FarmerSearchRecord
+	location_warning: LocationWarning | None = Field(
+		None,
+		description="Set when the farmer is outside the signed-in Development Agent's area. "
+		"A notice only: the agent can still continue.",
+	)
 
 
 class SearchFarmerSchema(BaseModel):
@@ -170,6 +200,35 @@ def _refuse_rejected_lead(lead_id):
 		frappe.throw(_(LEAD_REJECTED_MESSAGE), frappe.ValidationError)
 
 
+def _norm(name) -> str:
+	return " ".join(str(name or "").casefold().split())
+
+
+def _location_warning(farmer_location, agent_location) -> dict | None:
+	"""A notice when the farmer lives outside the agent's area, else None.
+
+	The levels are the keys of `farmer_location`, broadest first (settings `location_levels`).
+	Only a warning: assignments in the registry can lag the field, so the agent is never
+	blocked. Every level is compared, not just the lowest, because names repeat across the
+	level above (the same kebele name in two woredas). Nothing is said unless both sides have
+	a name for the lowest level; a broader level missing on either side is not held against them.
+	"""
+	levels = list(farmer_location)
+	if not levels or not (farmer_location[levels[-1]] and agent_location.get(levels[-1])):
+		return None
+	if all(
+		not (farmer_location[level] and agent_location.get(level))
+		or _norm(farmer_location[level]) == _norm(agent_location[level])
+		for level in levels
+	):
+		return None
+	return {
+		"message": _("This farmer is registered in a different area from yours. You can still continue."),
+		"farmer_location": farmer_location,
+		"agent_location": agent_location,
+	}
+
+
 def _lookup_own_record(fayda_id) -> dict:
 	"""Registry lookup for a farmer searching for themselves (A2C-563).
 
@@ -195,7 +254,11 @@ def _lookup_own_record(fayda_id) -> dict:
 @route("/v1/consent/farmers", methods=("GET",), summary="Look up farmer by Fayda ID")
 @validate_request(SearchFarmerSchema)
 @handle_api_errors
-@api_doc(summary="Look up farmer by Fayda ID", tags=["Consent Management"])
+@api_doc(
+	summary="Look up farmer by Fayda ID",
+	tags=["Consent Management"],
+	response_model=FarmerSearchData,
+)
 @rate_limit_per_user(limit=20, window=60)
 def search_farmer(**kwargs):
 	"""Find a farmer by Fayda ID. → staff API search_in_a_register"""
@@ -212,13 +275,21 @@ def search_farmer(**kwargs):
 		if not frappe.has_permission("A2C Consent Request", "create"):
 			frappe.throw(_("Not permitted to search farmer profile"), frappe.PermissionError)
 
-	if not lead_id and FARMER_ROLE in frappe.get_roles():
+	if not lead_id and _acts_for_self():
 		farmer = _lookup_own_record(fayda_id)
 	else:
 		farmer = OpenG2PClient().lookup_beneficiary(fayda_id)
 
+	location_warning = None
+	# Only a DA has a DA-ID (the IAM `da_id` claim), so no role check is needed.
+	da_id = frappe.db.get_value("User", frappe.session.user, "da_registry_id")
+	if da_id:
+		agent_location = OpenG2PClient().lookup_agent_location(da_id)
+		location_warning = _location_warning(farmer.get("location") or {}, agent_location)
+
 	return success_response(
 		data={
+			"location_warning": location_warning,
 			"farmer": {
 				"id": farmer["internal_record_id"],
 				"name": farmer.get("record_name"),
@@ -229,7 +300,8 @@ def search_farmer(**kwargs):
 				"register_id": farmer.get("register_id"),
 				"eligible": farmer.get("eligible"),
 				"reason": farmer.get("reason"),
-			}
+				"location": farmer.get("location") or {},
+			},
 		},
 		message="Farmer found successfully.",
 	)
