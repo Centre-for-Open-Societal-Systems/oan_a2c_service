@@ -6604,7 +6604,7 @@ components:
         loan_reason:
           type: string
           nullable: true
-        consent_request:
+        consent_id:
           type: string
           nullable: true
         consent_verified:

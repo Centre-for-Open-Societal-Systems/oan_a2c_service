@@ -58,6 +58,24 @@ class UpdateFarmerApplicationSchema(BaseModel):
 	consent_request: str | None = Field(None, max_length=140)
 
 
+def _profile_snapshot(profile, user):
+	"""The farmer's details an application keeps its own copy of, taken from their profile.
+
+	The bank reads the application's copy before the profile's, so the copy has to be
+	retaken whenever the application is linked to a newer consent.
+	"""
+	return {
+		"first_name": profile.first_name,
+		"last_name": profile.last_name,
+		"phone_number": profile.phone_number or frappe.db.get_value("User", user, "mobile_no"),
+		"region": profile.region,
+		"woreda": profile.woreda,
+		"kebele": profile.kebele,
+		"farmer_id": profile.farmer_id,
+		"farmer_data_json": profile.get("farmer_data_json"),
+	}
+
+
 def _assert_consent_usable(consent_id, user):
 	"""A consent nominated by the client must be the caller's own, approved, with data fetched.
 
@@ -249,6 +267,13 @@ def update_application(**kwargs):
 		_assert_consent_usable(consent_id, user)
 		_assert_consent_is_own_fayda_id(consent_id, user)
 		doc.consent_id = consent_id
+		# The consent webhook wrote the newer registry data to the profile; the draft's
+		# copy still holds what the old consent fetched.
+		profile_name = frappe.db.get_value(
+			"A2C Farmer Profile", {"user": user, **FILLED_PROFILE_FILTER}, "name"
+		)
+		if profile_name:
+			doc.update(_profile_snapshot(frappe.get_doc("A2C Farmer Profile", profile_name), user))
 		changed = True
 	if kwargs.get("requested_amount") is not None:
 		doc.requested_amount = kwargs["requested_amount"]
@@ -322,14 +347,7 @@ def create_application(**kwargs):
 			"consent_id": consent_id,
 			"status": "Active",
 			"current_step": 1,
-			"first_name": profile.first_name,
-			"last_name": profile.last_name,
-			"phone_number": profile.phone_number or frappe.db.get_value("User", user, "mobile_no"),
-			"region": profile.region,
-			"woreda": profile.woreda,
-			"kebele": profile.kebele,
-			"farmer_id": profile.farmer_id,
-			"farmer_data_json": profile.get("farmer_data_json"),
+			**_profile_snapshot(profile, user),
 		}
 	)
 	app.insert(ignore_permissions=False)
@@ -359,6 +377,16 @@ def submit_application(**kwargs):
 			_("Enter the requested loan amount before submitting the application."),
 			frappe.ValidationError,
 		)
+	# A saved draft can wait while its product or bank is suspended, so the check
+	# create_application made is repeated. Self-service only: agent applications were
+	# never held to it (A2C-575 left the doctype without a product check).
+	if doc.application_source == "Self Service" and doc.loan_product:
+		product = frappe.db.get_value("A2C Loan Product", doc.loan_product, ["status", "bank"], as_dict=True)
+		if not product:
+			frappe.throw(
+				_("Loan Product {0} is not active.").format(doc.loan_product), frappe.ValidationError
+			)
+		assert_product_selectable(doc.loan_product, product.status, product.bank)
 
 	from oan_a2c.a2c_marketplace.stages import get_initial_pipeline_stage
 

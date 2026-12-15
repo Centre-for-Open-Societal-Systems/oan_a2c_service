@@ -218,6 +218,7 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 		self.assertEqual(self._get(app_id)["consent_id"], self.consent_a)
 
 	def test_a_draft_cannot_be_linked_to_a_consent_for_another_fayda_id(self):
+		from oan_a2c.a2c_marketplace.farmer_identity import NOT_OWN_FAYDA_ID_MESSAGE
 		from oan_a2c.api.v1.farmer.applications import update_application
 
 		app_id = self._create()  # binds fayda_a as the farmer's own ID
@@ -225,4 +226,70 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 
 		res = update_application(application_id=app_id, consent_request=other_id)
 		self.assertEqual(res["status"], "error")
+		self.assertEqual(res["message"], NOT_OWN_FAYDA_ID_MESSAGE)
 		self.assertEqual(self._get(app_id)["consent_id"], self.consent_a)
+
+	def test_relinking_retakes_the_farmers_details_from_the_newer_consent(self):
+		import json
+
+		import frappe
+
+		from oan_a2c.api.v1.farmer.applications import update_application
+
+		app_id = self._create()
+		frappe.db.set_value("A2C Consent Request", self.consent_a, "status", "Expired")
+		newer = self._approved_consent(self.farmer_a, self.fayda_a)
+		# What the consent webhook writes to the profile when the newer consent completes.
+		newer_data = {
+			"data": {"farmer": {"record": {"name": "Renewed Farmer", "woreda": "Newer Woreda"}}},
+			"sources": {"farmer": {"status": "ok"}},
+		}
+		frappe.db.set_value(
+			"A2C Farmer Profile",
+			self.profile_a.name,
+			{
+				"consent_id": newer,
+				"first_name": "Renewed",
+				"woreda": "Newer Woreda",
+				"farmer_id": f"FR-NEW-{self.h}",
+				"farmer_data_json": json.dumps(newer_data),
+			},
+		)
+
+		res = update_application(application_id=app_id, consent_request=newer)
+		self.assertEqual(res["status"], "success", res)
+
+		doc = frappe.get_doc("A2C Loan Application", app_id)
+		self.assertEqual(doc.first_name, "Renewed")
+		self.assertEqual(doc.woreda, "Newer Woreda")
+		self.assertEqual(doc.farmer_id, f"FR-NEW-{self.h}")
+		self.assertEqual(json.loads(doc.farmer_data_json), newer_data)
+		self.assertEqual(self._get(app_id)["farmer_data"], newer_data)
+
+	def test_a_draft_of_a_product_no_longer_active_cannot_be_submitted(self):
+		import frappe
+
+		from oan_a2c.api.v1.farmer.applications import submit_application
+
+		app_id = self._create(requested_amount=500)
+		frappe.db.set_value("A2C Loan Product", self.prod_1.name, "status", "Pending Approval")
+
+		res = submit_application(application_id=app_id)
+		self.assertEqual(res["status"], "error")
+		self.assertIn("is not active", res["message"])
+		self.assertEqual(frappe.db.get_value("A2C Loan Application", app_id, "status"), "Active")
+
+	def test_a_draft_cannot_be_submitted_while_the_bank_is_suspended(self):
+		import frappe
+
+		from oan_a2c.api.v1.farmer.applications import submit_application
+
+		app_id = self._create(requested_amount=500)
+		frappe.db.set_value("A2C Participating Bank", self.bank, "status", "Suspended")
+		# set_value clears the cached bank status; a savepoint rollback alone would not.
+		self.addCleanup(frappe.db.set_value, "A2C Participating Bank", self.bank, "status", "Active")
+
+		res = submit_application(application_id=app_id)
+		self.assertEqual(res["status"], "error")
+		self.assertIn("bank is not active", res["message"])
+		self.assertEqual(frappe.db.get_value("A2C Loan Application", app_id, "status"), "Active")
