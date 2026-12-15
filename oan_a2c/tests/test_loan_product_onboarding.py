@@ -161,7 +161,7 @@ class TestLoanProductOnboarding(unittest.TestCase):
 		self._login(self.inactive_agent_email)
 		res = create_product(**self._payload())
 		self.assertEqual(res.get("status"), "error")
-		self.assertEqual(res.get("code"), "BANK_NOT_ACTIVE")
+		self.assertEqual(res.get("code"), "PERMISSION_DENIED")
 
 	def test_bulk_create_returns_one_id_per_product(self):
 		self._login(self.agent_email)

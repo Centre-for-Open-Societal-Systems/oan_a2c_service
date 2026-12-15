@@ -102,7 +102,7 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 
 	def _assert_refused(self, res):
 		self.assertEqual(res["status"], "error")
-		self.assertEqual(res["code"], "NOT_OWN_FAYDA_ID")
+		self.assertEqual(res["code"], "PERMISSION_DENIED")
 		self.assertEqual(res["message"], NOT_OWN_FAYDA_ID_MESSAGE)
 		self.assertFalse(res.get("data"), "a refusal carries no lookup result")
 

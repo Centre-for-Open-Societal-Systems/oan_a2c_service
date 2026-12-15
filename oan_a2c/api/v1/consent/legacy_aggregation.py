@@ -55,6 +55,7 @@ def fetch_farmer_profile(client, national_digits, consent_id, error_messages) ->
 			f"Aggregation Layer rejected the search: {header.get('status_reason_code')} "
 			f"{header.get('status_reason_message')}",
 			"OpenG2P Error",
+			defer_insert=True,
 		)
 		frappe.throw(_("The farmer registries are unavailable right now. Please try again later."))
 

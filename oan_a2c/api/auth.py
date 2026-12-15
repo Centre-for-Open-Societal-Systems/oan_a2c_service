@@ -1,6 +1,14 @@
 import frappe
 from frappe import _
-from oan_auth_service.api.utils import rate_limit_per_user
+from oan_auth_service.api.router import prefixed
+from oan_auth_service.api.utils import (
+	api_doc,
+	handle_api_errors,
+	rate_limit_per_user,
+	success_response,
+	validate_password_complexity,
+	validate_request,
+)
 from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace.farmer_identity import get_own_fayda_id
@@ -14,15 +22,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	is_platform_admin,
 	role_grants,
 )
-from oan_a2c.api.router import prefixed
-from oan_a2c.api.utils import (
-	FieldValidationError,
-	PersonName,
-	handle_api_errors,
-	success_response,
-	validate_password_complexity,
-	validate_request,
-)
+from oan_a2c.api.utils import FieldValidationError, PersonName
 
 me_route = prefixed("/api/v1/me")
 
@@ -205,6 +205,7 @@ def user_by_email(email: str | None) -> str | None:
 
 @me_route("/profile", methods=("GET",), summary="Get user profile")
 @handle_api_errors
+@api_doc(summary="Get the current user's full profile", tags=["Identity & Access"])
 def get_user_profile():
 	"""
 	Returns detailed profile information for the profile screen,
@@ -349,12 +350,13 @@ def _phone_in_use() -> FieldValidationError:
 
 @me_route("/profile", methods=("PATCH",), summary="Update user profile")
 @handle_api_errors
+@api_doc(summary="Update the current user's profile", tags=["Identity & Access"])
 def update_profile(**kwargs):
 	"""Refuse every profile edit: My Profile is read-only for all users (A2C-598).
 
 	Bank staff are the only accounts this app creates; their name and contact details
 	come from the account and bank records. Farmer and Development Agent profiles come
-	from outside oan_a2c. Answered with 403 PROFILE_NOT_EDITABLE whatever the body, and
+	from outside oan_a2c. Answered with a 403 whatever the body, and
 	nothing is saved. Kept as a route, rather than removed, so an older client gets a
 	clear message instead of a 404.
 	"""
@@ -366,6 +368,7 @@ def update_profile(**kwargs):
 @me_route("/password", methods=("PATCH",), summary="Change password")
 @validate_request(ChangePasswordSchema)
 @handle_api_errors
+@api_doc(summary="Change the current user's password", tags=["Identity & Access"])
 @rate_limit_per_user(limit=5, window=300)
 def change_password(current_password: str, new_password: str):
 	if frappe.session.user == "Guest":

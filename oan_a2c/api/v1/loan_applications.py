@@ -4,7 +4,18 @@ from typing import Literal
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, sanitize_html
-from oan_auth_service.api.utils import require_permission
+from oan_auth_service.api.router import prefixed
+from oan_auth_service.api.utils import (
+	SafeDate,
+	SafeEmail,
+	api_doc,
+	handle_api_errors,
+	parse_multi_value,
+	require_permission,
+	success_response,
+	to_tz_aware_iso,
+	validate_request,
+)
 from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import MAX_LOAN_AMOUNT, MAX_QUERY_AMOUNT
@@ -25,19 +36,15 @@ from oan_a2c.a2c_marketplace.stages import (
 	status_payload,
 )
 from oan_a2c.api.utils import (
-	SafeDate,
-	SafeEmail,
 	apply_status_transition,
 	assert_product_bank_active,
 	check_status_transition,
-	handle_api_errors,
-	parse_multi_value,
-	success_response,
-	to_tz_aware_iso,
-	validate_request,
+	file_download_response,
 )
 from oan_a2c.api.v1.consent.bene360 import extract_identifier
 from oan_a2c.api.v1.consent.registry_view import build_registry_view
+
+route = prefixed("/api")
 
 
 class GetBasicProfileSchema(BaseModel):
@@ -294,8 +301,11 @@ def _farmer_data_for_caller(raw_data, *fayda_ids) -> tuple:
 	return raw_data or {}, build_registry_view(raw_data)
 
 
+@route("/v1/loan-applications/basic-profile", methods=("GET",), summary="Get the basic profile")
+@route("/v1/loan-applications/<lead_id>/basic-profile", methods=("GET",), summary="Get the basic profile")
 @validate_request(GetBasicProfileSchema)
 @handle_api_errors
+@api_doc(summary="Get the basic profile", tags=["Loan Underwriting"])
 def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | None = None):
 	"""
 	Retrieves the basic profile information of a farmer associated with a lead (for staff)
@@ -405,8 +415,13 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 	return success_response(data=data, message="Basic profile retrieved successfully")
 
 
+@route("/v1/loan-applications/basic-profile", methods=("PATCH",), summary="Update the basic profile")
+@route(
+	"/v1/loan-applications/<lead_id>/basic-profile", methods=("PATCH",), summary="Update the basic profile"
+)
 @validate_request(UpdateBasicProfileSchema)
 @handle_api_errors
+@api_doc(summary="Update the basic profile", tags=["Loan Underwriting"])
 def update_basic_profile(
 	lead_id: str | None = None,
 	email: str | None = None,
@@ -466,8 +481,14 @@ def update_basic_profile(
 	)
 
 
+@route(
+	"/v1/loan-applications/<application_id>/full-profile",
+	methods=("GET",),
+	summary="Get the full underwriting profile",
+)
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
+@api_doc(summary="Get the full underwriting profile", tags=["Loan Underwriting"])
 def get_full_profile(**kwargs):
 	"""
 	Retrieves the full profile details of a loan application.
@@ -537,7 +558,9 @@ def get_full_profile(**kwargs):
 	return success_response(data=data, message="Full profile retrieved successfully")
 
 
+@route("/v1/loan-applications/summary", methods=("GET",), summary="Get loan totals by pipeline status")
 @handle_api_errors
+@api_doc(summary="Get loan totals by pipeline status", tags=["Loan Underwriting"])
 def get_loan_summary():
 	frappe.has_permission("A2C Loan Application", "read", throw=True)
 
@@ -601,7 +624,9 @@ def get_loan_summary():
 	return success_response(data=summary, message="Loan summary retrieved successfully")
 
 
+@route("/v1/loan-applications/metadata", methods=("GET",), summary="Get loan status dropdown options")
 @handle_api_errors
+@api_doc(summary="Get loan status dropdown options", tags=["Loan Underwriting"])
 def get_loan_metadata():
 	"""
 	Retrieves status dropdown option lists for loan applications.
@@ -637,8 +662,10 @@ def get_loan_metadata():
 	return success_response(data={"statuses": status_list}, message="Loan metadata retrieved successfully")
 
 
+@route("/v1/loan-applications", methods=("GET",), summary="List loan applications")
 @validate_request(GetAllLoansSchema)
 @handle_api_errors
+@api_doc(summary="List loan applications", tags=["Loan Underwriting"])
 def get_all_loans(**kwargs):
 	"""
 	Retrieves a paginated list of all loan applications matching given filter parameters.
@@ -830,8 +857,14 @@ def get_all_loans(**kwargs):
 	)
 
 
+@route(
+	"/v1/loan-applications/<application_id>/documents",
+	methods=("POST",),
+	summary="Upload a supporting document",
+)
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
+@api_doc(summary="Upload a supporting document", tags=["Loan Underwriting"])
 def upload_supporting_documents(**kwargs):
 	"""
 	Uploads private supporting document files for a specific loan application.
@@ -928,8 +961,12 @@ def upload_supporting_documents(**kwargs):
 	)
 
 
+@route(
+	"/v1/loan-applications/<application_id>/documents", methods=("GET",), summary="List supporting documents"
+)
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
+@api_doc(summary="List supporting documents", tags=["Loan Underwriting"])
 def get_supporting_documents(**kwargs):
 	"""
 	Retrieves list information for all files uploaded under a loan application.
@@ -944,8 +981,14 @@ def get_supporting_documents(**kwargs):
 	return success_response(data=files, message="Supporting documents retrieved successfully")
 
 
+@route(
+	"/v1/loan-applications/<application_id>/documents/<file_id>/content",
+	methods=("GET",),
+	summary="Download a supporting document",
+)
 @validate_request(DownloadSupportingDocumentSchema)
 @handle_api_errors
+@api_doc(summary="Download a supporting document", tags=["Loan Underwriting"])
 def download_supporting_document(**kwargs):
 	"""
 	Downloads or streams the content of an uploaded private supporting document.
@@ -968,17 +1011,17 @@ def download_supporting_document(**kwargs):
 		frappe.has_permission("File", "read", throw=True)
 		frappe.throw(_("File not found"), frappe.DoesNotExistError)
 
-	frappe.local.response.filename = file_doc.file_name
-	# Raw bytes: pass empty encodings to bypass text decoding in File.get_content(),
-	# which corrupts binary files once re-encoded for the response.
-	frappe.local.response.filecontent = file_doc.get_content(encodings=())
-	frappe.local.response.type = "download"
-	if view:
-		frappe.local.response.display_content_as = "inline"
+	return file_download_response(file_doc, inline=bool(view))
 
 
+@route(
+	"/v1/loan-applications/<application_id>/documents/<file_id>",
+	methods=("DELETE",),
+	summary="Delete a supporting document",
+)
 @validate_request(DeleteSupportingDocumentSchema)
 @handle_api_errors
+@api_doc(summary="Delete a supporting document", tags=["Loan Underwriting"])
 def delete_supporting_document(**kwargs):
 	"""
 	Deletes an attached supporting document from a loan application.
@@ -1015,8 +1058,10 @@ def delete_supporting_document(**kwargs):
 	return success_response(message=_("Document deleted successfully."))
 
 
+@route("/v1/loan-applications", methods=("POST",), summary="Convert a lead into a loan application")
 @validate_request(LeadIDSchema)
 @handle_api_errors
+@api_doc(summary="Convert a lead into a loan application", tags=["Loan Underwriting"])
 def create_loan_application(**kwargs):
 	"""
 	Creates an A2C Loan Application by copying data from the Lead's linked Farmer Profile and Credit Information.
@@ -1160,8 +1205,14 @@ class UpdateLoanStatusSchema(BaseModel):
 	# Validation will happen in the endpoint using resolve_bank_stage.
 
 
+@route(
+	"/v1/loan-applications/<application_id>/status",
+	methods=("PATCH",),
+	summary="Move an application to a new pipeline stage",
+)
 @validate_request(UpdateLoanStatusSchema)
 @handle_api_errors
+@api_doc(summary="Move an application to a new pipeline stage", tags=["Loan Underwriting"])
 @require_permission("A2C Loan Application", "report")
 def update_loan_status(**kwargs):
 	"""
@@ -1265,8 +1316,14 @@ def update_loan_status(**kwargs):
 	return success_response(message=_("Loan status updated to {0}.").format(resolved["stage_label"]))
 
 
+@route(
+	"/v1/loan-applications/<application_id>/step",
+	methods=("PATCH",),
+	summary="Advance an application's processing step",
+)
 @validate_request(UpdateLoanStepSchema)
 @handle_api_errors
+@api_doc(summary="Advance an application's processing step", tags=["Loan Underwriting"])
 def update_loan_step(**kwargs):
 	"""
 	Updates the current step of a loan application.
@@ -1285,8 +1342,10 @@ def update_loan_step(**kwargs):
 	)
 
 
+@route("/v1/loan-applications/<application_id>/officer", methods=("PATCH",), summary="Assign a loan officer")
 @validate_request(AssignLoanOfficerSchema)
 @handle_api_errors
+@api_doc(summary="Assign a loan officer", tags=["Loan Underwriting"])
 def assign_loan_officer(**kwargs):
 	"""
 	Assigns a loan officer to a loan application.

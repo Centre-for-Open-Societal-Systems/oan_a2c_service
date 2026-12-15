@@ -171,6 +171,7 @@ has_permission = {d: "oan_a2c.a2c_marketplace.permissions.bank_scope_doc" for d 
 has_permission["A2C Saved Product"] = "oan_a2c.a2c_marketplace.permissions.saved_product_own_doc"
 has_permission["A2C Farmer Profile"] = "oan_a2c.a2c_marketplace.permissions.farmer_own_profile_doc"
 has_permission["A2C Consent Request"] = "oan_a2c.a2c_marketplace.permissions.farmer_own_consent_doc"
+has_permission["A2C Lead"] = "oan_a2c.a2c_marketplace.permissions.lead_has_permission"
 
 # Document Events
 # ---------------

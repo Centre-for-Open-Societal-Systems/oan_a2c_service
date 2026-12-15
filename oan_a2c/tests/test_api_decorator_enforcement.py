@@ -1,8 +1,11 @@
 import ast
+import importlib
 import os
 import unittest
 
-from oan_a2c.api.router import get_routes_spec
+from oan_auth_service.api import router as auth_router
+
+from oan_a2c.api.router import _ROUTE_MODULES
 
 
 class TestApiDecoratorEnforcement(unittest.TestCase):
@@ -10,9 +13,9 @@ class TestApiDecoratorEnforcement(unittest.TestCase):
 
 	Mandates:
 	1. Zero endpoints in oan_a2c/api use the legacy @frappe.whitelist decorator,
-	   as all routing is strictly handled via Werkzeug REST routing and OpenAPI spec.
-	2. All 96 endpoints registered in the OpenAPI route specification must be wrapped
-	   with the `@handle_api_errors` decorator for consistent error formatting and request ID tracking.
+	   as all routing is handled by oan_auth_service's REST router.
+	2. Every registered route must be wrapped with the `@handle_api_errors` decorator
+	   for consistent error formatting and request ID tracking.
 	"""
 
 	def test_no_whitelist_decorators_in_api(self):
@@ -57,11 +60,19 @@ class TestApiDecoratorEnforcement(unittest.TestCase):
 				+ "\n".join(whitelisted_functions)
 			)
 
-	def test_all_spec_routes_have_handle_api_errors(self):
-		"""Assert that all routes defined in get_routes_spec() have the @handle_api_errors decorator."""
-		routes = get_routes_spec()
-		# Auth endpoints live in oan_auth_service, which owns their decorators.
-		handlers = sorted({r[2] for r in routes if not r[2].startswith("oan_auth_service.")})
+	def test_all_routes_have_handle_api_errors(self):
+		"""Assert that every route this app registers has the @handle_api_errors decorator."""
+		for module in _ROUTE_MODULES:
+			importlib.import_module(module)
+
+		handlers = sorted(
+			{
+				f"{handler.__module__}.{handler.__name__}"
+				for rule in auth_router._rules
+				if (handler := getattr(rule.endpoint, "__wrapped__", None))
+				and handler.__module__.startswith("oan_a2c.")
+			}
+		)
 		base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 		missing_decorator = []
@@ -111,6 +122,30 @@ class TestApiDecoratorEnforcement(unittest.TestCase):
 
 		if missing_decorator:
 			self.fail(
-				"The following API endpoints in route spec are missing `@handle_api_errors`:\n"
+				"The following registered API endpoints are missing `@handle_api_errors`:\n"
 				+ "\n".join(missing_decorator)
 			)
+
+	def test_route_serves_the_fully_decorated_function(self):
+		"""`@route` registers the function directly below it, so it must sit above every other decorator.
+
+		Anything stacked above `@route` is skipped on real HTTP calls (permission, bank scope and
+		request validation checks included). The registered function has to be the module attribute,
+		i.e. the outermost decorated callable.
+		"""
+		for module in _ROUTE_MODULES:
+			importlib.import_module(module)
+
+		misplaced = []
+		for rule in auth_router._rules:
+			registered = getattr(rule.endpoint, "__wrapped__", None)
+			if registered is None or not registered.__module__.startswith("oan_a2c."):
+				continue
+			served = getattr(importlib.import_module(registered.__module__), registered.__name__, None)
+			if served is not registered:
+				misplaced.append(f"{rule.rule} -> {registered.__module__}.{registered.__name__}")
+
+		self.assertFalse(
+			misplaced,
+			"Decorators sit above @route on these endpoints, so they never run:\n" + "\n".join(misplaced),
+		)

@@ -6,24 +6,30 @@
 """
 
 import zlib
-from typing import Literal, Optional
+from typing import Literal
 
 import frappe
 from frappe import _
 from frappe.utils import sanitize_html, strip_html
-from pydantic import BaseModel, Field, field_validator, model_validator
-
-from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
-from oan_a2c.api.utils import (
+from oan_auth_service.api.router import prefixed
+from oan_auth_service.api.utils import (
 	RequiredPhone,
 	SafeDate,
 	SafeEmail,
-	apply_status_transition,
+	api_doc,
 	handle_api_errors,
 	parse_multi_value,
 	success_response,
+	to_tz_aware_iso,
 	validate_request,
 )
+from pydantic import BaseModel, Field, model_validator
+
+from oan_a2c.a2c_marketplace.permissions import is_platform_admin
+from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
+from oan_a2c.api.utils import apply_status_transition
+
+route = prefixed("/api")
 
 
 class GetLeadsSchema(BaseModel):
@@ -150,8 +156,10 @@ class UpdateVisitScheduleStatusSchema(BaseModel):
 	status: Literal["Scheduled", "Completed", "Cancelled", "Missed"]
 
 
+@route("/v1/leads", methods=("GET",), summary="List and search leads")
 @validate_request(GetLeadsSchema)
 @handle_api_errors
+@api_doc(summary="List and search leads", tags=["CRM - Leads & Field Ops"])
 def get_leads(**kwargs):
 	"""
 	Retrieves a paginated list of A2C Leads with multi-faceted search and filter configurations.
@@ -420,8 +428,10 @@ def get_leads(**kwargs):
 	return success_response(data=leads, message="Leads retrieved successfully", pagination=pagination)
 
 
+@route("/v1/leads", methods=("POST",), summary="Create a lead")
 @validate_request(CreateLeadSchema)
 @handle_api_errors
+@api_doc(summary="Create a lead", tags=["CRM - Leads & Field Ops"])
 def create_lead(**kwargs):
 	"""
 	Natively creates a new A2C Lead document from the A2C application interface.
@@ -500,7 +510,9 @@ def create_lead(**kwargs):
 	)
 
 
+@route("/v1/leads/summary", methods=("GET",), summary="Get lead counts by status")
 @handle_api_errors
+@api_doc(summary="Get lead counts by status", tags=["CRM - Leads & Field Ops"])
 def get_lead_summary():
 	"""
 	Returns aggregated lead counts: total count and status-wise counts.
@@ -555,7 +567,9 @@ def get_lead_summary():
 	)
 
 
+@route("/v1/leads/metadata", methods=("GET",), summary="Get lead form dropdown options")
 @handle_api_errors
+@api_doc(summary="Get lead form dropdown options", tags=["CRM - Leads & Field Ops"])
 def get_lead_metadata():
 	"""
 	Returns dynamic options for dropdown fields in A2C Lead and Credit Information forms.
@@ -585,8 +599,10 @@ def get_lead_metadata():
 	return success_response(data=data, message="Lead metadata retrieved successfully")
 
 
+@route("/v1/leads/<lead_id>/credit-info", methods=("POST",), summary="Add credit information for a lead")
 @validate_request(AddLeadCreditInfoSchema)
 @handle_api_errors
+@api_doc(summary="Add credit information for a lead", tags=["CRM - Leads & Field Ops"])
 def add_lead_credit_info(**kwargs):
 	"""
 	Creates the lead's A2C Credit Information record.
@@ -642,8 +658,10 @@ def add_lead_credit_info(**kwargs):
 	)
 
 
+@route("/v1/leads/<lead_id>/credit-info", methods=("GET",), summary="List credit information for a lead")
 @validate_request(LeadIDSchema)
 @handle_api_errors
+@api_doc(summary="List credit information for a lead", tags=["CRM - Leads & Field Ops"])
 def get_lead_credit_infos(**kwargs):
 	"""
 	Retrieves a list of A2C Credit Information records for a specific lead.
@@ -673,8 +691,14 @@ def get_lead_credit_infos(**kwargs):
 	return success_response(data=results, message="Lead credit information retrieved successfully")
 
 
+@route(
+	"/v1/leads/<lead_id>/credit-info/<credit_info_id>",
+	methods=("PATCH",),
+	summary="Edit a lead's credit information",
+)
 @validate_request(UpdateLeadCreditInfoSchema)
 @handle_api_errors
+@api_doc(summary="Edit a lead's credit information", tags=["CRM - Leads & Field Ops"])
 def update_lead_credit_info(**kwargs):
 	"""
 	Edits the lead's credit information (A2C-561: one entry per lead, edited in place,
@@ -735,8 +759,10 @@ def update_lead_credit_info(**kwargs):
 	)
 
 
+@route("/v1/leads/<lead_id>/status", methods=("PATCH",), summary="Update a lead's status")
 @validate_request(UpdateLeadStatusSchema)
 @handle_api_errors
+@api_doc(summary="Update a lead's status", tags=["CRM - Leads & Field Ops"])
 def update_lead_status(**kwargs):
 	"""
 	Updates the status of an A2C Lead.
@@ -784,11 +810,15 @@ def update_lead_status(**kwargs):
 	)
 
 
+@route("/v1/leads/assignable-users", methods=("GET",), summary="List assignable agents")
 @validate_request(GetAssignableUsersSchema)
 @handle_api_errors
+@api_doc(summary="List assignable agents", tags=["CRM - Leads & Field Ops"])
 def get_assignable_users(**kwargs):
 	"""
-	Retrieves potential lead assignees: active Users having the 'Development Agent' role.
+	Retrieves potential lead assignees.
+	- Platform admins see active Users having the 'A2C Development Agent' role.
+	- Non-admin users can only self-assign, so they only see themselves.
 	Optionally filters by search_query (full_name, name, or email) and supports pagination.
 	"""
 	frappe.has_permission("A2C Lead", "read", throw=True)
@@ -797,15 +827,19 @@ def get_assignable_users(**kwargs):
 	start_idx = kwargs.get("start") or 0
 	page_len = kwargs.get("page_length") or 20
 
-	# Fetch Users linked to the 'Development Agent' role.
-	# ignore_permissions=True is required here because standard users (like Bank Agent)
-	# do not have permission to read/query the Has Role doctype.
-	role_users = frappe.get_list(
-		"Has Role",
-		filters={"role": DEVELOPMENT_AGENT_ROLE},
-		pluck="parent",
-		ignore_permissions=True,
-	)
+	if is_platform_admin(frappe.session.user):
+		# Fetch Users linked to the 'A2C Development Agent' role.
+		# ignore_permissions=True is required here because standard users (like Bank Agent)
+		# do not have permission to read/query the Has Role doctype.
+		role_users = frappe.get_list(
+			"Has Role",
+			filters={"role": DEVELOPMENT_AGENT_ROLE},
+			pluck="parent",
+			ignore_permissions=True,
+		)
+	else:
+		# Non-admin agents can only self-assign unassigned leads.
+		role_users = [frappe.session.user]
 
 	if not role_users:
 		return success_response(
@@ -902,8 +936,10 @@ def get_assignable_users(**kwargs):
 	)
 
 
+@route("/v1/leads/<lead_id>/assignment", methods=("PATCH",), summary="Assign a lead to an agent")
 @validate_request(AssignLeadSchema)
 @handle_api_errors
+@api_doc(summary="Assign a lead to an agent", tags=["CRM - Leads & Field Ops"])
 def assign_lead(**kwargs):
 	"""
 	Assigns a lead to a specified agent.
@@ -952,7 +988,7 @@ def assign_lead(**kwargs):
 	audit_event.event_type = "Assigned"
 	audit_event.event_title = "Assigned to Owner"
 	audit_event.event_description = _("Assigned to {0}").format(assignee_name)
-	audit_event.insert()
+	audit_event.insert(ignore_permissions=True)
 
 	return success_response(
 		data={"lead_id": lead_id, "assigned_to": assigned_to, "assigned_date": now_date},
@@ -960,8 +996,10 @@ def assign_lead(**kwargs):
 	)
 
 
+@route("/v1/leads/<lead_id>/comments", methods=("POST",), summary="Add a comment to a lead")
 @validate_request(AddLeadCommentSchema)
 @handle_api_errors
+@api_doc(summary="Add a comment to a lead", tags=["CRM - Leads & Field Ops"])
 def add_lead_comment(**kwargs):
 	"""
 	Decoupled API bridge to attach a comment or manual timeline note to a specific A2C Lead.
@@ -985,8 +1023,10 @@ def add_lead_comment(**kwargs):
 	return success_response(data={"comment_id": audit_event.name}, message="Comment added successfully.")
 
 
+@route("/v1/leads/<lead_id>/timeline", methods=("GET",), summary="Get a lead's activity timeline")
 @validate_request(GetLeadTimelineSchema)
 @handle_api_errors
+@api_doc(summary="Get a lead's activity timeline", tags=["CRM - Leads & Field Ops"])
 def get_lead_timeline(**kwargs):
 	"""
 	Retrieves the historical timeline of comments and system activities for a specific lead.
@@ -1010,8 +1050,6 @@ def get_lead_timeline(**kwargs):
 		order_by="creation desc",
 	)
 
-	from oan_a2c.api.utils import to_tz_aware_iso
-
 	for event in timeline:
 		if event.get("creation"):
 			event["creation"] = to_tz_aware_iso(event["creation"])
@@ -1021,8 +1059,10 @@ def get_lead_timeline(**kwargs):
 	)
 
 
+@route("/v1/leads/<lead_id>/call-logs", methods=("GET",), summary="Get a lead's call history")
 @validate_request(LeadIDSchema)
 @handle_api_errors
+@api_doc(summary="Get a lead's call history", tags=["CRM - Leads & Field Ops"])
 def get_lead_call_logs(**kwargs):
 	"""
 	Retrieves and parses the call history/event logs for a specific A2C Lead.
@@ -1050,8 +1090,6 @@ def get_lead_call_logs(**kwargs):
 				key, val = part.split(":", 1)
 				log_entry[key.strip().lower().replace(" ", "_")] = val.strip()
 		if log_entry:
-			from oan_a2c.api.utils import to_tz_aware_iso
-
 			# Always expose both time keys so the frontend has a stable shape.
 			# Fall back to the reliable server time when the reported one is absent.
 			log_entry.setdefault("received", None)
@@ -1067,8 +1105,10 @@ def get_lead_call_logs(**kwargs):
 	)
 
 
+@route("/v1/visit-schedules", methods=("POST",), summary="Schedule a field visit")
 @validate_request(ScheduleVisitSchema)
 @handle_api_errors
+@api_doc(summary="Schedule a field visit", tags=["CRM - Leads & Field Ops"])
 def schedule_visit(**kwargs):
 	"""
 	Schedules a new visit for an A2C Lead.
@@ -1121,8 +1161,10 @@ def schedule_visit(**kwargs):
 	return success_response(data={"schedule_id": schedule.name}, message="Visit scheduled successfully.")
 
 
+@route("/v1/visit-schedules", methods=("GET",), summary="List scheduled visits")
 @validate_request(GetVisitSchedulesSchema)
 @handle_api_errors
+@api_doc(summary="List scheduled visits", tags=["CRM - Leads & Field Ops"])
 def get_visit_schedules(**kwargs):
 	"""
 	Retrieves a paginated list of visit schedules.
@@ -1197,8 +1239,10 @@ def get_visit_schedules(**kwargs):
 	)
 
 
+@route("/v1/visit-schedules/<schedule_id>/status", methods=("PATCH",), summary="Update a visit's status")
 @validate_request(UpdateVisitScheduleStatusSchema)
 @handle_api_errors
+@api_doc(summary="Update a visit's status", tags=["CRM - Leads & Field Ops"])
 def update_visit_schedule_status(**kwargs):
 	"""
 	Updates the status of an A2C Visit Schedule (Scheduled, Completed, Cancelled, Missed).
