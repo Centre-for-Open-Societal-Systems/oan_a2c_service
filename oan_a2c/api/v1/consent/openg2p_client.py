@@ -97,8 +97,9 @@ class DriftWarnModel(BaseModel):
 FARMER_REGISTER_ID = "a1a4d25a-1cd4-4356-abac-985a0b3c6bcd"
 # The DA register's id in the DA registry; overridable in settings.
 DA_REGISTER_ID = "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90"
-# Place names both registers return in a search hit's display_fields.
-LOCATION_FIELDS = ("region_name", "woreda_name", "kebele_name")
+# Admin levels compared for the out-of-area warning, broadest first, as the registers' search
+# hits name them in display_fields; overridable in settings because the hierarchy differs per country.
+LOCATION_LEVELS = "woreda_name,kebele_name"
 
 
 def _display_value(hit, field_name):
@@ -130,9 +131,9 @@ def _csrf_headers() -> dict:
 	return {"X-CSRF-Token": csrf, "Cookie": f"X-CSRF-Token={csrf}"}
 
 
-def _location(hit) -> dict:
-	"""Region, woreda and kebele names from a search hit; a name the register does not return is None."""
-	return {f: _display_value(hit, f) for f in LOCATION_FIELDS}
+def _location(hit, levels) -> dict:
+	"""The place name at each admin level from a search hit; a level the register does not return is None."""
+	return {f: str(_display_value(hit, f) or "").strip() or None for f in levels}
 
 
 def _mask_phone(value) -> str | None:
@@ -163,7 +164,7 @@ class AgentLookupResult(DriftWarnModel):
 	phone: str | None = None
 	# A presigned storage URL; it stops working an hour after the registry issued it.
 	image_url: str | None = None
-	# Where the farmer lives: region_name, woreda_name, kebele_name.
+	# Where the farmer lives: a name per configured location level, broadest first.
 	location: dict[str, str | None] = {}
 
 
@@ -503,7 +504,7 @@ class OpenG2PClient:
 			"record_name": match.get("record_name"),
 			"phone": _mask_phone(_display_value(match, "primary_phone_number")),
 			"image_url": match.get("record_image_url"),
-			"location": _location(match),
+			"location": _location(match, self.location_levels()),
 		}
 
 		farmer = self._parse(AgentLookupResult, payload, "lookup_beneficiary").model_dump()
@@ -511,8 +512,13 @@ class OpenG2PClient:
 		frappe.cache().set_value(cache_key, farmer, expires_in_sec=1800)
 		return farmer
 
+	def location_levels(self) -> list[str]:
+		"""The search-hit fields compared for the out-of-area warning, broadest first."""
+		configured = self.settings.get("location_levels") or LOCATION_LEVELS
+		return [level.strip() for level in configured.split(",") if level.strip()]
+
 	def lookup_agent_location(self, da_id) -> dict:
-		"""The Development Agent's work place in the DA registry (region_name, woreda_name, kebele_name).
+		"""The Development Agent's work place in the DA registry, a name per location level.
 
 		Feeds a warning only, so it never raises and never holds up the farmer search: one try
 		with a short timeout, outside `_request`'s retries and circuit breaker, and {} on any
@@ -546,7 +552,15 @@ class OpenG2PClient:
 			hits = (body.get("response_body") or {}).get("response_payload") or []
 			match = next((h for h in hits if h.get("functional_record_id") == da_id), None)
 			if match:
-				location = _location(match)
+				location = _location(match, self.location_levels())
+			elif not frappe.cache().get_value(f"da_location_miss:{da_id}"):
+				# Wrong register id or URL looks the same as an unknown DA, so say so once a day.
+				frappe.cache().set_value(f"da_location_miss:{da_id}", 1, expires_in_sec=86400)
+				frappe.log_error(
+					f"DA registry has no record for {da_id}; check da_register_id and da_registry_api_url.",
+					"OpenG2P Error",
+					defer_insert=True,
+				)
 		except Exception as e:
 			frappe.log_error(
 				f"DA registry lookup for {da_id} failed: {e!s}", "OpenG2P Error", defer_insert=True

@@ -7708,14 +7708,19 @@ components:
       - id
       - name
     FarmerSearchData:
-      type: object
       properties:
-        farmers:
-          type: array
-          items:
-            $ref: '#/components/schemas/ConsentFarmerRecord'
+        farmer:
+          $ref: '#/components/schemas/FarmerSearchRecord'
+        location_warning:
+          allOf:
+          - $ref: '#/components/schemas/LocationWarning'
+          default: null
+          description: 'Set when the farmer is outside the signed-in Development Agent''s area. A notice
+            only: the agent can still continue.'
+          nullable: true
       required:
-      - farmers
+      - farmer
+      type: object
     ConsentReason:
       type: object
       properties:
@@ -8215,6 +8220,69 @@ components:
           nullable: true
       required:
       - label
+      type: object
+    FarmerSearchRecord:
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          default: null
+          nullable: true
+        mobile:
+          type: string
+          default: null
+          nullable: true
+        phone:
+          type: string
+          default: null
+          description: 'Masked: the full number is shared only after consent.'
+          nullable: true
+        profile_image_url:
+          type: string
+          default: null
+          nullable: true
+        type:
+          type: string
+        register_id:
+          type: string
+          default: null
+          nullable: true
+        eligible:
+          type: boolean
+        reason:
+          type: string
+          default: null
+          nullable: true
+        location:
+          additionalProperties:
+            type: string
+            nullable: true
+          description: The farmer's place name per configured location level, broadest first.
+          type: object
+      required:
+      - id
+      - type
+      - eligible
+      type: object
+    LocationWarning:
+      properties:
+        message:
+          type: string
+        farmer_location:
+          additionalProperties:
+            type: string
+            nullable: true
+          type: object
+        agent_location:
+          additionalProperties:
+            type: string
+            nullable: true
+          type: object
+      required:
+      - message
+      - farmer_location
+      - agent_location
       type: object
   responses:
     400ValidationError:

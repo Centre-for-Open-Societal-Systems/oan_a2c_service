@@ -16,6 +16,7 @@
     "farmer_register_id",
     "da_registry_api_url",
     "da_register_id",
+    "location_levels",
     "verify_ssl",
     "partner_section",
     "partner_realm",
@@ -113,6 +114,13 @@
       "fieldname": "da_register_id",
       "fieldtype": "Data",
       "label": "DA Register ID"
+    },
+    {
+      "default": "woreda_name,kebele_name",
+      "description": "Admin levels compared for the out-of-area warning on the farmer search, broadest first, comma separated. Each is a field both the farmer and DA registers return in a search hit (display_fields). Set per country; the last is the lowest level, which must be present on both sides for a warning.",
+      "fieldname": "location_levels",
+      "fieldtype": "Data",
+      "label": "Location Levels"
     },
     {
       "default": "1",
@@ -250,7 +258,7 @@
   ],
   "issingle": 1,
   "links": [],
-  "modified": "2026-12-14 17:30:00.000000",
+  "modified": "2026-12-14 18:30:00.000000",
   "modified_by": "Administrator",
   "module": "A2C Marketplace",
   "name": "A2C OpenG2P Settings",

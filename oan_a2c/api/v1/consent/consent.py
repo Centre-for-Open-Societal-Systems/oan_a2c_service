@@ -38,6 +38,37 @@ route = prefixed("/api")
 # ─── Pydantic Validation Schemas ──────────────────────────────────────────────
 
 
+class FarmerSearchRecord(BaseModel):
+	id: str
+	name: str | None = None
+	mobile: str | None = None
+	phone: str | None = Field(None, description="Masked: the full number is shared only after consent.")
+	profile_image_url: str | None = None
+	type: str
+	register_id: str | None = None
+	eligible: bool | None = None
+	reason: str | None = None
+	location: dict[str, str | None] = Field(
+		default_factory=dict,
+		description="The farmer's place name per configured location level, broadest first.",
+	)
+
+
+class LocationWarning(BaseModel):
+	message: str
+	farmer_location: dict[str, str | None]
+	agent_location: dict[str, str | None]
+
+
+class FarmerSearchData(BaseModel):
+	farmer: FarmerSearchRecord
+	location_warning: LocationWarning | None = Field(
+		None,
+		description="Set when the farmer is outside the signed-in Development Agent's area. "
+		"A notice only: the agent can still continue.",
+	)
+
+
 class SearchFarmerSchema(BaseModel):
 	fayda_id: str = Field(..., min_length=1)
 	lead_id: str | None = None
@@ -174,23 +205,25 @@ def _norm(name) -> str:
 
 
 def _location_warning(farmer_location, agent_location) -> dict | None:
-	"""A notice when the farmer lives outside the agent's kebele, else None.
+	"""A notice when the farmer lives outside the agent's area, else None.
 
+	The levels are the keys of `farmer_location`, broadest first (settings `location_levels`).
 	Only a warning: assignments in the registry can lag the field, so the agent is never
-	blocked. Kebele names repeat across woredas, so the woreda is compared too. Nothing is
-	said when either side lacks a name to compare.
+	blocked. Every level is compared, not just the lowest, because names repeat across the
+	level above (the same kebele name in two woredas). Nothing is said unless both sides have
+	a name for the lowest level; a broader level missing on either side is not held against them.
 	"""
-	farmer_kebele = _norm(farmer_location.get("kebele_name"))
-	agent_kebele = _norm(agent_location.get("kebele_name"))
-	if not (farmer_kebele and agent_kebele):
+	levels = list(farmer_location)
+	if not levels or not (farmer_location[levels[-1]] and agent_location.get(levels[-1])):
 		return None
-	farmer_woreda = _norm(farmer_location.get("woreda_name"))
-	agent_woreda = _norm(agent_location.get("woreda_name"))
-	same_woreda = not (farmer_woreda and agent_woreda) or farmer_woreda == agent_woreda
-	if farmer_kebele == agent_kebele and same_woreda:
+	if all(
+		not (farmer_location[level] and agent_location.get(level))
+		or _norm(farmer_location[level]) == _norm(agent_location[level])
+		for level in levels
+	):
 		return None
 	return {
-		"message": _("This farmer is registered in a different kebele from yours. You can still continue."),
+		"message": _("This farmer is registered in a different area from yours. You can still continue."),
 		"farmer_location": farmer_location,
 		"agent_location": agent_location,
 	}
@@ -221,7 +254,11 @@ def _lookup_own_record(fayda_id) -> dict:
 @route("/v1/consent/farmers", methods=("GET",), summary="Look up farmer by Fayda ID")
 @validate_request(SearchFarmerSchema)
 @handle_api_errors
-@api_doc(summary="Look up farmer by Fayda ID", tags=["Consent Management"])
+@api_doc(
+	summary="Look up farmer by Fayda ID",
+	tags=["Consent Management"],
+	response_model=FarmerSearchData,
+)
 @rate_limit_per_user(limit=20, window=60)
 def search_farmer(**kwargs):
 	"""Find a farmer by Fayda ID. → staff API search_in_a_register"""

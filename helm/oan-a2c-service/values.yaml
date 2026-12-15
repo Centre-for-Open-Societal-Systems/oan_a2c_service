@@ -80,6 +80,9 @@ openg2pSettings:
   # farmer_data_source: "Aggregation Layer (legacy)"
   # composite_url: "https://aggregation.{{ .Values.global.baseDomain }}"
   agent_api_url: "https://staff-farmer.{{ .Values.global.baseDomain }}"
+  # The DA registry staff API, read for the signed-in agent's area (out-of-area warning on the farmer
+  # search). Empty turns the warning off.
+  da_registry_api_url: "https://da-registry.{{ .Values.global.baseDomain }}"
   # Must equal the partner_id claim of the partner token.
   partner_id: a2c_service
 
