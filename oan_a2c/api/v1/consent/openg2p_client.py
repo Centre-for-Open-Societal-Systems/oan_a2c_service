@@ -93,10 +93,6 @@ class DriftWarnModel(BaseModel):
 # ─── Response schemas ─────────────────────────────────────────────────────────
 
 
-# The Farmer register's id in the farmer registry (g2p_register_definitions); overridable in settings.
-FARMER_REGISTER_ID = "a1a4d25a-1cd4-4356-abac-985a0b3c6bcd"
-
-
 def _display_value(hit, field_name):
 	return next(
 		(f.get("value") for f in hit.get("display_fields") or [] if f.get("field_name") == field_name),
@@ -449,7 +445,7 @@ class OpenG2PClient:
 
 	def lookup_beneficiary(self, national_id) -> dict:
 		"""Find the farmer's registry record by national (Fayda) ID."""
-		if not self.settings.agent_api_url:
+		if not (self.settings.agent_api_url and self.settings.get("farmer_register_id")):
 			frappe.throw(_("OpenG2P integration is not configured. Please contact the administrator."))
 
 		auth_header = frappe.get_request_header("Authorization") or ""
@@ -472,7 +468,7 @@ class OpenG2PClient:
 			f"{self.settings.agent_api_url}/register-data/search_in_a_register",
 			token=token,
 			# The registry's search text indexes the bare foundational (Fayda) number, so a "FAN-" prefix is dropped.
-			json=_search_envelope(self.settings.get("farmer_register_id") or FARMER_REGISTER_ID, wanted),
+			json=_search_envelope(self.settings.get("farmer_register_id"), wanted),
 			headers=_csrf_headers(),
 		)
 
@@ -495,7 +491,7 @@ class OpenG2PClient:
 			)
 		payload = {
 			"internal_record_id": match.get("internal_record_id"),
-			"register_id": self.settings.get("farmer_register_id") or FARMER_REGISTER_ID,
+			"register_id": self.settings.get("farmer_register_id"),
 			"record_name": match.get("record_name"),
 			"phone": _mask_phone(_display_value(match, "primary_phone_number")),
 			"image_url": match.get("record_image_url"),
