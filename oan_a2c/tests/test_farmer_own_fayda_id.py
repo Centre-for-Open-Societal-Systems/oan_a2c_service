@@ -54,7 +54,7 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 		"""The farmer's profile: filled by consent, or the empty one a first lookup makes."""
 		doc = {"doctype": "A2C Farmer Profile", "user": self.farmer}
 		if filled:
-			doc.update(first_name="Own", last_name="Farmer")
+			doc.update(first_name="Own", last_name="Farmer", phone_number="+251911000000")
 		if fayda_id:
 			doc.update(id_type="uid", id_number=fayda_id)
 		return frappe.get_doc(doc).insert(ignore_permissions=True, ignore_mandatory=True)
