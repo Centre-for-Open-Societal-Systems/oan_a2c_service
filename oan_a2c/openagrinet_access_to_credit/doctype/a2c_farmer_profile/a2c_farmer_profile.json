@@ -80,7 +80,7 @@
    "in_list_view": 1,
    "label": "Phone Number",
    "options": "Phone",
-   "reqd": 0,
+   "reqd": 1,
    "search_index": 1
   },
   {

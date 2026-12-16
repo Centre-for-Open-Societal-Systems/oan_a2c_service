@@ -36,6 +36,7 @@ from oan_a2c.a2c_marketplace.stages import (
 	status_payload,
 )
 from oan_a2c.api.utils import (
+	FieldValidationError,
 	apply_status_transition,
 	assert_product_bank_active,
 	check_status_transition,
@@ -253,6 +254,25 @@ def _batch_resolve_loan_types(records: list[dict]) -> None:
 		r["loan_type"] = snap_map.get(r.get("application_id")) or prod_type_map.get(r.get("loan_product"))
 
 
+PROFILE_REQUIRED_NAMES = {"first_name": "First name", "last_name": "Last name"}
+
+
+def _require_profile_names(farmer_doc) -> None:
+	"""Refuse to go on with a farmer profile that lacks a first or last name.
+
+	Without this the profile's own mandatory check fires on save as a bare "Missing
+	Fields" message. Raised per field, so the UI can show each one. A phone number is
+	not checked: consent OTP needs the lead's, so a profile cannot get this far without.
+	"""
+	errors = {
+		field: _("{0} is required for the farmer.").format(_(label))
+		for field, label in PROFILE_REQUIRED_NAMES.items()
+		if not farmer_doc.get(field)
+	}
+	if errors:
+		raise FieldValidationError(errors=errors)
+
+
 def _get_lead(lead_id):
 	if not frappe.db.exists("A2C Lead", lead_id):
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
@@ -452,6 +472,7 @@ def update_basic_profile(
 
 	frappe.has_permission("A2C Farmer Profile", "write", doc=profile_name, throw=True)
 	farmer_doc = frappe.get_doc("A2C Farmer Profile", profile_name)
+	_require_profile_names(farmer_doc)
 
 	changed = False
 	updates = {"email": email, "region": region, "woreda": woreda, "kebele": kebele}
@@ -1097,6 +1118,7 @@ def create_loan_application(**kwargs):
 
 	frappe.has_permission("A2C Farmer Profile", "read", doc=farmer_profile_name, throw=True)
 	farmer_profile = frappe.get_doc("A2C Farmer Profile", farmer_profile_name)
+	_require_profile_names(farmer_profile)
 
 	credit_infos = frappe.get_list(
 		"A2C Credit Information",

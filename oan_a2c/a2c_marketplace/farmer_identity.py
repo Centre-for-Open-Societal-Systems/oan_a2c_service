@@ -104,6 +104,41 @@ def bind_fayda_id(fayda_id, user=None) -> None:
 	)
 
 
+def find_profiles_by_fayda_id(fayda_id) -> list[str]:
+	"""Names of the farmer profiles holding `fayda_id`, compared by digits."""
+	needle = normalize_fayda_id(fayda_id)
+	if not needle:
+		return []
+	rows = frappe.get_all(
+		"A2C Farmer Profile",
+		filters={"id_type": FAYDA_ID_TYPE, "id_number": ("like", f"%{needle}%")},
+		fields=["name", "id_number"],
+	)
+	return [r.name for r in rows if is_same_fayda_id(r.id_number, needle)]
+
+
+def get_or_create_profile_for_fayda_id(fayda_id) -> str:
+	"""The farmer profile for `fayda_id`, created empty if there is none.
+
+	For an agent linking a farmer to a lead: unlike bind_fayda_id the profile has no
+	account. The consent webhook later fills the same profile through the lead.
+	"""
+	existing = find_profiles_by_fayda_id(fayda_id)
+	if existing:
+		return existing[0]
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "A2C Farmer Profile",
+				"id_type": FAYDA_ID_TYPE,
+				"id_number": str(fayda_id).strip(),
+			}
+		)
+		.insert(ignore_permissions=True, ignore_mandatory=True)
+		.name
+	)
+
+
 def refuse_not_own_fayda_id():
 	frappe.throw(_(NOT_OWN_FAYDA_ID_MESSAGE), NotOwnFaydaId)
 

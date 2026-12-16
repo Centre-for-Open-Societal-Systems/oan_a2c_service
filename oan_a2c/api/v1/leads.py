@@ -25,6 +25,10 @@ from oan_auth_service.api.utils import (
 )
 from pydantic import BaseModel, Field, model_validator
 
+from oan_a2c.a2c_marketplace.farmer_identity import (
+	find_profiles_by_fayda_id,
+	get_or_create_profile_for_fayda_id,
+)
 from oan_a2c.a2c_marketplace.permissions import is_platform_admin
 from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
 from oan_a2c.api.utils import apply_status_transition
@@ -47,6 +51,8 @@ class GetLeadsSchema(BaseModel):
 	region: str | None = Field(None, max_length=140)
 	woreda: str | None = Field(None, max_length=140)
 	kebele: str | None = Field(None, max_length=140)
+	# Narrows to the leads linked to the farmer holding this Fayda ID.
+	fayda_id: str | None = Field(None, max_length=140)
 	start_date: SafeDate = None
 	end_date: SafeDate = None
 	min_loan_amount: float | None = Field(None, ge=0, le=999999999999.0)
@@ -69,6 +75,7 @@ class CreateLeadSchema(BaseModel):
 	email: SafeEmail = None
 	lead_source: Literal["Missed Call", "IVR", "SMS", "Agent Entry"] | None = None
 	external_id: str | None = Field(None, max_length=140)
+	fayda_id: str | None = Field(None, min_length=1, max_length=140)
 
 
 class AddLeadCreditInfoSchema(BaseModel):
@@ -144,6 +151,7 @@ class ScheduleVisitSchema(BaseModel):
 
 class GetVisitSchedulesSchema(BaseModel):
 	lead_id: str | None = None
+	fayda_id: str | None = Field(None, max_length=140)
 	start_date: SafeDate = None
 	end_date: SafeDate = None
 	status: str | None = None
@@ -181,6 +189,7 @@ def get_leads(**kwargs):
 	region = kwargs.get("region")
 	woreda = kwargs.get("woreda")
 	kebele = kwargs.get("kebele")
+	fayda_id = kwargs.get("fayda_id")
 
 	# Sorting: sort_by is Literal-constrained to safe columns (both native to
 	# A2C Lead -- loan_amount is denormalized from Credit Information), so it can't
@@ -291,6 +300,11 @@ def get_leads(**kwargs):
 			filters.append(["farmer_profile", "in", matching_profiles])
 		else:
 			filters.append(["name", "in", ["__NONE__"]])
+
+	# Farmer filter: the lead's only link to a farmer is `farmer_profile`.
+	if fayda_id:
+		farmer_profiles = find_profiles_by_fayda_id(fayda_id)
+		filters.append(["farmer_profile", "in", farmer_profiles or ["__NONE__"]])
 
 	# 4. Construct Search Or-Filters
 	or_filters = []
@@ -472,6 +486,8 @@ def create_lead(**kwargs):
 			)
 
 	lead = frappe.new_doc("A2C Lead")
+	if kwargs.get("fayda_id"):
+		lead.farmer_profile = get_or_create_profile_for_fayda_id(kwargs["fayda_id"])
 	lead.phone_number = phone_number
 	lead.first_name = first_name
 	lead.last_name = last_name
@@ -504,6 +520,7 @@ def create_lead(**kwargs):
 				"lead_source": lead.lead_source,
 				"external_id": lead.external_id,
 				"status": lead.status,
+				"farmer_profile": lead.farmer_profile,
 			},
 		},
 		message="Lead created successfully.",
@@ -1173,6 +1190,7 @@ def get_visit_schedules(**kwargs):
 	- Utilizes frappe.get_list for RBAC & user permission isolation.
 	"""
 	lead_id = kwargs.get("lead_id")
+	fayda_id = kwargs.get("fayda_id")
 	start_date = kwargs.get("start_date")
 	end_date = kwargs.get("end_date")
 	status = kwargs.get("status")
@@ -1186,6 +1204,13 @@ def get_visit_schedules(**kwargs):
 	filters = []
 	if lead_id:
 		filters.append(["lead", "=", lead_id])
+	if fayda_id:
+		farmer_leads = frappe.get_all(
+			"A2C Lead",
+			filters={"farmer_profile": ("in", find_profiles_by_fayda_id(fayda_id) or ["__NONE__"])},
+			pluck="name",
+		)
+		filters.append(["lead", "in", farmer_leads or ["__NONE__"]])
 	if status:
 		filters.append(["status", "=", status])
 
