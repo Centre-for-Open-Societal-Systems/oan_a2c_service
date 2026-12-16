@@ -268,15 +268,40 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 		inst.create_otp_request.assert_not_called()
 		self.assertFalse(frappe.db.exists("A2C Consent Request", {"farmer_fayda_id": self.other_id}))
 
-	def test_request_otp_needs_the_farmers_own_id_on_record(self):
+	def test_first_request_otp_binds_fayda_id_on_profile_without_prior_search(self):
 		frappe.set_user(self.farmer)
 		with patch(CLIENT) as client:
 			inst = self._registry(client)
+			res = request_otp(fayda_id=self.own_id)
+
+		self.assertEqual(res["status"], "success")
+		inst.create_otp_request.assert_called_once_with(self.own_id)
+		self.assertEqual(get_own_fayda_id(self.farmer), self.own_id)
+		profile = self._profile_row()
+		self.assertIsNotNone(profile)
+		self.assertEqual(
+			frappe.db.get_value("A2C Farmer Profile", profile.name, "consent_id"),
+			res["data"]["consent_request"],
+		)
+
+		# Subsequent request with a different Fayda ID is refused.
+		with patch(CLIENT) as client:
+			inst2 = self._registry(client)
+			res2 = request_otp(fayda_id=self.other_id)
+
+		self._assert_refused(res2)
+		inst2.create_otp_request.assert_not_called()
+
+	def test_failed_first_request_otp_does_not_bind_fayda_id(self):
+		frappe.set_user(self.farmer)
+		with patch(CLIENT) as client:
+			inst = self._registry(client)
+			inst.create_otp_request.side_effect = frappe.ValidationError("Unknown Fayda ID")
 			res = request_otp(fayda_id=self.other_id)
 
 		self.assertEqual(res["status"], "error")
-		self.assertEqual(res["code"], "VALIDATION_ERROR")
-		inst.create_otp_request.assert_not_called()
+		self.assertIsNone(get_own_fayda_id(self.farmer))
+		self.assertIsNone(self._profile_row())
 
 	def test_another_persons_consent_is_refused_at_application(self):
 		"""A consent raised for someone else (as the bug allowed) cannot carry an application."""
