@@ -88,7 +88,7 @@ class TestFarmerSms(IntegrationTestCase):
 
 	def msg(self, name):
 		self.assertIsNotNone(name)
-		return frappe.get_doc("OAN Message", name)
+		return frappe.get_doc("SMS Log", name)
 
 	def test_status_changes_queue_the_matching_farmer_event(self):
 		cases = {
@@ -100,17 +100,19 @@ class TestFarmerSms(IntegrationTestCase):
 		}
 		for (status, stage), event in cases.items():
 			m = self.msg(notify.notify_status_change(app_doc(), status, stage))
-			self.assertEqual((m.event, m.purpose, m.recipient), (event, "transactional", PHONE))
-			self.assertEqual(m.source_reference, f"a2c:{APP}:{event}")
-			self.assertEqual((m.reference_doctype, m.reference_name), ("A2C Loan Application", APP))
-			self.assertIn(APP, m.text)
+			self.assertEqual(
+				(m.oan_event, m.oan_purpose, m.requested_numbers), (event, "transactional", PHONE)
+			)
+			self.assertEqual(m.oan_source_reference, f"a2c:{APP}:{event}")
+			self.assertEqual((m.oan_reference_doctype, m.oan_reference_name), ("A2C Loan Application", APP))
+			self.assertIn(APP, m.message)
 		self.assertIsNone(notify.notify_status_change(app_doc(), "Active", None))
 
 	def test_stage_moves_on_a_closed_application_send_only_paid_out(self):
 		for status, stage in (("Completed", "Loan Closed"), ("Rejected", "Appeal Noted")):
 			self.assertIsNone(notify.notify_status_change(app_doc(), status, stage, status_changed=False))
 		m = self.msg(notify.notify_status_change(app_doc(), "Completed", "Disbursed", status_changed=False))
-		self.assertEqual(m.event, "loan_disbursed")
+		self.assertEqual(m.oan_event, "loan_disbursed")
 
 	def test_paid_out_only_for_a_disbursed_stage(self):
 		self.assertEqual(events.event_for_transition("Completed", " disbursed "), "loan_disbursed")
@@ -119,13 +121,13 @@ class TestFarmerSms(IntegrationTestCase):
 
 	def test_submitted_event_without_a_bank_names_your_bank(self):
 		m = self.msg(notify.notify_application(app_doc(), "application_submitted"))
-		self.assertIn("sent to your bank", m.text)
-		self.assertIsNone(m.expires_at)
+		self.assertIn("sent to your bank", m.message)
+		self.assertIsNone(m.oan_expires_at)
 
 	def test_untranslated_language_falls_back_to_english(self):
 		m = self.msg(notify.notify_application(app_doc(language="አማርኛ"), "stage_changed"))
-		self.assertEqual(m.language, "am")
-		self.assertTrue(m.text.startswith("OAN Credit:"))
+		self.assertEqual(m.oan_language, "am")
+		self.assertTrue(m.message.startswith("OAN Credit:"))
 
 	def test_no_phone_no_message(self):
 		self.assertIsNone(notify.notify_application(app_doc(phone_number=None), "stage_changed"))
@@ -140,26 +142,34 @@ class TestFarmerSms(IntegrationTestCase):
 
 		with mock.patch.object(frappe.db, "get_value", side_effect=bank_name):
 			m = self.msg(notify.notify_application(app_doc(bank="BANK-1"), "application_submitted"))
-		self.assertIn("B" * 29 + ".", m.text)
+		self.assertIn("B" * 29 + ".", m.message)
 
 	def test_visit_scheduled_expires_at_the_visit(self):
 		doc = visit_doc()
 		notify.on_visit_insert(doc)
-		name = frappe.db.get_value("OAN Message", {"reference_name": doc.name, "event": "visit_scheduled"})
+		name = frappe.db.get_value(
+			"SMS Log", {"oan_reference_name": doc.name, "oan_event": "visit_scheduled"}
+		)
 		m = self.msg(name)
-		self.assertEqual((m.recipient, m.source_reference), (PHONE, f"a2c:{doc.name}:visit_scheduled"))
-		self.assertIn("Kebele 01 office", m.text)
-		self.assertIsNotNone(m.expires_at)
+		self.assertEqual(
+			(m.requested_numbers, m.oan_source_reference), (PHONE, f"a2c:{doc.name}:visit_scheduled")
+		)
+		self.assertIn("Kebele 01 office", m.message)
+		self.assertIsNotNone(m.oan_expires_at)
 
 	def test_visit_cancelled_only_on_the_change_to_cancelled(self):
 		notify.on_visit_update(visit_doc(status="Cancelled"))  # status did not change
 		notify.on_visit_update(visit_doc(status="Completed", changed=("status",)))
 		self.assertFalse(
-			frappe.db.exists("OAN Message", {"reference_name": "VSCH-2026-91001", "event": "visit_cancelled"})
+			frappe.db.exists(
+				"SMS Log", {"oan_reference_name": "VSCH-2026-91001", "oan_event": "visit_cancelled"}
+			)
 		)
 		notify.on_visit_update(visit_doc(status="Cancelled", changed=("status",)))
 		self.assertTrue(
-			frappe.db.exists("OAN Message", {"reference_name": "VSCH-2026-91001", "event": "visit_cancelled"})
+			frappe.db.exists(
+				"SMS Log", {"oan_reference_name": "VSCH-2026-91001", "oan_event": "visit_cancelled"}
+			)
 		)
 
 	def test_visit_time_as_stored_or_typed(self):
