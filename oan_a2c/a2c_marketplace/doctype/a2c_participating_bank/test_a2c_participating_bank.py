@@ -125,3 +125,29 @@ class IntegrationTestA2CParticipatingBank(IntegrationTestCase):
 		self._set_bank_status("Suspended")
 
 		self.assertEqual(self._status(elsewhere.name), "Active")
+
+	def test_patch_withdraws_products_of_banks_suspended_before_the_fix(self):
+		from oan_a2c.patches.withdraw_products_of_suspended_banks import execute
+
+		active = self._product("Pre-fix", "Active")
+		rejected = self._product("Pre-fix rejected", "Rejected")
+		# Suspended the way it happened before the fix: the status changed, the
+		# products did not.
+		self.bank.db_set("status", "Suspended")
+		self.assertEqual(self._status(active), "Active")
+
+		execute()
+
+		self.assertEqual(self._status(active), "Pending Approval")
+		self.assertEqual(self._status(rejected), "Rejected")
+		self._set_bank_status("Active")
+		self.assertEqual(self._status(active), "Pending Approval")
+
+	def test_patch_leaves_active_banks_alone(self):
+		from oan_a2c.patches.withdraw_products_of_suspended_banks import execute
+
+		active = self._product("Live bank", "Active")
+
+		execute()
+
+		self.assertEqual(self._status(active), "Active")

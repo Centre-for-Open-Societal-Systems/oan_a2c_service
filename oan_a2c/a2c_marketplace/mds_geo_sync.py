@@ -21,7 +21,7 @@ DOCTYPE = "A2C Administrative Area"
 SETTINGS_DOCTYPE = "A2C OpenG2P Settings"
 JOB_METHOD = "oan_a2c.a2c_marketplace.mds_geo_sync.sync_from_mds"
 JOB_QUEUE = "long"
-JOB_TIMEOUT = 900
+JOB_TIMEOUT = 3600
 REQUEST_TIMEOUT = (10, 30)
 PAGE_SIZE = 1000
 

@@ -1,6 +1,10 @@
 # Copyright (c) 2026, OAN and contributors
 # For license information, please see license.txt
 
+import re
+
+import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint
 
@@ -12,6 +16,13 @@ class A2COpenG2PSettings(Document):
 		# but does not trim, so strip it here for every URL field on the doctype.
 		for df in self.meta.get("fields", {"fieldtype": "Data", "options": "URL"}):
 			self.set(df.fieldname, (self.get(df.fieldname) or "").rstrip("/"))
+
+		pattern = (self.get("national_id_pattern") or "").strip()
+		if pattern:
+			try:
+				re.compile(pattern)
+			except re.error as err:
+				frappe.throw(_("Invalid National ID Pattern: {0}").format(str(err)))
 
 	def on_update(self):
 		if cint(self.mds_geo_sync_enabled) and (self.mds_base_url or "").strip():

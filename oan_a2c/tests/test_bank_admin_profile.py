@@ -335,3 +335,18 @@ class TestAccountEmailLookups(unittest.TestCase):
 
 		self.assertEqual(user.name, self.member)
 		self.assertFalse(frappe.db.exists("User", self.member_email))
+
+	def test_resolve_user_emails_hides_synthetic_domain(self):
+		from oan_a2c.api.auth import resolve_user_emails, user_display_email
+
+		phone_only = _account("A2C Bank Agent", None, bank=self.bank)
+		self._track(phone_only)
+
+		resolved = resolve_user_emails([self.member, phone_only, "Administrator"])
+		self.assertEqual(resolved[self.member], self.member_email)
+		self.assertNotIn(SYNTHETIC_DOMAIN, resolved[phone_only])
+		self.assertNotIn("Administrator", resolved)
+
+		self.assertEqual(user_display_email(self.member), self.member_email)
+		self.assertEqual(user_display_email("Administrator"), "Administrator")
+		self.assertNotIn(SYNTHETIC_DOMAIN, user_display_email(phone_only) or "")

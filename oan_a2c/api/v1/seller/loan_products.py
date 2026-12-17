@@ -23,6 +23,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	get_user_bank,
 	is_bank_unbound,
 )
+from oan_a2c.api.auth import _SYNTHETIC_USER_DOMAIN, resolve_user_emails
 from oan_a2c.api.v1.seller.taxonomy import LOAN_TYPE_REQUIRED, add_product_terms, assert_terms_exist
 
 route = prefixed("/api")
@@ -561,7 +562,14 @@ def get_product_comment(**kwargs):
 		limit_page_length=1,
 	)
 
+	performer_map = resolve_user_emails([e.get("performed_by") for e in events if e.get("performed_by")])
 	for event in events:
 		event.creation = to_tz_aware_iso(event.creation)
+		raw_performer = event.get("performed_by")
+		if raw_performer:
+			if raw_performer in performer_map:
+				event["performed_by"] = performer_map[raw_performer]
+			elif raw_performer.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN):
+				event["performed_by"] = None
 
 	return success_response(data={"comment": events})

@@ -235,6 +235,11 @@ def process_consent_data(data, consent_doc_name, consent_request_id):
 			if v is not None and v != "":
 				farmer_profile.set(k, v)
 
+		# Phone number is mandatory on the profile, and the registry may hold none: the
+		# number the agent captured on the lead stands in.
+		if not farmer_profile.phone_number and lead_id:
+			farmer_profile.phone_number = frappe.db.get_value("A2C Lead", lead_id, "phone_number")
+
 		# Binding a profile to a User grants that account visibility of this farmer's
 		# applications, so it is only done on an exact match against a user who
 		# already holds the farmer role -- never as a side effect of a loose lookup.
