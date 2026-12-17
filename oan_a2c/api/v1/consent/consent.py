@@ -466,6 +466,15 @@ def request_otp(**kwargs):
 				frappe.ValidationError,
 			)
 		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		linked_profile = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
+		linked_fayda = (
+			frappe.db.get_value("A2C Farmer Profile", linked_profile, "id_number") if linked_profile else None
+		)
+		if linked_fayda and not is_same_fayda_id(fayda_id, linked_fayda):
+			frappe.throw(
+				_("The Fayda ID does not match the farmer linked to this lead."),
+				frappe.ValidationError,
+			)
 	elif not _acts_for_self():
 		# Every consent request must be anchored to an identity: the farmer's own
 		# account for self-service, or a lead when raised on their behalf. Without
