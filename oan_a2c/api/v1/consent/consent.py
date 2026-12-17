@@ -491,15 +491,11 @@ def request_otp(**kwargs):
 			frappe.ValidationError,
 		)
 	else:
-		# A2C-563: a farmer raises consent only for their own Fayda ID, which the
-		# lookup in search_farmer records. Checked before the idempotency cache, so
-		# a replayed key cannot return a consent request for another ID.
-		if not get_own_fayda_id():
-			frappe.throw(
-				_("Search for your Fayda ID before requesting consent."),
-				frappe.ValidationError,
-			)
-		assert_own_fayda_id(fayda_id)
+		# A2C-563: a farmer raises consent only for their own Fayda ID. Once an ID
+		# is recorded on their profile, any other ID is refused before the
+		# idempotency cache so a replayed key cannot return another ID's consent.
+		if get_own_fayda_id():
+			assert_own_fayda_id(fayda_id)
 
 	# Idempotency lock & check using Redis cache
 	if idempotency_key:
@@ -589,24 +585,25 @@ def request_otp(**kwargs):
 		doc.status = "Pending OTP"
 		doc.insert(ignore_permissions=False)
 
+		# Consent Manager call — raises the OTP consent request; the code goes to the farmer.
+		cm_request = client.create_otp_request(fayda_id, **otp_kwargs)
+
 		if lead_id:
 			# Denormalised "latest attempt" cache, mirroring A2C Farmer Profile.consent_id.
 			# db.set_value deliberately: a consent write must not run (or trip) unrelated
 			# Lead validation such as the phone-uniqueness and verification gates.
 			frappe.db.set_value("A2C Lead", lead_id, "consent_id", doc.name, update_modified=False)
-		else:
-			from oan_a2c.a2c_marketplace.permissions import get_user_farmer_profile, is_farmer
+		elif _acts_for_self():
+			from oan_a2c.a2c_marketplace.permissions import get_user_farmer_profile
 
-			user = frappe.session.user
-			if is_farmer(user):
-				profile_name = get_user_farmer_profile(user)
-				if profile_name:
-					frappe.db.set_value(
-						"A2C Farmer Profile", profile_name, "consent_id", doc.name, update_modified=False
-					)
-
-		# Consent Manager call — raises the OTP consent request; the code goes to the farmer.
-		cm_request = client.create_otp_request(fayda_id, **otp_kwargs)
+			# First OTP request for a self-service farmer binds their Fayda ID
+			# once the Consent Manager accepts it (so a failed/unknown ID binds nothing).
+			bind_fayda_id(fayda_id)
+			profile_name = get_user_farmer_profile(frappe.session.user)
+			if profile_name:
+				frappe.db.set_value(
+					"A2C Farmer Profile", profile_name, "consent_id", doc.name, update_modified=False
+				)
 
 		# Record what was actually asked for: purpose and scopes are fixed here, not at submit.
 		doc.otp_transaction_id = cm_request["id"]

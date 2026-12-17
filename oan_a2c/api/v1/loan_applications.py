@@ -35,6 +35,7 @@ from oan_a2c.a2c_marketplace.stages import (
 	resolve_status_filter,
 	status_payload,
 )
+from oan_a2c.api.auth import user_by_email, user_display_email
 from oan_a2c.api.utils import (
 	FieldValidationError,
 	apply_status_transition,
@@ -552,7 +553,7 @@ def get_full_profile(**kwargs):
 		"sequence": status_info["sequence"],
 		"is_terminal": status_info["is_terminal"],
 		"is_successful": status_info["is_successful"],
-		"loan_officer": doc.loan_officer,
+		"loan_officer": user_display_email(doc.loan_officer) if doc.loan_officer else None,
 		"loan_officer_name": loan_officer_name,
 		"creation": to_tz_aware_iso(doc.creation),
 		"submitted_at": to_tz_aware_iso(doc.submitted_at) if doc.submitted_at else None,
@@ -963,8 +964,9 @@ def upload_supporting_documents(**kwargs):
 
 	if uploaded_files:
 		filenames = ", ".join(f["file_name"] for f in uploaded_files)
+		actor_label = user_display_email(frappe.session.user) or "System"
 		description = _("Uploaded {0} document(s): {1}\nUpdated by: {2}").format(
-			len(uploaded_files), filenames, frappe.session.user
+			len(uploaded_files), filenames, actor_label
 		)
 		audit_event = frappe.new_doc("A2C Loan Application Audit Event")
 		audit_event.loan_application = application_id
@@ -1065,8 +1067,9 @@ def delete_supporting_document(**kwargs):
 	file_name = frappe.db.get_value("File", file_id, "file_name")
 	frappe.delete_doc("File", file_id, ignore_permissions=False)
 
+	actor_label = user_display_email(frappe.session.user) or "System"
 	description = "{0}\n{1}".format(
-		_("Deleted document: {0}").format(file_name), _("Updated by: {0}").format(frappe.session.user)
+		_("Deleted document: {0}").format(file_name), _("Updated by: {0}").format(actor_label)
 	)
 	audit_event = frappe.new_doc("A2C Loan Application Audit Event")
 	audit_event.loan_application = application_id
@@ -1316,7 +1319,9 @@ def update_loan_status(**kwargs):
 	description = _("Changed to {0} ({1})").format(resolved["stage_label"], target_archetype)
 	if reason:
 		description += f"\nReason: {reason}"
-	description += f"\nUpdated by: {frappe.session.user}"
+	actor_label = user_display_email(frappe.session.user)
+	if actor_label:
+		description += f"\nUpdated by: {actor_label}"
 
 	audit_event = frappe.new_doc("A2C Loan Application Audit Event")
 	audit_event.loan_application = application_id
@@ -1379,26 +1384,22 @@ def assign_loan_officer(**kwargs):
 
 	frappe.has_permission("A2C Loan Application", "write", doc=application_id, throw=True)
 
-	if not frappe.db.exists("User", {"email": loan_officer, "enabled": 1}):
-		if not frappe.db.exists("User", {"name": loan_officer, "enabled": 1}):
-			frappe.throw(
-				_("User '{0}' is not a valid active user").format(loan_officer), frappe.DoesNotExistError
-			)
+	officer_user = user_by_email(loan_officer) or loan_officer
+	if not frappe.db.exists("User", {"name": officer_user, "enabled": 1}):
+		frappe.throw(
+			_("User '{0}' is not a valid active user").format(loan_officer), frappe.DoesNotExistError
+		)
 
 	doc = _get_app(application_id)
-	doc.loan_officer = loan_officer
+	doc.loan_officer = officer_user
 	doc.save(ignore_permissions=False)
 
-	officer_name = (
-		frappe.db.get_value("User", {"email": loan_officer}, "full_name")
-		or frappe.db.get_value("User", loan_officer, "full_name")
-		or loan_officer
-	)
+	officer_name = frappe.db.get_value("User", officer_user, "full_name") or loan_officer
 
 	return success_response(
 		data={
 			"application_id": doc.name,
-			"loan_officer": doc.loan_officer,
+			"loan_officer": user_display_email(officer_user) or officer_user,
 			"loan_officer_name": officer_name,
 		},
 		message="Loan officer assigned successfully.",
