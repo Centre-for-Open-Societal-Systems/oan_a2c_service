@@ -29,6 +29,13 @@ class A2CAdministrativeArea(NestedSet):
 	def validate(self):
 		self.set_tree_metadata()
 
+	def on_update(self):
+		# The MDS sync sets this flag and rebuilds the tree once at the end; per-row
+		# nested-set maintenance rewrites lft/rgt across the whole table on every insert.
+		if frappe.flags.ignore_nsm:
+			return
+		super().on_update()
+
 	def set_tree_metadata(self):
 		"""Compute depth, country, and materialized path_code."""
 		if not self.parent_administrative_area:
