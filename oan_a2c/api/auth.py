@@ -183,10 +183,38 @@ def account_email(user_doc) -> str | None:
 	an address anyone can write to; the real one is `oan_login_email`. Accounts created
 	inside this app (create_user_account) are named by their real address.
 	"""
-	email = (user_doc.get("oan_login_email") or user_doc.email or "").strip().lower()
+	email = (user_doc.get("oan_login_email") or user_doc.get("email") or "").strip().lower()
 	if not email or email.endswith(_SYNTHETIC_USER_DOMAIN):
 		return None
 	return email
+
+
+def resolve_user_emails(user_ids: list[str | None]) -> dict[str, str]:
+	"""Map synthetic User docnames (`*@id.openagrinet.internal`) to their login email or full_name."""
+	synthetic_ids = [u for u in set(user_ids) if u and u.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN)]
+	if not synthetic_ids:
+		return {}
+	rows = frappe.get_all(
+		"User",
+		filters={"name": ["in", synthetic_ids]},
+		fields=["name", "email", "oan_login_email", "full_name"],
+		ignore_permissions=True,
+	)
+	mapping: dict[str, str] = {}
+	for row in rows:
+		label = account_email(row) or (row.get("full_name") or "").strip()
+		if label:
+			mapping[row["name"]] = label
+	return mapping
+
+
+def user_display_email(user_id: str | None) -> str | None:
+	"""Return the login email for synthetic users (falling back to full_name), or `user_id` as-is."""
+	if not user_id:
+		return None
+	if not user_id.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN):
+		return user_id
+	return resolve_user_emails([user_id]).get(user_id)
 
 
 def user_by_email(email: str | None) -> str | None:

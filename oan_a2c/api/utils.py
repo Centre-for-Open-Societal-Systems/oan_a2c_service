@@ -431,13 +431,17 @@ def sync_lead_with_loan(loan_doc):
 		frappe.set_user(actor)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
 		frappe.local.form_dict = form_dict
 
+	from oan_a2c.api.auth import user_display_email
+
 	audit_event = frappe.new_doc("A2C Lead Audit Event")
 	audit_event.lead = lead_id
 	audit_event.event_type = "Status Changed"
 	audit_event.event_title = "Status Updated"
 	description = _("Changed to {0}").format(steps[-1])
 	description += f"\nReason: loan application {loan_doc.name} is {loan_doc.stage_label or loan_state}"
-	description += f"\nUpdated by: {actor}"
+	actor_label = user_display_email(actor)
+	if actor_label:
+		description += f"\nUpdated by: {actor_label}"
 	audit_event.event_description = description
 	audit_event.insert(ignore_permissions=True)
 

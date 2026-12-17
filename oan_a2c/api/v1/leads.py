@@ -27,6 +27,13 @@ from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.permissions import is_platform_admin
 from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
+from oan_a2c.api.auth import (
+	_SYNTHETIC_USER_DOMAIN,
+	account_email,
+	resolve_user_emails,
+	user_by_email,
+	user_display_email,
+)
 from oan_a2c.api.utils import apply_status_transition
 
 route = prefixed("/api")
@@ -796,7 +803,9 @@ def update_lead_status(**kwargs):
 	description = _("Changed to {0}").format(status)
 	if reason:
 		description += f"\nReason: {reason}"
-	description += f"\nUpdated by: {frappe.session.user}"
+	actor_label = user_display_email(frappe.session.user)
+	if actor_label:
+		description += f"\nUpdated by: {actor_label}"
 
 	audit_event = frappe.new_doc("A2C Lead Audit Event")
 	audit_event.lead = lead_id
@@ -877,6 +886,7 @@ def get_assignable_users(**kwargs):
 		fuzzy = f"%{search_query}%"
 		or_filters.append(["full_name", "like", fuzzy])
 		or_filters.append(["email", "like", fuzzy])
+		or_filters.append(["oan_login_email", "like", fuzzy])
 		or_filters.append(["name", "like", fuzzy])
 
 	# Query total count for pagination.
@@ -895,7 +905,7 @@ def get_assignable_users(**kwargs):
 	# ignore_permissions=True is required because standard users lack permissions to query the system User table.
 	users = frappe.get_list(
 		"User",
-		fields=["name", "email", "full_name", "username", "location"],
+		fields=["name", "email", "oan_login_email", "full_name", "username", "location"],
 		filters=user_filters,
 		or_filters=or_filters or None,
 		order_by="full_name asc",
@@ -911,10 +921,11 @@ def get_assignable_users(**kwargs):
 		agent_id = u.username or f"AG-2024-{zlib.adler32(u.name.encode('utf-8')) % 10000:04d}"
 		# Map user's location as their region, fallback to Oromia if blank
 		region = u.location or "Oromia"
+		login_email = account_email(u) or ("" if u.name.endswith(_SYNTHETIC_USER_DOMAIN) else u.name)
 
 		formatted_results.append(
 			{
-				"email": u.email or u.name,
+				"email": login_email,
 				"full_name": u.full_name or u.name,
 				"agent_id": agent_id,
 				"region": region,
@@ -958,27 +969,22 @@ def assign_lead(**kwargs):
 	if not frappe.db.exists("A2C Lead", lead_id):
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
 
-	# Verify assignee is a valid enabled User
-	if not frappe.db.exists("User", {"email": assigned_to, "enabled": 1}):
-		# Fallback check by username/name
-		if not frappe.db.exists("User", {"name": assigned_to, "enabled": 1}):
-			frappe.throw(
-				_("User '{0}' is not a valid active agent").format(assigned_to), frappe.DoesNotExistError
-			)
+	# Verify assignee is a valid enabled User (accept login email or User docname)
+	assignee_user = user_by_email(assigned_to) or assigned_to
+	if not frappe.db.exists("User", {"name": assignee_user, "enabled": 1}):
+		frappe.throw(
+			_("User '{0}' is not a valid active agent").format(assigned_to), frappe.DoesNotExistError
+		)
 
 	# Retrieve user's full name for timeline logging
-	assignee_name = (
-		frappe.db.get_value("User", {"email": assigned_to}, "full_name")
-		or frappe.db.get_value("User", assigned_to, "full_name")
-		or assigned_to
-	)
+	assignee_name = frappe.db.get_value("User", assignee_user, "full_name") or assigned_to
 
 	from frappe.utils import today
 
 	now_date = today()
 
 	lead_doc = frappe.get_doc("A2C Lead", lead_id)
-	lead_doc.assigned_to = assigned_to
+	lead_doc.assigned_to = assignee_user
 	lead_doc.assigned_date = now_date
 	lead_doc.save(ignore_permissions=False)
 
@@ -991,7 +997,11 @@ def assign_lead(**kwargs):
 	audit_event.insert(ignore_permissions=True)
 
 	return success_response(
-		data={"lead_id": lead_id, "assigned_to": assigned_to, "assigned_date": now_date},
+		data={
+			"lead_id": lead_id,
+			"assigned_to": user_display_email(assignee_user) or assignee_user,
+			"assigned_date": now_date,
+		},
 		message="Lead assigned successfully.",
 	)
 
@@ -1020,7 +1030,10 @@ def add_lead_comment(**kwargs):
 	audit_event.event_description = content
 	audit_event.insert(ignore_permissions=False)
 
-	return success_response(data={"comment_id": audit_event.name}, message="Comment added successfully.")
+	return success_response(
+		data={"comment_id": audit_event.name, "owner": user_display_email(frappe.session.user)},
+		message="Comment added successfully.",
+	)
 
 
 @route("/v1/leads/<lead_id>/timeline", methods=("GET",), summary="Get a lead's activity timeline")
@@ -1050,9 +1063,16 @@ def get_lead_timeline(**kwargs):
 		order_by="creation desc",
 	)
 
+	owner_map = resolve_user_emails([e.get("owner") for e in timeline if e.get("owner")])
 	for event in timeline:
 		if event.get("creation"):
 			event["creation"] = to_tz_aware_iso(event["creation"])
+		raw_owner = event.get("owner")
+		if raw_owner:
+			if raw_owner in owner_map:
+				event["owner"] = owner_map[raw_owner]
+			elif raw_owner.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN):
+				event["owner"] = None
 
 	return success_response(
 		data={"lead_id": lead_id, "timeline": timeline}, message="Lead timeline retrieved successfully"
@@ -1222,6 +1242,15 @@ def get_visit_schedules(**kwargs):
 		page_length=page_length,
 		order_by="visit_date desc, visit_time desc",
 	)
+
+	scheduler_map = resolve_user_emails([s.get("scheduled_by") for s in schedules if s.get("scheduled_by")])
+	for schedule in schedules:
+		raw_scheduler = schedule.get("scheduled_by")
+		if raw_scheduler:
+			if raw_scheduler in scheduler_map:
+				schedule["scheduled_by"] = scheduler_map[raw_scheduler]
+			elif raw_scheduler.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN):
+				schedule["scheduled_by"] = None
 
 	total_pages = -(-total_count // page_length)
 	has_next = start + page_length < total_count
