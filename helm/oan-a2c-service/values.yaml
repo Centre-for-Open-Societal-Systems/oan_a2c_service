@@ -251,6 +251,20 @@ frappe:
         memory: 256Mi
 
   jobs:
+    configure:
+      # Include webserver_host and webserver_port in common_site_config.json for Frappe v16.53+ / check-backend.js.
+      args:
+      - >
+        ls -1 apps > sites/apps.txt;
+        [[ -f sites/common_site_config.json ]] || echo "{}" > sites/common_site_config.json;
+        bench set-config -gp db_port $DB_PORT;
+        bench set-config -g db_host $DB_HOST;
+        bench set-config -g redis_cache $REDIS_CACHE;
+        bench set-config -g redis_queue $REDIS_QUEUE;
+        bench set-config -g redis_socketio $REDIS_QUEUE;
+        bench set-config -gp socketio_port $SOCKETIO_PORT;
+        bench set-config -g webserver_host a2c-frappe-gunicorn;
+        bench set-config -gp webserver_port 8000;
     createSite:
       adminExistingSecret: oan-a2c-admin
       installApps:
