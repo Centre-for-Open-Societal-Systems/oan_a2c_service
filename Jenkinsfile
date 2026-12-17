@@ -13,6 +13,11 @@
 //                   and ci/deploy-gateway.sh install them on the QA cluster (qa.oanstaging.com). The chart is
 //                   published to repository/staging of oan-helm. Nothing is rebuilt.
 //
+//    main        -> builds and deploys nothing. Gated (admin): the staging chart of main's code, its image tagged
+//                   main-<commit12> by digest after its provenance label is checked (ci/a2c_main.py); the ATI pin is
+//                   proposed in dist/a2c-main.json. Every develop image is labelled with the commits it holds
+//                   (ci/build_provenance.sh). Pull requests: develop -> staging -> main only (ci/check_promotion.sh).
+//
 //  Tags:  <__version__>-<branch>.<build>, e.g. 0.0.1-develop.57 / 0.0.1-staging.58 (= chart version)
 //
 //  Agent needs: docker(+buildx), aws cli v2, git.
@@ -84,6 +89,12 @@ pipeline {
             git clone --depth 1 https://github.com/frappe/frappe_docker.git frappe_docker
 
             AUTH_BRANCH="develop"
+            export AUTH_BRANCH
+
+            # Provenance: the apps are installed by branch name, so the build is bracketed by the branch heads
+            # (oan_a2c_service must be at this build's commit) and the image is labelled with the commits it holds.
+            bash ci/build_provenance.sh before
+            PROVENANCE_LABELS=$(bash ci/build_provenance.sh labels)
 
             # OAN Messaging connector (a required app), on the same branch as oan_auth_service.
             CONNECTOR_REPO="https://github.com/Centre-for-Open-Societal-Systems/oan_messaging_service.git"
@@ -96,10 +107,14 @@ pipeline {
               --build-arg FRAPPE_PATH=${FRAPPE_PATH} \
               --build-arg FRAPPE_BRANCH=${FRAPPE_BRANCH} \
               --secret id=apps_json,src=/tmp/apps.json \
+              ${PROVENANCE_LABELS} \
               --tag ${IMAGE_URI}:${IMMUTABLE_TAG} \
               --tag ${IMAGE_URI}:${MOVING_TAG} \
               --file images/layered/Containerfile \
               --network=host --load .
+            cd ..
+            # Stops before the push when a branch moved while the image was built.
+            bash ci/build_provenance.sh after
             echo "Built ${IMAGE_URI}:${IMMUTABLE_TAG}"
           '''
         }
@@ -138,6 +153,37 @@ pipeline {
                        ${SEED_IMAGE_URI}:${IMMUTABLE_TAG} ${SEED_IMAGE_URI}:${MOVING_TAG} || true
             echo "Pushed ${IMAGE_URI}:${IMMUTABLE_TAG} and ${SEED_IMAGE_URI}:${IMMUTABLE_TAG}"
           '''
+        }
+      }
+    }
+
+    stage('Promotion path') {
+      // develop -> staging -> main only (ci/check_promotion.sh); a pull request from elsewhere fails here.
+      when { changeRequest() }
+      steps {
+        // A fork's branch may be called staging too: only this repository's branches count.
+        withEnv(["PROMOTION_HEAD=${env.CHANGE_FORK ? 'fork' : env.CHANGE_BRANCH}"]) {
+          sh 'bash ci/check_promotion.sh pull-request "$CHANGE_TARGET" "$PROMOTION_HEAD"'
+        }
+      }
+    }
+
+    // main: builds and deploys nothing. Once an admin approves, the chart staging (UAT) ran with main's code becomes
+    // main's: ci/check_promotion.sh main (main's tree is a staging commit's tree), then ci/a2c_main.py finds that chart
+    // in oan-helm's staging channel, checks its image's revision label has main's tree (ci/build_provenance.sh),
+    // tags the image main-<commit12> by digest and archives dist/a2c-main.json with the ATI pin
+    // (environments/ati/oan-a2c-service.chart "<version> <sha256>"). Prod takes it through an oan-helm pull request
+    // and oan-helm's gated delivery job, not from here.
+    stage('Promote A2C backend (main)') {
+      when { allOf { branch 'main'; not { changeRequest() } } }
+      steps {
+        sh 'bash ci/check_promotion.sh main'
+        input message: "Promote main ${env.GIT_COMMIT?.take(12)}: tag the A2C image staging ran as main's and propose the ATI pin?", ok: 'Promote', submitter: 'admin'
+        sh 'python3 ci/a2c_main.py --out dist/a2c-main.json'
+        archiveArtifacts artifacts: 'reports/release.json, dist/a2c-main.json', fingerprint: true
+        script {
+          def pin = sh(returnStdout: true, script: "python3 -c \"import json; print(json.load(open('dist/a2c-main.json'))['atiPin']['line'])\"").trim()
+          currentBuild.description = "main ${env.GIT_COMMIT.take(12)}: ATI pin ${pin}"
         }
       }
     }
