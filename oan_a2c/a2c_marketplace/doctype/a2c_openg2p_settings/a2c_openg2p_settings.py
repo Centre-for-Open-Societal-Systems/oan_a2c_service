@@ -22,7 +22,7 @@ class A2COpenG2PSettings(Document):
 			try:
 				re.compile(pattern)
 			except re.error as err:
-				frappe.throw(_("Invalid National ID Pattern: {0}").format(err))
+				frappe.throw(_("Invalid National ID Pattern: {0}").format(str(err)))
 
 	def on_update(self):
 		if cint(self.mds_geo_sync_enabled) and (self.mds_base_url or "").strip():
