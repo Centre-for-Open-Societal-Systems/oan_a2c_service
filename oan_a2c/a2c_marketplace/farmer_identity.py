@@ -16,12 +16,16 @@ because farmers have write permission on their own profile.
 Development Agents act for farmers through a lead and are not limited by this.
 """
 
+import re
+
 import frappe
 from frappe import _
 
 from oan_a2c.a2c_marketplace.permissions import NotOwnFaydaId, is_development_agent
 
 FAYDA_ID_TYPE = "uid"
+DEFAULT_NATIONAL_ID_PATTERN = r"^\d{12}(\d{4})?$"
+DEFAULT_NATIONAL_ID_HINT = "a 12- or 16-digit number"
 
 # One message for "someone else's ID" and "not in the registry", so the answer
 # never tells a farmer whether another person exists.
@@ -117,21 +121,43 @@ def find_profiles_by_fayda_id(fayda_id) -> list[str]:
 	return [r.name for r in rows if is_same_fayda_id(r.id_number, needle)]
 
 
+def validate_fayda_id_format(fayda_id) -> str:
+	"""Normalize and validate `fayda_id` against the configurable pattern in A2C OpenG2P Settings."""
+	needle = normalize_fayda_id(fayda_id)
+	settings = frappe.get_cached_doc("A2C OpenG2P Settings")
+	pattern = (settings.get("national_id_pattern") or "").strip() or DEFAULT_NATIONAL_ID_PATTERN
+	hint = (settings.get("national_id_format_hint") or "").strip() or DEFAULT_NATIONAL_ID_HINT
+	if not needle or not re.fullmatch(pattern, needle):
+		frappe.throw(_("Fayda ID must be {0}.").format(hint), frappe.ValidationError)
+	return needle
+
+
 def get_or_create_profile_for_fayda_id(fayda_id) -> str:
 	"""The farmer profile for `fayda_id`, created empty if there is none.
 
 	For an agent linking a farmer to a lead: unlike bind_fayda_id the profile has no
 	account. The consent webhook later fills the same profile through the lead.
+	Never links an already filled or user-bound profile before consent.
 	"""
-	existing = find_profiles_by_fayda_id(fayda_id)
-	if existing:
-		return existing[0]
+	needle = validate_fayda_id_format(fayda_id)
+
+	# Lock matching rows to prevent concurrent duplicate creation.
+	existing = frappe.get_all(
+		"A2C Farmer Profile",
+		filters={"id_type": FAYDA_ID_TYPE, "id_number": needle},
+		fields=["name", "user", "first_name"],
+		for_update=True,
+	)
+	for row in existing:
+		if not row.get("user") and not is_filled_profile(row.get("first_name")):
+			return row["name"]
+
 	return (
 		frappe.get_doc(
 			{
 				"doctype": "A2C Farmer Profile",
 				"id_type": FAYDA_ID_TYPE,
-				"id_number": str(fayda_id).strip(),
+				"id_number": needle,
 			}
 		)
 		.insert(ignore_permissions=True, ignore_mandatory=True)

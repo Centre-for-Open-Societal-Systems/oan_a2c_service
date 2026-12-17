@@ -75,8 +75,7 @@ class SearchFarmerSchema(BaseModel):
 
 
 class RequestOTPSchema(BaseModel):
-	# Optional when `lead_id` names a lead that already has its farmer linked.
-	fayda_id: str | None = Field(None, min_length=1)
+	fayda_id: str = Field(..., min_length=1)
 	lead_id: str | None = None
 	idempotency_key: str | None = None
 	consent_type: Literal["specific", "baseline"] | None = None
@@ -192,15 +191,6 @@ def _lead_for_consent_request(cr_doc, claimed_lead_id=None) -> str | None:
 
 
 LEAD_REJECTED_MESSAGE = "This lead has been rejected."
-
-
-def _lead_fayda_id(lead_id) -> str:
-	"""The Fayda ID of the farmer linked to the lead; agents never see it unmasked."""
-	profile = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
-	fayda_id = frappe.db.get_value("A2C Farmer Profile", profile, "id_number") if profile else None
-	if not fayda_id:
-		frappe.throw(_("fayda_id is required: this lead has no farmer linked."), frappe.ValidationError)
-	return fayda_id
 
 
 def _refuse_rejected_lead(lead_id):
@@ -476,8 +466,15 @@ def request_otp(**kwargs):
 				frappe.ValidationError,
 			)
 		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
-		if not fayda_id:
-			fayda_id = _lead_fayda_id(lead_id)
+		linked_profile = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
+		linked_fayda = (
+			frappe.db.get_value("A2C Farmer Profile", linked_profile, "id_number") if linked_profile else None
+		)
+		if linked_fayda and not is_same_fayda_id(fayda_id, linked_fayda):
+			frappe.throw(
+				_("The Fayda ID does not match the farmer linked to this lead."),
+				frappe.ValidationError,
+			)
 	elif not _acts_for_self():
 		# Every consent request must be anchored to an identity: the farmer's own
 		# account for self-service, or a lead when raised on their behalf. Without

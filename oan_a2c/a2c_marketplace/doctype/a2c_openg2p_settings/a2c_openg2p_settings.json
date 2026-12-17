@@ -38,7 +38,9 @@
     "mds_base_url",
     "mds_geo_sync_enabled",
     "mds_geo_version",
-    "mds_last_synced_at"
+    "mds_last_synced_at",
+    "national_id_pattern",
+    "national_id_format_hint"
   ],
   "fields": [
     {
@@ -254,6 +256,20 @@
       "fieldtype": "Datetime",
       "label": "Last MDS Sync",
       "read_only": 1
+    },
+    {
+      "default": "^\\d{12}(\\d{4})?$",
+      "description": "Regular expression a normalized (digits-only) Fayda / National ID must match.",
+      "fieldname": "national_id_pattern",
+      "fieldtype": "Data",
+      "label": "National ID Pattern"
+    },
+    {
+      "default": "a 12- or 16-digit number",
+      "description": "Human-readable description shown in validation errors when a Fayda ID does not match the pattern.",
+      "fieldname": "national_id_format_hint",
+      "fieldtype": "Data",
+      "label": "National ID Format Hint"
     }
   ],
   "issingle": 1,

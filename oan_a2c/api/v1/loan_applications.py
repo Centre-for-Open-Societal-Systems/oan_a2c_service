@@ -378,6 +378,8 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 	if profile_name:
 		frappe.has_permission("A2C Farmer Profile", "read", doc=profile_name, throw=True)
 		profile = frappe.get_doc("A2C Farmer Profile", profile_name)
+		if not is_filled_profile(profile.first_name):
+			data["farmer_profile_created"] = False
 		data.update(
 			{
 				"first_name": profile.first_name,
