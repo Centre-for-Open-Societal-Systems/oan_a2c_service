@@ -39,13 +39,7 @@ from frappe.query_builder import DocType
 from frappe.rate_limiter import rate_limit
 from frappe.utils import getdate
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import (
-	api_doc,
-	handle_api_errors,
-	require_permission,
-	success_response,
-	validate_request,
-)
+from oan_auth_service.api.utils import api_doc, handle_api_errors, success_response, validate_request
 from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace import dashboard_rollup as rollup
@@ -577,21 +571,3 @@ def get_chart(**kwargs):
 		rows = build(scope)
 		cache.set_value(key, rows, expires_in_sec=CACHE_TTL_SECONDS)
 	return success_response(data=rows, meta={"as_of": str(as_of) if as_of else None})
-
-
-@route(
-	"/v1/dashboard-access",
-	methods=("GET",),
-	summary="Check that the caller may open the programme dashboards",
-)
-@handle_api_errors
-@api_doc(summary="Check that the caller may open the programme dashboards", tags=["Programme Dashboards"])
-@require_permission(rollup.SNAPSHOT, "read")
-def get_dashboard_access(**kwargs):
-	"""200 when the caller's roles read the dashboard snapshot, else the usual 403.
-
-	The charts above stay readable by the dashboards' key, since they hold no A2C user.
-	The dashboards use this route, with the viewer's own token, to decide whether to
-	offer them the A2C dashboard at all, so the roles are decided here, not there.
-	"""
-	return success_response(data={"allowed": True})

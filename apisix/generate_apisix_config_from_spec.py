@@ -248,8 +248,6 @@ TIER_OVERRIDES = {
 	("POST", "/v1/webhooks/leads"): "webhooks-inbound",
 	# Programme Dashboards (public)
 	("GET", "/v1/charts/{chart_id}"): "public-dashboards",
-	# Programme Dashboards (a viewer's own bearer token)
-	("GET", "/v1/dashboard-access"): "authenticated-core",
 }
 
 # Spec security scheme -> auth label. Every other operation is bearer or public.
