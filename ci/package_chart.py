@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -186,6 +187,51 @@ def retag(promote, repository, source_tag, tag):
 		raise ValueError("%s: could not add tag %s: %s" % (repository, tag, result.stderr.strip()[:300]))
 
 
+def _tree_of(commit):
+	result = subprocess.run(
+		["git", "rev-parse", "--verify", "--quiet", commit + "^{tree}"],
+		cwd=str(ROOT),
+		stdout=subprocess.PIPE,
+		stderr=subprocess.DEVNULL,
+		text=True,
+	)
+	return result.stdout.strip() if result.returncode == 0 else None
+
+
+def _find_develop_entry(promote, tree):
+	source = promote.channel()
+	index = urllib.request.urlopen(source + "index.yaml", timeout=60).read().decode("utf-8")
+	entry = promote.built_from_tree(promote.index_entries(index, CHART), tree, _tree_of)
+	return source, entry
+
+
+def _wait_for_develop_entry(promote, tree, env):
+	"""Return (source, entry) for `tree`, polling oan-helm's index.yaml if `tree` is on origin/develop."""
+	try:
+		return _find_develop_entry(promote, tree)
+	except ValueError:
+		pass
+
+	recent_trees = run(["git", "log", "-n", "20", "--format=%T", "origin/develop"]).splitlines()
+	if tree not in recent_trees:
+		raise ValueError("no develop chart was built from this source tree, and it is not on origin/develop")
+
+	wait_seconds = int(env.get("WAIT_DEVELOP_SECONDS", "900"))
+	poll_seconds = int(env.get("POLL_DEVELOP_SECONDS", "30"))
+	deadline = time.monotonic() + wait_seconds
+	while time.monotonic() < deadline:
+		print(
+			"waiting %ds for develop chart of tree %s to be published..." % (poll_seconds, tree[:12]),
+			flush=True,
+		)
+		time.sleep(poll_seconds)
+		try:
+			return _find_develop_entry(promote, tree)
+		except ValueError:
+			pass
+	raise ValueError("timed out after %ds waiting for develop chart of tree %s" % (wait_seconds, tree[:12]))
+
+
 def promote_build(env, work):
 	"""staging: the develop chart built from this very source tree, its image also tagged with the staging version.
 
@@ -198,20 +244,7 @@ def promote_build(env, work):
 	if env["IMAGE_TAG"] != version:
 		raise ValueError("image tag %s is not the chart version %s" % (env["IMAGE_TAG"], version))
 	tree = run(["git", "rev-parse", "HEAD^{tree}"]).strip()
-	source = promote.channel()
-	index = urllib.request.urlopen(source + "index.yaml", timeout=60).read().decode("utf-8")
-
-	def tree_of(commit):
-		result = subprocess.run(
-			["git", "rev-parse", "--verify", "--quiet", commit + "^{tree}"],
-			cwd=str(ROOT),
-			stdout=subprocess.PIPE,
-			stderr=subprocess.DEVNULL,
-			text=True,
-		)
-		return result.stdout.strip() if result.returncode == 0 else None
-
-	entry = promote.built_from_tree(promote.index_entries(index, CHART), tree, tree_of)
+	source, entry = _wait_for_develop_entry(promote, tree, env)
 	archive = work / "develop.tgz"
 	promote.download("%s%s-%s.tgz" % (source, CHART, entry["version"]), archive, entry["digest"])
 	with tarfile.open(str(archive)) as bundle:
