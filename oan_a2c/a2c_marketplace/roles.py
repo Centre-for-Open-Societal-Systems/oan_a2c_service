@@ -37,3 +37,5 @@ BANK_AGENT_ROLE = "A2C Bank Agent"
 DEVELOPMENT_AGENT_ROLE = "A2C Development Agent"
 FARMER_ROLE = "A2C Farmer"
 BANK_APPLICANT_ROLE = "A2C Bank Applicant"
+# Opens the OAN programme dashboards: read on the dashboard snapshot, nothing else.
+DASHBOARD_VIEWER_ROLE = "A2C Dashboard Viewer"
