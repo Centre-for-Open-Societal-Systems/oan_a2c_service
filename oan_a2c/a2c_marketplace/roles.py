@@ -34,6 +34,8 @@ strings, so the exact casing/spacing is defined in exactly one place.
 ADMIN_ROLE = "A2C Administrator"
 BANK_ADMIN_ROLE = "A2C Bank Admin"
 BANK_AGENT_ROLE = "A2C Bank Agent"
+BANK_HELPDESK_ROLE = "A2C Bank Helpdesk"
+ATI_HELPDESK_ROLE = "A2C ATI Helpdesk"
 DEVELOPMENT_AGENT_ROLE = "A2C Development Agent"
 FARMER_ROLE = "A2C Farmer"
 BANK_APPLICANT_ROLE = "A2C Bank Applicant"

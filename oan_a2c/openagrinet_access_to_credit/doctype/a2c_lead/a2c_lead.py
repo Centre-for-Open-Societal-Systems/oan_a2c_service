@@ -2,7 +2,13 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from oan_a2c.a2c_marketplace.permissions import is_platform_admin
+from oan_a2c.a2c_marketplace.permissions import (
+	can_manage_all_leads,
+	is_ati_helpdesk,
+	is_bank_helpdesk,
+	is_platform_admin,
+)
+from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
 	CONSENT_WITH_DATA,
 )
@@ -34,7 +40,7 @@ class A2CLead(Document):
 			# Verified lead), so the prerequisites are enforced once, up front.
 			if self.status == "Verified" and db_status != "Verified":
 				self._enforce_verification_prerequisites()
-		if not self.flags.ignore_permissions and not is_platform_admin(frappe.session.user):
+		if not self.flags.ignore_permissions and not can_manage_all_leads(frappe.session.user):
 			if self.is_new():
 				if self.assigned_to and self.assigned_to != frappe.session.user:
 					frappe.throw(
@@ -52,6 +58,19 @@ class A2CLead(Document):
 						_("You can only assign unassigned leads to yourself."),
 						frappe.PermissionError,
 					)
+		elif (
+			not self.flags.ignore_permissions
+			and self.has_value_changed("assigned_to")
+			and self.assigned_to
+			and is_ati_helpdesk(frappe.session.user)
+			and not is_platform_admin(frappe.session.user)
+			and not is_bank_helpdesk(frappe.session.user)
+		):
+			if DEVELOPMENT_AGENT_ROLE not in frappe.get_roles(self.assigned_to):
+				frappe.throw(
+					_("ATI Helpdesk can only assign leads to Development Agents."),
+					frappe.PermissionError,
+				)
 		self._enforce_phone_uniqueness()
 		self._enforce_external_id_uniqueness()
 

@@ -3,6 +3,7 @@ import functools
 import frappe
 from frappe import _
 
+from oan_a2c.a2c_marketplace.roles import ATI_HELPDESK_ROLE, BANK_HELPDESK_ROLE
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
 	CONSENT_WITH_DATA,
 )
@@ -100,6 +101,32 @@ def is_platform_admin(user=None) -> bool:
 	rules below -- as opposed to Development Agents, who merely have no bank. Marked by
 	`delete` on A2C Participating Bank, which only the platform holds."""
 	return holds(user or frappe.session.user, "A2C Participating Bank", "delete")
+
+
+def is_bank_helpdesk(user=None) -> bool:
+	"""True if the user holds the A2C Bank Helpdesk role."""
+	user = user or frappe.session.user
+	if not user or user == "Guest":
+		return False
+	return BANK_HELPDESK_ROLE in frappe.get_roles(user)
+
+
+def is_ati_helpdesk(user=None) -> bool:
+	"""True if the user holds the A2C ATI Helpdesk role."""
+	user = user or frappe.session.user
+	if not user or user == "Guest":
+		return False
+	return ATI_HELPDESK_ROLE in frappe.get_roles(user)
+
+
+def is_helpdesk(user=None) -> bool:
+	"""True for either Bank Helpdesk or ATI Helpdesk."""
+	return is_bank_helpdesk(user) or is_ati_helpdesk(user)
+
+
+def can_manage_all_leads(user=None) -> bool:
+	"""True for platform admins and helpdesk users who can view and assign all leads."""
+	return is_platform_admin(user) or is_helpdesk(user)
 
 
 def is_development_agent(user=None) -> bool:
@@ -600,20 +627,32 @@ def farmer_own_consent_doc(doc, ptype=None, user=None):
 	return doc.owner == user
 
 
-def lead_has_permission(doc, ptype=None, user=None):
-	"""Gate A2C Lead writes by platform-admin status.
-
-	- Platform admins (`A2C Administrator`, `System Manager`, `Administrator`) can
-	  edit any lead and assign/reassign anyone.
-	- Non-admin roles with `write` on A2C Lead (e.g. `A2C Development Agent`) can
-	  only edit unassigned leads or leads assigned to themselves (and
-	  `A2CLead.before_save` blocks reassignment).
-	"""
-	if ptype != "write":
-		return True
+def lead_scope_query(user=None):
+	"""Restrict A2C Lead list visibility: agents only see leads assigned to them;
+	platform admins and helpdesk users see all leads."""
 	if not user:
 		user = frappe.session.user
-	if is_platform_admin(user):
+	if can_manage_all_leads(user):
+		return ""
+	return f"`tabA2C Lead`.`assigned_to` = {frappe.db.escape(user)}"
+
+
+def lead_has_permission(doc, ptype=None, user=None):
+	"""Gate A2C Lead reads and writes by role and assignment.
+
+	- Platform admins and Helpdesk (`A2C Bank Helpdesk`, `A2C ATI Helpdesk`) can
+	  read, edit, and assign/reassign any lead.
+	- Agents (`A2C Development Agent`, `A2C Bank Agent`) can only read leads assigned
+	  to themselves, and can only edit unassigned leads (to claim) or leads
+	  assigned to themselves (`A2CLead.before_save` blocks reassignment).
+	"""
+	if not user:
+		user = frappe.session.user
+	if can_manage_all_leads(user):
 		return True
-	assigned_to = doc.get("assigned_to") if doc else None
-	return not assigned_to or assigned_to == user
+	if not doc:
+		return True
+	assigned_to = doc.get("assigned_to")
+	if ptype == "write":
+		return not assigned_to or assigned_to == user
+	return assigned_to == user

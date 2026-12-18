@@ -1,5 +1,6 @@
 import frappe
 from frappe import _
+from oan_auth_service.api.iam_users import LoginDenied
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import (
 	api_doc,
@@ -17,6 +18,8 @@ from oan_a2c.a2c_marketplace.permissions import (
 	ProfileNotEditable,
 	a2c_doctypes,
 	holds,
+	is_ati_helpdesk,
+	is_bank_helpdesk,
 	is_development_agent,
 	is_farmer,
 	is_platform_admin,
@@ -40,13 +43,15 @@ class ChangePasswordSchema(BaseModel):
 _USER_TYPE_LABELS = {
 	"bank_admin": "Bank Admin",
 	"bank_agent": "Bank Agent",
+	"bank_helpdesk": "Bank Helpdesk",
+	"ati_helpdesk": "ATI Helpdesk",
 	"dev_agent": "Development Agent",
 	"marketplace": "Marketplace Admin",
 	"farmer": "Farmer",
 }
 
 
-BANK_USER_TYPES = ("bank_admin", "bank_agent")
+BANK_USER_TYPES = ("bank_admin", "bank_agent", "bank_helpdesk")
 
 
 def _classify_user_type(user: str) -> str:
@@ -60,8 +65,12 @@ def _classify_user_type(user: str) -> str:
 		return "marketplace"
 	if holds(user, "A2C Participating Bank", "write") or holds(user, "A2C Participating Bank", "create"):
 		return "bank_admin"
+	if is_bank_helpdesk(user):
+		return "bank_helpdesk"
 	if holds(user, "A2C Participating Bank", "read"):
 		return "bank_agent"
+	if is_ati_helpdesk(user):
+		return "ati_helpdesk"
 	if is_development_agent(user):
 		return "dev_agent"
 	if is_farmer(user):
@@ -169,6 +178,54 @@ def on_user_registered(user_doc, role=None, roles=None, **kwargs) -> None:
 	# create_account splits the name at its first space into first and last name.
 	full_name = " ".join(part for part in (user_doc.first_name, user_doc.last_name) if part)
 	_RegisteredNameSchema(full_name=full_name)
+
+
+def on_delegated_login(user: str, principal: dict, login_option: str) -> bool:
+	"""`oan_auth_on_delegated_login` hook: bind partner-realm users to their bank via `partner_id`.
+
+	Users from the Keycloak `partner` realm have no pre-existing account in A2C. Once
+	`oan_auth_service` provisions the local user, this hook resolves the matching
+	`A2C Participating Bank` by `partner_id` (1-to-1) and ensures a `User Permission`
+	binding the user to that bank. Raises `LoginDenied` (403) if `partner_id` is
+	missing or does not match any participating bank.
+	"""
+	if login_option != "partner":
+		return False
+
+	raw_partner_id = principal.get("partner_id")
+	partner_id = raw_partner_id.strip() if isinstance(raw_partner_id, str) else ""
+	if not partner_id:
+		raise LoginDenied("Missing partner_id claim")
+
+	bank_name = frappe.db.get_value("A2C Participating Bank", {"partner_id": partner_id}, "name")
+	if not bank_name:
+		raise LoginDenied(f"No participating bank found for partner_id '{partner_id}'")
+
+	existing = frappe.get_all(
+		"User Permission",
+		filters={"user": user, "allow": "A2C Participating Bank"},
+		fields=["name", "for_value"],
+		ignore_permissions=True,
+	)
+	if len(existing) == 1 and existing[0]["for_value"] == bank_name:
+		return False
+
+	for row in existing:
+		if row["for_value"] != bank_name:
+			frappe.delete_doc("User Permission", row["name"], ignore_permissions=True)
+
+	if not any(row["for_value"] == bank_name for row in existing):
+		frappe.get_doc(
+			{
+				"doctype": "User Permission",
+				"user": user,
+				"allow": "A2C Participating Bank",
+				"for_value": bank_name,
+				"apply_to_all_doctypes": 1,
+			}
+		).insert(ignore_permissions=True)
+
+	return True
 
 
 # oan_auth_service names the accounts it creates `<hash>@id.openagrinet.internal`

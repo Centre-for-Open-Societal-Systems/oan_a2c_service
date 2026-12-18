@@ -167,6 +167,7 @@ permission_query_conditions["A2C Consent Request"] = (
 permission_query_conditions["A2C Saved Product"] = (
 	"oan_a2c.a2c_marketplace.permissions.saved_product_own_query"
 )
+permission_query_conditions["A2C Lead"] = "oan_a2c.a2c_marketplace.permissions.lead_scope_query"
 has_permission = {d: "oan_a2c.a2c_marketplace.permissions.bank_scope_doc" for d in BANK_SCOPED}
 has_permission["A2C Saved Product"] = "oan_a2c.a2c_marketplace.permissions.saved_product_own_doc"
 has_permission["A2C Farmer Profile"] = "oan_a2c.a2c_marketplace.permissions.farmer_own_profile_doc"
@@ -304,6 +305,8 @@ on_user_profile = ["oan_a2c.api.auth.on_user_profile"]
 on_access_token_claims = ["oan_a2c.api.auth.access_token_claims"]
 # Applies the A2C full-name rule to self-registration (A2C-566).
 on_user_registered = ["oan_a2c.api.auth.on_user_registered"]
+# Binds delegated Keycloak partner-realm users to their A2C Participating Bank via partner_id.
+oan_auth_on_delegated_login = ["oan_a2c.api.auth.on_delegated_login"]
 
 # Scopes oan_auth_service's /v1/admin/* endpoints (users, roles, permissions) to the roles and
 # doctypes named "A2C" or "A2C <...>". Without it those endpoints answer 400.

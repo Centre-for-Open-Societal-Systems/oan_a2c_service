@@ -29,8 +29,12 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	find_profiles_by_fayda_id,
 	get_or_create_profile_for_fayda_id,
 )
-from oan_a2c.a2c_marketplace.permissions import is_platform_admin
-from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
+from oan_a2c.a2c_marketplace.permissions import (
+	is_ati_helpdesk,
+	is_bank_helpdesk,
+	is_platform_admin,
+)
+from oan_a2c.a2c_marketplace.roles import BANK_AGENT_ROLE, DEVELOPMENT_AGENT_ROLE
 from oan_a2c.api.auth import (
 	_SYNTHETIC_USER_DOMAIN,
 	account_email,
@@ -853,10 +857,40 @@ def get_assignable_users(**kwargs):
 	start_idx = kwargs.get("start") or 0
 	page_len = kwargs.get("page_length") or 20
 
-	if is_platform_admin(frappe.session.user):
-		# Fetch Users linked to the 'A2C Development Agent' role.
-		# ignore_permissions=True is required here because standard users (like Bank Agent)
-		# do not have permission to read/query the Has Role doctype.
+	caller = frappe.session.user
+	if is_platform_admin(caller) or is_bank_helpdesk(caller):
+		# Fetch Users linked to 'A2C Development Agent' and 'A2C Bank Agent'.
+		# ignore_permissions=True is required because standard users do not have
+		# permission to read/query the Has Role doctype.
+		da_users = frappe.get_list(
+			"Has Role",
+			filters={"role": DEVELOPMENT_AGENT_ROLE},
+			pluck="parent",
+			ignore_permissions=True,
+		)
+		bank_agent_users = frappe.get_list(
+			"Has Role",
+			filters={"role": BANK_AGENT_ROLE},
+			pluck="parent",
+			ignore_permissions=True,
+		)
+		# Bank Helpdesk sees Development Agents (platform-wide) + Bank Agents from their own bank.
+		user_bank = frappe.db.get_value(
+			"User Permission", {"user": caller, "allow": "A2C Participating Bank"}, "for_value"
+		)
+		if user_bank:
+			bank_users = set(
+				frappe.get_all(
+					"User Permission",
+					filters={"allow": "A2C Participating Bank", "for_value": user_bank},
+					pluck="user",
+					ignore_permissions=True,
+				)
+			)
+			bank_agent_users = [u for u in bank_agent_users if u in bank_users]
+		role_users = list(set(da_users) | set(bank_agent_users))
+	elif is_ati_helpdesk(caller):
+		# ATI Helpdesk can only assign Development Agents.
 		role_users = frappe.get_list(
 			"Has Role",
 			filters={"role": DEVELOPMENT_AGENT_ROLE},
@@ -865,7 +899,7 @@ def get_assignable_users(**kwargs):
 		)
 	else:
 		# Non-admin agents can only self-assign unassigned leads.
-		role_users = [frappe.session.user]
+		role_users = [caller]
 
 	if not role_users:
 		return success_response(
@@ -873,26 +907,6 @@ def get_assignable_users(**kwargs):
 			message="Assignable users retrieved successfully",
 			pagination={"start": start_idx, "page_length": page_len, "total_count": 0, "has_next": False},
 		)
-
-	# Implement tenant/bank isolation: filter users to caller's bank if applicable
-	user_bank = frappe.db.get_value(
-		"User Permission", {"user": frappe.session.user, "allow": "A2C Participating Bank"}, "for_value"
-	)
-	if user_bank:
-		bank_users = frappe.get_all(
-			"User Permission",
-			filters={"allow": "A2C Participating Bank", "for_value": user_bank},
-			pluck="user",
-			ignore_permissions=True,
-		)
-		role_users = list(set(role_users).intersection(set(bank_users)))
-
-		if not role_users:
-			return success_response(
-				data=[],
-				message="Assignable users retrieved successfully",
-				pagination={"start": start_idx, "page_length": page_len, "total_count": 0, "has_next": False},
-			)
 
 	# Construct DB query filters
 	user_filters = {"name": ["in", list(set(role_users))], "enabled": 1}
@@ -992,6 +1006,33 @@ def assign_lead(**kwargs):
 		frappe.throw(
 			_("User '{0}' is not a valid active agent").format(assigned_to), frappe.DoesNotExistError
 		)
+
+	caller = frappe.session.user
+	if not is_platform_admin(caller):
+		assignee_roles = set(frappe.get_roles(assignee_user))
+		if is_bank_helpdesk(caller):
+			if DEVELOPMENT_AGENT_ROLE not in assignee_roles:
+				caller_bank = frappe.db.get_value(
+					"User Permission", {"user": caller, "allow": "A2C Participating Bank"}, "for_value"
+				)
+				assignee_bank = frappe.db.get_value(
+					"User Permission",
+					{"user": assignee_user, "allow": "A2C Participating Bank"},
+					"for_value",
+				)
+				if BANK_AGENT_ROLE not in assignee_roles or not caller_bank or assignee_bank != caller_bank:
+					frappe.throw(
+						_(
+							"Bank Helpdesk can only assign leads to Development Agents or Bank Agents in their bank."
+						),
+						frappe.PermissionError,
+					)
+		elif is_ati_helpdesk(caller):
+			if DEVELOPMENT_AGENT_ROLE not in assignee_roles:
+				frappe.throw(
+					_("ATI Helpdesk can only assign leads to Development Agents."),
+					frappe.PermissionError,
+				)
 
 	# Retrieve user's full name for timeline logging
 	assignee_name = frappe.db.get_value("User", assignee_user, "full_name") or assigned_to
