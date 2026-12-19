@@ -2,7 +2,7 @@
 
 A signed-in farmer can only look up, raise consent for, and apply as the person
 behind their own Fayda ID. That ID lives on the farmer's A2C Farmer Profile
-(`id_type` "uid", `id_number`), the same fields the consent webhook fills.
+(`fayda_id`), the same field the consent webhook fills.
 
 A farmer who has not consented yet has no profile, so the first registry lookup
 that finds their ID creates an empty one holding just the account and the ID.
@@ -23,7 +23,6 @@ from frappe import _
 
 from oan_a2c.a2c_marketplace.permissions import NotOwnFaydaId, is_development_agent
 
-FAYDA_ID_TYPE = "uid"
 DEFAULT_NATIONAL_ID_PATTERN = r"^\d{12}(\d{4})?$"
 DEFAULT_NATIONAL_ID_HINT = "a 12- or 16-digit number"
 
@@ -59,12 +58,7 @@ def is_filled_profile(first_name) -> bool:
 def get_own_fayda_id(user=None) -> str | None:
 	"""The Fayda ID on `user`'s farmer profile, or None if none is recorded yet."""
 	user = user or frappe.session.user
-	profile = frappe.db.get_value(
-		"A2C Farmer Profile", {"user": user}, ["id_type", "id_number"], as_dict=True
-	)
-	if profile and profile.id_type == FAYDA_ID_TYPE and profile.id_number:
-		return profile.id_number
-	return None
+	return frappe.db.get_value("A2C Farmer Profile", {"user": user}, "fayda_id") or None
 
 
 def bind_fayda_id(fayda_id, user=None) -> None:
@@ -88,8 +82,7 @@ def bind_fayda_id(fayda_id, user=None) -> None:
 				{
 					"doctype": "A2C Farmer Profile",
 					"user": user,
-					"id_type": FAYDA_ID_TYPE,
-					"id_number": fayda_id,
+					"fayda_id": fayda_id,
 				}
 			).insert(ignore_permissions=True, ignore_mandatory=True)
 			return
@@ -99,13 +92,8 @@ def bind_fayda_id(fayda_id, user=None) -> None:
 			profile = frappe.db.get_value("A2C Farmer Profile", {"user": user}, "name")
 
 	# db.set_value: an existing profile may predate required fields, and this is a
-	# two-column write that must not run the rest of the profile's validation.
-	frappe.db.set_value(
-		"A2C Farmer Profile",
-		profile,
-		{"id_type": FAYDA_ID_TYPE, "id_number": fayda_id},
-		update_modified=False,
-	)
+	# one-column write that must not run the rest of the profile's validation.
+	frappe.db.set_value("A2C Farmer Profile", profile, "fayda_id", fayda_id, update_modified=False)
 
 
 def find_profiles_by_fayda_id(fayda_id) -> list[str]:
@@ -115,10 +103,10 @@ def find_profiles_by_fayda_id(fayda_id) -> list[str]:
 		return []
 	rows = frappe.get_all(
 		"A2C Farmer Profile",
-		filters={"id_type": FAYDA_ID_TYPE, "id_number": ("like", f"%{needle}%")},
-		fields=["name", "id_number"],
+		filters={"fayda_id": ("like", f"%{needle}%")},
+		fields=["name", "fayda_id"],
 	)
-	return [r.name for r in rows if is_same_fayda_id(r.id_number, needle)]
+	return [r.name for r in rows if is_same_fayda_id(r.fayda_id, needle)]
 
 
 def validate_fayda_id_format(fayda_id) -> str:
@@ -144,7 +132,7 @@ def get_or_create_profile_for_fayda_id(fayda_id) -> str:
 	# Lock matching rows to prevent concurrent duplicate creation.
 	existing = frappe.get_all(
 		"A2C Farmer Profile",
-		filters={"id_type": FAYDA_ID_TYPE, "id_number": needle},
+		filters={"fayda_id": needle},
 		fields=["name", "user", "first_name"],
 		for_update=True,
 	)
@@ -156,8 +144,7 @@ def get_or_create_profile_for_fayda_id(fayda_id) -> str:
 		frappe.get_doc(
 			{
 				"doctype": "A2C Farmer Profile",
-				"id_type": FAYDA_ID_TYPE,
-				"id_number": needle,
+				"fayda_id": needle,
 			}
 		)
 		.insert(ignore_permissions=True, ignore_mandatory=True)

@@ -3275,7 +3275,7 @@ paths:
               $ref: '#/components/schemas/CreateLoanApplicationRequest'
     get:
       summary: List loan applications
-      description: Each row's `fayda_id` and `id_number` are masked (`••••••••1234`) for a Development
+      description: Each row's `fayda_id` is masked (`••••••••1234`) for a Development
         Agent; bank users get the full value.
       tags:
       - Loan Underwriting

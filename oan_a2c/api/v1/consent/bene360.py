@@ -1,6 +1,6 @@
 """Read the composite's `farmer-profile` answer into A2C Farmer Profile fields.
 
-What is stored (`farmer_data_json`, `raw_consent_data`) is the composite response `message`:
+What is stored (the consent request's `raw_consent_data`) is the composite response `message`:
 
 	{"sources": {"farmer": {"status": "ok", ...}, "crops": {...}, "livestock": {...}},
 	 "data": {"farmer": {"record": <DCI FarmerRecord>, "name", "sex", ...},
@@ -9,10 +9,6 @@ What is stored (`farmer_data_json`, `raw_consent_data`) is the composite respons
 `extract_profile_fields` is the one place that says which farmer-record value feeds which
 profile column. A field the record lacks raises, so a changed use case shows up at once.
 """
-
-from frappe.utils import cint
-
-ACRE_TO_HECTARE = 0.40468564224
 
 
 def _record(message):
@@ -34,20 +30,6 @@ def _identifier(record, identifier_type) -> str | None:
 			if value not in (None, ""):
 				return str(value)
 	return None
-
-
-def _farmland_hectares(farms) -> float:
-	hectares = 0.0
-	for farm in farms:
-		if not isinstance(farm, dict):
-			continue
-		try:
-			size = float(farm.get("land_size") or 0)
-		except (TypeError, ValueError):
-			continue
-		is_acre = str(farm.get("measurement") or "").lower().startswith("acre")
-		hectares += size * ACRE_TO_HECTARE if is_acre else size
-	return round(hectares, 4)
 
 
 def extract_identifier(message, identifier_type) -> str | None:
@@ -83,31 +65,14 @@ def extract_profile_fields(message) -> dict:
 
 	sex = info.get("sex")
 	marital_status = personal.get("marital_status")
-	family_details = record.get("family_details")
-	group_size = family_details.get("group_size") if isinstance(family_details, dict) else None
-	raw_farms = record.get("farm_details")
-	farms = [f for f in raw_farms if isinstance(f, dict)] if isinstance(raw_farms, list) else []
 
 	fields = {
 		"first_name": given_name,
 		"last_name": " ".join(p for p in (name.get("second_name"), name.get("surname")) if p),
 		"phone_number": _first(info.get("phone_number")),
-		"id_type": "uid",
-		"id_number": uin,
+		"fayda_id": uin,
 		"gender": str(sex).capitalize() if sex not in (None, "") else None,
-		"date_of_birth": info.get("birth_date"),
 		"marital_status": (str(marital_status).capitalize() if marital_status not in (None, "") else None),
 		"education_level": personal.get("education_level"),
-		"size_of_family": cint(group_size) if group_size not in (None, "") else None,
-		"land_ownership_status": next((f.get("land_tenure") for f in farms if f.get("land_tenure")), None),
-		"kebele": next(
-			(
-				f["place"].get("name")
-				for f in farms
-				if isinstance(f.get("place"), dict) and f["place"].get("name")
-			),
-			None,
-		),
-		"farmland_size_hectares": _farmland_hectares(farms) if farms else None,
 	}
 	return {k: v for k, v in fields.items() if v not in (None, "")}

@@ -209,9 +209,9 @@ def _chunks(items: list, size: int = 500):
 # records; no record leaves this module, only the aggregates it writes.
 
 
-def _geo(field_on_application, field_on_profile):
-	"""The application's own location, falling back to its farmer's profile."""
-	return Coalesce(NullIf(Trim(field_on_application), ""), NullIf(Trim(field_on_profile), ""))
+def _geo(field_on_profile):
+	"""The place of an application: its farmer's profile, with blanks read as unknown."""
+	return NullIf(Trim(field_on_profile), "")
 
 
 def _outcome(row, entry_stages: dict) -> str:
@@ -231,8 +231,8 @@ def _outcome(row, entry_stages: dict) -> str:
 
 def _application_rows() -> list[dict]:
 	"""Applications by bank, outcome, place, product and the month they were lodged."""
-	region = _geo(LoanApplication.region, FarmerProfile.region)
-	woreda = _geo(LoanApplication.woreda, FarmerProfile.woreda)
+	region = _geo(FarmerProfile.region)
+	woreda = _geo(FarmerProfile.woreda)
 	month = LoanApplication.creation_month
 	product = Coalesce(
 		NullIf(Trim(LoanApplication.loan_product_name), ""), NullIf(Trim(LoanApplication.loan_type), "")
@@ -438,8 +438,8 @@ def _decline_rows() -> list[dict]:
 	The reason is stored verbatim here and only published by the chart once enough
 	applications share it (api/v1/dashboard.py).
 	"""
-	region = _geo(LoanApplication.region, FarmerProfile.region)
-	woreda = _geo(LoanApplication.woreda, FarmerProfile.woreda)
+	region = _geo(FarmerProfile.region)
+	woreda = _geo(FarmerProfile.woreda)
 	declined = (
 		frappe.qb.from_(LoanApplication)
 		.left_join(FarmerProfile)

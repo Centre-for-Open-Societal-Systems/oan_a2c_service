@@ -3,7 +3,7 @@ import functools
 import frappe
 from frappe import _
 
-from oan_a2c.a2c_marketplace.roles import ATI_HELPDESK_ROLE, BANK_HELPDESK_ROLE
+from oan_a2c.a2c_marketplace.lead_status import ASSIGNED_BANK_AGENT, ASSIGNED_DEVELOPMENT_AGENT
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
 	CONSENT_WITH_DATA,
 )
@@ -103,30 +103,40 @@ def is_platform_admin(user=None) -> bool:
 	return holds(user or frappe.session.user, "A2C Participating Bank", "delete")
 
 
-def is_bank_helpdesk(user=None) -> bool:
-	"""True if the user holds the A2C Bank Helpdesk role."""
-	user = user or frappe.session.user
-	if not user or user == "Guest":
-		return False
-	return BANK_HELPDESK_ROLE in frappe.get_roles(user)
-
-
-def is_ati_helpdesk(user=None) -> bool:
-	"""True if the user holds the A2C ATI Helpdesk role."""
-	user = user or frappe.session.user
-	if not user or user == "Guest":
-		return False
-	return ATI_HELPDESK_ROLE in frappe.get_roles(user)
-
-
-def is_helpdesk(user=None) -> bool:
-	"""True for either Bank Helpdesk or ATI Helpdesk."""
-	return is_bank_helpdesk(user) or is_ati_helpdesk(user)
-
-
 def can_manage_all_leads(user=None) -> bool:
-	"""True for platform admins and helpdesk users who can view and assign all leads."""
-	return is_platform_admin(user) or is_helpdesk(user)
+	"""True for whoever may write A2C Lead: platform admins and both helpdesks, who see
+	and assign every lead. Agents only read the leads assigned to them."""
+	return holds(user or frappe.session.user, "A2C Lead", "write")
+
+
+def lead_worker_roles() -> list[str]:
+	"""Roles that work leads without managing them: read A2C Lead but may not write it."""
+	return [role for role, g in role_grants().items() if "A2C Lead:read" in g and "A2C Lead:write" not in g]
+
+
+def assigned_status_for(user) -> str:
+	"""The lead status for being assigned to `user`: a bank's agent or a Development Agent."""
+	return ASSIGNED_BANK_AGENT if get_user_bank(user) else ASSIGNED_DEVELOPMENT_AGENT
+
+
+def check_lead_assignee(caller, assignee) -> None:
+	"""Raise unless `caller` may hand a lead to `assignee`.
+
+	An assignee works leads (reads them without writing them). One bound to a bank must
+	share the caller's bank, so a Bank Helpdesk reaches its own bank's agents and every
+	Development Agent, and the ATI Helpdesk (no bank) reaches Development Agents only.
+	Platform admins may assign to anyone.
+	"""
+	if is_platform_admin(caller):
+		return
+	if not holds(assignee, "A2C Lead", "read") or holds(assignee, "A2C Lead", "write"):
+		frappe.throw(_("Leads can only be assigned to agents who work leads."), frappe.PermissionError)
+	assignee_bank = get_user_bank(assignee)
+	if assignee_bank and assignee_bank != get_user_bank(caller):
+		frappe.throw(
+			_("You can only assign leads to Development Agents or agents of your own bank."),
+			frappe.PermissionError,
+		)
 
 
 def is_development_agent(user=None) -> bool:
@@ -628,8 +638,8 @@ def farmer_own_consent_doc(doc, ptype=None, user=None):
 
 
 def lead_scope_query(user=None):
-	"""Restrict A2C Lead list visibility: agents only see leads assigned to them;
-	platform admins and helpdesk users see all leads."""
+	"""Restrict A2C Lead list visibility: agents only see leads assigned to them; whoever
+	manages leads (platform admins, helpdesks) sees all."""
 	if not user:
 		user = frappe.session.user
 	if can_manage_all_leads(user):
@@ -638,13 +648,11 @@ def lead_scope_query(user=None):
 
 
 def lead_has_permission(doc, ptype=None, user=None):
-	"""Gate A2C Lead reads and writes by role and assignment.
+	"""Gate A2C Lead access by assignment.
 
-	- Platform admins and Helpdesk (`A2C Bank Helpdesk`, `A2C ATI Helpdesk`) can
-	  read, edit, and assign/reassign any lead.
-	- Agents (`A2C Development Agent`, `A2C Bank Agent`) can only read leads assigned
-	  to themselves, and can only edit unassigned leads (to claim) or leads
-	  assigned to themselves (`A2CLead.before_save` blocks reassignment).
+	- Whoever manages leads (platform admins, helpdesks) reaches any lead.
+	- Agents (`A2C Development Agent`, `A2C Bank Agent`) reach only the leads assigned to
+	  them. They hold no write on A2C Lead: the system moves a lead's status.
 	"""
 	if not user:
 		user = frappe.session.user
@@ -652,7 +660,4 @@ def lead_has_permission(doc, ptype=None, user=None):
 		return True
 	if not doc:
 		return True
-	assigned_to = doc.get("assigned_to")
-	if ptype == "write":
-		return not assigned_to or assigned_to == user
-	return assigned_to == user
+	return doc.get("assigned_to") == user

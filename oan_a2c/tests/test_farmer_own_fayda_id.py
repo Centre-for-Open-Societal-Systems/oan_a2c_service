@@ -1,8 +1,7 @@
 """A2C-563: a signed-in farmer can only look up, consent and apply for themselves.
 
-The farmer's own Fayda ID lives on their A2C Farmer Profile (id_type "uid",
-id_number). A farmer with no profile yet gets an empty one from the first registry
-lookup that finds their ID; consent fills the rest later. Any other ID is refused
+The farmer's own Fayda ID lives on their A2C Farmer Profile (`fayda_id`). A farmer with no profile yet gets an empty one from the first
+registry lookup that finds their ID; consent fills the rest later. Any other ID is refused
 at search_farmer, request_otp and create_application with one message, which is
 also the answer for an ID the registry does not know. The Development Agent path
 (with a lead) is unchanged.
@@ -56,14 +55,14 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 		if filled:
 			doc.update(first_name="Own", last_name="Farmer", phone_number="+251911000000")
 		if fayda_id:
-			doc.update(id_type="uid", id_number=fayda_id)
+			doc.update(fayda_id=fayda_id)
 		return frappe.get_doc(doc).insert(ignore_permissions=True, ignore_mandatory=True)
 
 	def _profile_row(self):
 		return frappe.db.get_value(
 			"A2C Farmer Profile",
 			{"user": self.farmer},
-			["name", "first_name", "id_type", "id_number"],
+			["name", "first_name", "fayda_id"],
 			as_dict=True,
 		)
 
@@ -117,7 +116,7 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 		self.assertEqual(res["status"], "success")
 		self.assertEqual(res["data"]["farmer"]["name"], "Own Farmer")
 		row = self._profile_row()
-		self.assertEqual((row.id_type, row.id_number), ("uid", self.own_id))
+		self.assertEqual(row.fayda_id, self.own_id)
 		self.assertFalse(row.first_name, "consent fills the rest of the profile later")
 
 	def test_first_lookup_records_the_id_on_an_existing_profile_without_one(self):
@@ -129,7 +128,7 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 
 		row = self._profile_row()
 		self.assertEqual(row.name, profile.name, "no second profile is created")
-		self.assertEqual((row.id_type, row.id_number), ("uid", self.own_id))
+		self.assertEqual(row.fayda_id, self.own_id)
 
 	def test_own_id_is_allowed_at_search_and_consent(self):
 		self._profile(self.own_id, filled=False)
@@ -205,18 +204,13 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 
 		frappe.set_user(self.farmer)
 		doc = frappe.get_doc("A2C Farmer Profile", profile.name)
-		doc.id_number = self.other_id
-		with self.assertRaises(frappe.ValidationError):
-			doc.save()
-
-		doc = frappe.get_doc("A2C Farmer Profile", profile.name)
-		doc.id_type = "passport"
+		doc.fayda_id = self.other_id
 		with self.assertRaises(frappe.ValidationError):
 			doc.save()
 
 		# The same ID in another form (as beneficiary360 may send it) is fine.
 		doc = frappe.get_doc("A2C Farmer Profile", profile.name)
-		doc.id_number = f"FAN-{self.own_id}"
+		doc.fayda_id = f"FAN-{self.own_id}"
 		doc.save()
 		self.assertTrue(get_own_fayda_id(self.farmer))
 

@@ -123,7 +123,9 @@ def notify_visit(schedule: Any, event: str) -> str | None:
 	if deadline is None:
 		return None
 	local = start.astimezone(tz)
-	place = (schedule.get("meeting_location") or schedule.get("kebele") or "the agreed place").strip()
+	area = schedule.get("administrative_area")
+	area_name = frappe.db.get_value("A2C Administrative Area", area, "area_name") if area else None
+	place = (schedule.get("meeting_location") or area_name or "the agreed place").strip()
 	lead = schedule.get("lead")
 	phone = frappe.db.get_value("A2C Lead", lead, "phone_number") if lead else None
 	fields = {

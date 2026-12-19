@@ -192,7 +192,11 @@ doc_events = {
 	},
 	"A2C Loan Application": {
 		"after_insert": "oan_a2c.a2c_marketplace.stats_cache.on_application_change",
-		"on_update": "oan_a2c.a2c_marketplace.stats_cache.on_application_change",
+		"on_update": [
+			"oan_a2c.a2c_marketplace.stats_cache.on_application_change",
+			# The lead behind a loan follows the loan's state, however the loan was saved.
+			"oan_a2c.api.utils.sync_lead_with_loan",
+		],
 		"on_trash": "oan_a2c.a2c_marketplace.stats_cache.on_application_change",
 	},
 	# Farmer SMS through oan_messaging_service (oan_a2c/oan_messaging/notify.py).

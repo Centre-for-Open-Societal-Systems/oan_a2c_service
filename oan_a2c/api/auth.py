@@ -17,9 +17,9 @@ from oan_a2c.a2c_marketplace.permissions import (
 	PERMISSION_ACTIONS,
 	ProfileNotEditable,
 	a2c_doctypes,
+	can_manage_all_leads,
+	get_user_bank,
 	holds,
-	is_ati_helpdesk,
-	is_bank_helpdesk,
 	is_development_agent,
 	is_farmer,
 	is_platform_admin,
@@ -65,12 +65,10 @@ def _classify_user_type(user: str) -> str:
 		return "marketplace"
 	if holds(user, "A2C Participating Bank", "write") or holds(user, "A2C Participating Bank", "create"):
 		return "bank_admin"
-	if is_bank_helpdesk(user):
-		return "bank_helpdesk"
+	if can_manage_all_leads(user):
+		return "bank_helpdesk" if get_user_bank(user) else "ati_helpdesk"
 	if holds(user, "A2C Participating Bank", "read"):
 		return "bank_agent"
-	if is_ati_helpdesk(user):
-		return "ati_helpdesk"
 	if is_development_agent(user):
 		return "dev_agent"
 	if is_farmer(user):

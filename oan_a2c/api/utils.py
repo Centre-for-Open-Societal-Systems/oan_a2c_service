@@ -323,14 +323,9 @@ def check_status_transition(doc, target_status):
 			frappe.PermissionError,
 		)
 
-	# The workflow engine (apply_workflow) and the db_set mirror in
-	# apply_status_transition both BYPASS Document.before_save, so the doctype's own verification gate never
-	# runs on this path. Enforce the business prerequisites here, before the
-	# transition, so a lead cannot become Verified without credit info + an
-	# approved consent regardless of workflow/role permissions.
-	if doc.doctype == "A2C Lead" and target_status == "Verified":
-		doc._enforce_verification_prerequisites()
-
+	# The workflow engine (apply_workflow) and the db_set mirror in apply_status_transition
+	# both BYPASS Document.before_save, so the doctype's own submission gate never runs on
+	# this path. Enforce the business prerequisites here, before the transition.
 	if doc.doctype == "A2C Loan Application" and target_status == "In Transition":
 		doc._enforce_submission_prerequisites()
 
@@ -351,11 +346,7 @@ def apply_status_transition(doc, target_status):
 	if action is None:
 		return doc
 
-	doc.flags.in_workflow_transition = True
-	try:
-		doc = apply_workflow(doc, action)
-	finally:
-		doc.flags.in_workflow_transition = False
+	doc = apply_workflow(doc, action)
 
 	# apply_workflow moves `workflow_state` but not the separate `status` Select field that the
 	# rest of the app (lists, summaries, filters) reads. Mirror the new state onto `status` so
@@ -363,87 +354,118 @@ def apply_status_transition(doc, target_status):
 	if doc.get("status") != doc.workflow_state:
 		doc.db_set("status", doc.workflow_state)
 
-	if doc.doctype == "A2C Loan Application":
-		from oan_a2c.a2c_marketplace.stages import TERMINAL_ARCHETYPES
-
-		if doc.workflow_state in TERMINAL_ARCHETYPES:
-			sync_lead_with_loan(doc)
-
 	return doc
 
 
-# Lead moves the system makes when an agent-sourced loan reaches a final state, keyed by
-# the loan outcome (successful or not, per the stage archetype mapping), then by the lead's
-# current state. A loan can only be created from a Verified or Processed lead, and a
-# Granted lead must pass through Processed first.
-_LEAD_SYNC_PATHS = {
-	True: {"Verified": ("Processed", "Granted"), "Processed": ("Granted",)},
-	False: {"Verified": ("Rejected",), "Processed": ("Rejected",)},
-}
-
-
-def sync_lead_with_loan(loan_doc):
-	"""Grant or reject the lead behind a loan that just reached a terminal stage.
-
-	Whichever stage label the bank uses, its archetype decides the outcome: a successful
-	terminal archetype grants the lead, any other terminal archetype rejects it.
-
-	The bank decides on the loan, so the lead follows it instead of waiting for a second
-	manual call. The lead workflow gates these actions on roles the caller may not hold
-	(Mark Processed is a Development Agent action, Grant a Bank Agent one), so the moves run
-	as Administrator; the loan transition has already authorised the decision.
-
-	Best-effort: a lead that cannot follow (Dormant, already final, a missing record) is
-	logged and left alone, and never fails the loan decision itself.
-	"""
-	lead_id = loan_doc.get("lead_id")
-	if not lead_id:
-		return
-
-	from oan_a2c.a2c_marketplace.stages import SUCCESSFUL_ARCHETYPES
-
-	loan_state = loan_doc.workflow_state
-	lead_row = frappe.db.get_value("A2C Lead", lead_id, ["workflow_state", "status"], as_dict=True)
-	if not lead_row:
-		return
-	lead_state = lead_row.workflow_state or lead_row.status
-	steps = _LEAD_SYNC_PATHS[loan_state in SUCCESSFUL_ARCHETYPES].get(lead_state)
-	if not steps:
-		return
-
-	actor = frappe.session.user
-	form_dict = frappe.local.form_dict
-	frappe.db.savepoint("lead_sync")
-	try:
-		frappe.set_user("Administrator")  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
-		lead = frappe.get_doc("A2C Lead", lead_id)
-		for target in steps:
-			lead = apply_status_transition(lead, target)
-	except Exception:
-		frappe.db.rollback(save_point="lead_sync")
-		frappe.log_error(
-			title=f"Lead sync failed | {lead_id}",
-			message=f"Loan {loan_doc.name} is {loan_state}; lead {lead_id} stayed {lead_state}.\n"
-			+ frappe.get_traceback(),
-		)
-		return
-	finally:
-		frappe.set_user(actor)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
-		frappe.local.form_dict = form_dict
-
+def log_lead_status_change(lead_id, status, reason=None):
+	"""Add the "Changed to <status>" event to a lead's timeline."""
 	from oan_a2c.api.auth import user_display_email
+
+	description = _("Changed to {0}").format(status)
+	if reason:
+		description += f"\nReason: {reason}"
+	actor_label = user_display_email(frappe.session.user)
+	if actor_label:
+		description += f"\nUpdated by: {actor_label}"
 
 	audit_event = frappe.new_doc("A2C Lead Audit Event")
 	audit_event.lead = lead_id
 	audit_event.event_type = "Status Changed"
 	audit_event.event_title = "Status Updated"
-	description = _("Changed to {0}").format(steps[-1])
-	description += f"\nReason: loan application {loan_doc.name} is {loan_doc.stage_label or loan_state}"
-	actor_label = user_display_email(actor)
-	if actor_label:
-		description += f"\nUpdated by: {actor_label}"
 	audit_event.event_description = description
 	audit_event.insert(ignore_permissions=True)
+
+
+def set_lead_status(lead_id, status, reason=None):
+	"""Move a lead to `status` as the system, through the A2C Lead Workflow, and log it.
+
+	The system's moves (Verify and the loan statuses) are allowed to System Manager, which
+	the person behind the request rarely holds, so the move runs as Administrator. A move
+	the workflow has no transition for raises. No-op if the lead is already there.
+	"""
+	lead = frappe.get_doc("A2C Lead", lead_id)
+	if (lead.get("workflow_state") or lead.status) == status:
+		return False
+
+	actor = frappe.session.user
+	form_dict = frappe.local.form_dict
+	frappe.set_user("Administrator")  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
+	try:
+		apply_status_transition(lead, status)
+	finally:
+		frappe.set_user(actor)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
+		frappe.local.form_dict = form_dict
+
+	log_lead_status_change(lead_id, status, reason)
+	return True
+
+
+def verify_lead_on_consent(lead_id):
+	"""Verify a lead whose consent is approved and whose farmer data is fetched.
+
+	Called when the data is fetched. A lead already verified, rejected or on a loan stays
+	where it is. A lead that already has an agent (one they created, or a helpdesk gave it
+	before verification) goes on to the assigned status for that agent.
+	"""
+	from oan_a2c.a2c_marketplace.lead_status import ACTIVE, VERIFIED
+	from oan_a2c.a2c_marketplace.permissions import assigned_status_for
+
+	status, assigned_to = frappe.db.get_value("A2C Lead", lead_id, ["status", "assigned_to"])
+	if status != ACTIVE:
+		return
+	set_lead_status(lead_id, VERIFIED, reason=_("consent approved and farmer data fetched"))
+	if assigned_to:
+		set_lead_status(
+			lead_id, assigned_status_for(assigned_to), reason=_("assigned to {0}").format(assigned_to)
+		)
+
+
+def sync_lead_with_loan(loan_doc, method=None):
+	"""Move the lead behind a loan to the status of the loan's archetype state.
+
+	A doc_events hook on A2C Loan Application's on_update (hooks.py), so the lead follows
+	the loan however the loan is saved.
+
+	The bank or Development Agent decides on the loan, so the lead follows it instead of
+	taking a second call: In Transition puts the lead In Review, Completed Disbursed,
+	Rejected Loan Rejected. A lead that is not verified or already on a loan (rejected by
+	a helpdesk, say) is left alone.
+
+	Best-effort: a missing record or a failed write is logged and never fails the loan
+	decision itself.
+	"""
+	lead_id = loan_doc.get("lead_id")
+	if not lead_id:
+		return
+
+	from oan_a2c.a2c_marketplace.lead_status import (
+		LEAD_STATUS_BY_LOAN_STATE,
+		LOAN_STATUSES,
+		VERIFIED_STATUSES,
+	)
+
+	target = LEAD_STATUS_BY_LOAN_STATE.get(loan_doc.workflow_state)
+	if not target:
+		return
+	if frappe.db.get_value("A2C Lead", lead_id, "status") not in (*VERIFIED_STATUSES, *LOAN_STATUSES):
+		return
+
+	frappe.db.savepoint("lead_sync")
+	try:
+		set_lead_status(
+			lead_id,
+			target,
+			reason=_("loan application {0} is {1}").format(
+				loan_doc.name, loan_doc.stage_label or loan_doc.workflow_state
+			),
+		)
+	except Exception:
+		frappe.db.rollback(save_point="lead_sync")
+		frappe.log_error(
+			title=f"Lead sync failed | {lead_id}",
+			message=f"Loan {loan_doc.name} is {loan_doc.workflow_state}; lead {lead_id} stayed put.\n"
+			+ frappe.get_traceback(),
+		)
 
 
 def notify_lead_event(lead_id, subject, message=None, notification_type="Alert"):

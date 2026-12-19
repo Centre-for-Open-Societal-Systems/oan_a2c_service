@@ -33,41 +33,18 @@
   "application_source",
   "farmer_profile",
   "farmer_id",
-  "id_type",
-  "id_number",
+  "fayda_id",
   "personal_info_section",
   "first_name",
   "last_name",
   "phone_number",
   "email",
-  "region",
-  "woreda",
-  "kebele",
+  "administrative_area",
   "language",
-  "date_of_birth",
   "gender",
   "marital_status",
   "col_break_1",
-  "size_of_family",
-  "number_of_children",
-  "no_of_females_family",
-  "no_of_males_family",
-  "source_of_income",
   "education_level",
-  "land_details_section",
-  "family_member_owns_land_independently",
-  "total_farmland_size_as_landowner",
-  "total_farmland_size_as_crop_sharing",
-  "total_farmland_size_as_rented",
-  "col_break_2",
-  "farmland_size_hectares",
-  "land_ownership_status",
-  "soil_fertility_minerals",
-  "moisture_levels",
-  "certification_geo_section",
-  "certification_id",
-  "certification_photo_url",
-  "farmer_data_json",
   "creation_month"
  ],
  "fields": [
@@ -183,14 +160,10 @@
    "label": "Farmer ID"
   },
   {
-   "fieldname": "id_type",
+   "fieldname": "fayda_id",
    "fieldtype": "Data",
-   "label": "ID Type"
-  },
-  {
-   "fieldname": "id_number",
-   "fieldtype": "Data",
-   "label": "ID Number"
+   "label": "Fayda ID",
+   "search_index": 1
   },
   {
    "fieldname": "personal_info_section",
@@ -225,21 +198,10 @@
    "options": "Email"
   },
   {
-   "fieldname": "region",
-   "fieldtype": "Data",
-   "label": "Region",
-   "in_list_view": 1
-  },
-  {
-   "fieldname": "woreda",
-   "fieldtype": "Data",
-   "label": "Woreda",
-   "in_list_view": 1
-  },
-  {
-   "fieldname": "kebele",
-   "fieldtype": "Data",
-   "label": "Kebele",
+   "fieldname": "administrative_area",
+   "fieldtype": "Link",
+   "label": "Administrative Area",
+   "options": "A2C Administrative Area",
    "in_list_view": 1
   },
   {
@@ -247,11 +209,6 @@
    "fieldtype": "Data",
    "label": "Language",
    "in_list_view": 1
-  },
-  {
-   "fieldname": "date_of_birth",
-   "fieldtype": "Date",
-   "label": "Date of Birth"
   },
   {
    "fieldname": "gender",
@@ -270,100 +227,10 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "size_of_family",
-   "fieldtype": "Int",
-   "label": "Size of Family"
-  },
-  {
-   "fieldname": "number_of_children",
-   "fieldtype": "Int",
-   "label": "Number of Children"
-  },
-  {
-   "fieldname": "no_of_females_family",
-   "fieldtype": "Int",
-   "label": "No. of Females in Family"
-  },
-  {
-   "fieldname": "no_of_males_family",
-   "fieldtype": "Int",
-   "label": "No. of Males in Family"
-  },
-  {
-   "fieldname": "source_of_income",
-   "fieldtype": "Data",
-   "label": "Source of Income"
-  },
-  {
    "fieldname": "education_level",
    "fieldtype": "Data",
    "label": "Education Level",
    "read_only": 1
-  },
-  {
-   "fieldname": "land_details_section",
-   "fieldtype": "Section Break",
-   "label": "Land Ownership & Farm Details"
-  },
-  {
-   "default": "0",
-   "fieldname": "family_member_owns_land_independently",
-   "fieldtype": "Check",
-   "label": "Family Member Owns Land Independently"
-  },
-  {
-   "fieldname": "total_farmland_size_as_landowner",
-   "fieldtype": "Float",
-   "label": "Total Farmland Size as Landowner"
-  },
-  {
-   "fieldname": "total_farmland_size_as_crop_sharing",
-   "fieldtype": "Float",
-   "label": "Total Farmland Size as Crop Sharing"
-  },
-  {
-   "fieldname": "total_farmland_size_as_rented",
-   "fieldtype": "Float",
-   "label": "Total Farmland Size as Rented"
-  },
-  {
-   "fieldname": "col_break_2",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "farmland_size_hectares",
-   "fieldtype": "Data",
-   "label": "Farmland Size (Hectares)"
-  },
-  {
-   "fieldname": "land_ownership_status",
-   "fieldtype": "Data",
-   "label": "Land Ownership Status"
-  },
-  {
-   "fieldname": "soil_fertility_minerals",
-   "fieldtype": "Data",
-   "label": "Soil Fertility Minerals"
-  },
-  {
-   "fieldname": "moisture_levels",
-   "fieldtype": "Data",
-   "label": "Moisture Levels"
-  },
-  {
-   "fieldname": "certification_geo_section",
-   "fieldtype": "Section Break",
-   "label": "Certification"
-  },
-  {
-   "fieldname": "certification_id",
-   "fieldtype": "Data",
-   "label": "Certification ID"
-  },
-  {
-   "fieldname": "certification_photo_url",
-   "fieldtype": "Attach Image",
-   "label": "Certification Photo"
   },
   {
    "fieldname": "consent_id",
@@ -419,11 +286,6 @@
    "label": "Term Snapshot",
    "options": "A2C Loan Application Term Snapshot",
    "read_only": 1
-  },
-  {
-   "fieldname": "farmer_data_json",
-   "fieldtype": "JSON",
-   "label": "Farmer Data (JSON)"
   },
   {
    "fieldname": "creation_month",

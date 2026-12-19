@@ -198,6 +198,16 @@
       "role": "A2C Farmer",
       "read": 1,
       "report": 1
+    },
+    {
+      "permlevel": 1,
+      "role": "A2C Administrator",
+      "read": 1
+    },
+    {
+      "permlevel": 1,
+      "role": "System Manager",
+      "read": 1
     }
   ],
   "row_format": "Dynamic",

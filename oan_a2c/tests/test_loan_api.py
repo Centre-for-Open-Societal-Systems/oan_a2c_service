@@ -318,7 +318,7 @@ class TestLoansV1API(ApiTestCase):
 		frappe.db.set_value(
 			"A2C Loan Application",
 			self.app_id,
-			{"farmer_id": "FRM-TEST-001", "id_type": "uid", "id_number": "FAYDA-TEST-999"},
+			{"farmer_id": "FRM-TEST-001", "fayda_id": "FAYDA-TEST-999"},
 		)
 
 		res_farmer = get_all_loans(farmer_id="FRM-TEST")
@@ -903,7 +903,6 @@ class TestLoansV1API(ApiTestCase):
 		farmer.gender = "Male"
 		farmer.marital_status = "Married"
 		farmer.education_level = "Degree and above"
-		farmer.total_farmland_size_as_landowner = 15.5
 		farmer.save(ignore_permissions=True)
 
 		# 3. Ensure a test bank + loan product exist so create_loan_application can resolve the bank
@@ -941,7 +940,6 @@ class TestLoansV1API(ApiTestCase):
 		self.assertEqual(loan_app.gender, "Male")
 		self.assertEqual(loan_app.marital_status, "Married")
 		self.assertEqual(loan_app.education_level, "Degree and above")
-		self.assertEqual(float(loan_app.total_farmland_size_as_landowner), 15.5)
 		self.assertEqual(float(loan_app.loan_amount), 12000.0)
 		self.assertEqual(loan_app.loan_reason, "Test loan purpose")
 
@@ -952,7 +950,6 @@ class TestLoansV1API(ApiTestCase):
 			"gender",
 			"marital_status",
 			"education_level",
-			"total_farmland_size_as_landowner",
 		):
 			self.assertNotIn(removed_field, profile_res["data"])
 
@@ -1733,7 +1730,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 			},
 			"farmer": {"id": 12345, "name": "Dynamic TestFarmer"},
 			# selected_data is the composite's farmer-profile message; anything else it carries
-			# is kept verbatim in farmer_data_json.
+			# is kept verbatim in the consent request's raw_consent_data.
 			"selected_data": composite_message(
 				f"FAYDA-{self.h}",
 				"Dynamic",
@@ -1755,13 +1752,11 @@ class TestLoanStatusReadPath(ApiTestCase):
 		self.assertEqual(updated_consent.status, "Approved")
 		self.assertIsNotNone(updated_consent.raw_consent_data)
 
-		# Verify Farmer Profile stored both core columns and farmer_data_json
+		# Verify Farmer Profile stored the core columns
 		profile_name = frappe.db.get_value("A2C Farmer Profile", {"user": self.farmer_user}, "name")
 		profile_doc = frappe.get_doc("A2C Farmer Profile", profile_name)
 		self.assertEqual(profile_doc.first_name, "Dynamic")
 		self.assertEqual(profile_doc.last_name, "TestFarmer")
-		self.assertEqual(profile_doc.kebele, "Ambo Kebele")
-		self.assertIsNotNone(profile_doc.farmer_data_json)
 
 		# Verify get_basic_profile returns standard fields AND dynamic farmer_data
 		frappe.set_user(self.farmer_user)
@@ -1791,7 +1786,6 @@ class TestLoanStatusReadPath(ApiTestCase):
 				"last_name": profile_doc.last_name,
 				"phone_number": profile_doc.phone_number,
 				"region": profile_doc.region,
-				"farmer_data_json": profile_doc.farmer_data_json,
 				"owner": self.farmer_user,
 			}
 		).insert(ignore_permissions=True)
@@ -1811,6 +1805,6 @@ class TestLoanStatusReadPath(ApiTestCase):
 		frappe.db.set_value(
 			"A2C Farmer Profile",
 			profile_name,
-			{**profile_snapshot, "farmer_data_json": None},
+			profile_snapshot,
 		)
 		frappe.delete_doc("A2C Consent Request", consent_req.name, force=True)

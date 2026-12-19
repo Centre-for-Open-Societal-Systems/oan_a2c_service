@@ -76,7 +76,7 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Lead Status",
-   "options": "Active\nVerified\nProcessed\nGranted\nRejected\nDormant",
+   "options": "Active\nAssigned - to Bank Agent\nAssigned - to Development Agent\nVerified\nRejected\nLoan Application In Review\nLoan Approved\nLoan Rejected\nLoan Disbursed",
    "default": "Active",
    "reqd": 1,
    "in_list_view": 1,
@@ -150,7 +150,7 @@
    "report": 0,
    "role": "A2C Development Agent",
    "share": 0,
-   "write": 1
+   "write": 0
   },
   {
    "create": 1,
@@ -162,7 +162,7 @@
    "report": 0,
    "role": "A2C Bank Agent",
    "share": 0,
-   "write": 1
+   "write": 0
   },
   {
    "create": 1,

@@ -10,7 +10,6 @@
   "consent_type",
   "purpose_id",
   "purpose",
-  "purpose_description",
   "validity_from",
   "validity_to",
   "consent_form_attachment",
@@ -57,11 +56,6 @@
    "fieldname": "purpose",
    "fieldtype": "Data",
    "label": "Purpose"
-  },
-  {
-   "fieldname": "purpose_description",
-   "fieldtype": "Small Text",
-   "label": "Purpose Description"
   },
   {
    "fieldname": "validity_from",

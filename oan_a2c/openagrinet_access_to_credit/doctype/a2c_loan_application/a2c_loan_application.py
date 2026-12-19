@@ -7,6 +7,7 @@ from frappe.model.document import Document
 from frappe.utils import get_first_day, now_datetime
 from oan_auth_service.api.v1.notifications import notify_users
 
+from oan_a2c.a2c_marketplace.lead_status import LOAN_IN_REVIEW, VERIFIED_STATUSES
 from oan_a2c.a2c_marketplace.permissions import get_bank_members
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
 	CONSENT_WITH_DATA,
@@ -25,6 +26,12 @@ class A2CLoanApplication(Document):
 		self.creation_month = get_first_day(self.creation or now_datetime())
 
 	def before_save(self):
+		# The application's place is its farmer's; the region, woreda and kebele names are
+		# read from the area (or the profile), not kept here.
+		if not self.administrative_area and self.farmer_profile:
+			self.administrative_area = frappe.db.get_value(
+				"A2C Farmer Profile", self.farmer_profile, "administrative_area"
+			)
 		if not self.is_new():
 			db_status = self.get_db_value("status")
 			if self.status == "In Transition" and db_status != "In Transition":
@@ -160,11 +167,13 @@ class A2CLoanApplication(Document):
 
 	def validate(self):
 		if self.is_new() and self.lead_id:
-			lead_status, lead_source = frappe.db.get_value(
-				"A2C Lead", self.lead_id, ["status", "lead_source"]
-			)
-			if lead_status not in ["Verified", "Processed"] and lead_source != "Self Service":
-				frappe.throw(_("A Loan Application can only be created for a Verified or Processed Lead."))
+			lead_status = frappe.db.get_value("A2C Lead", self.lead_id, "status")
+			if lead_status not in (*VERIFIED_STATUSES, LOAN_IN_REVIEW):
+				frappe.throw(
+					_(
+						"A Loan Application can only be created for a Verified or Loan Application In Review Lead."
+					)
+				)
 
 		if self.requested_amount and self.requested_amount < 0:
 			frappe.throw(_("Requested Amount cannot be negative"))

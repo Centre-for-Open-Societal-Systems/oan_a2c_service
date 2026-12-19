@@ -1,3 +1,5 @@
+import json
+
 import frappe
 from frappe.model.document import Document
 
@@ -13,6 +15,56 @@ def has_farmer_data(consent_request) -> bool:
 		consent_request
 		and frappe.db.exists("A2C Consent Request", {"name": consent_request, **CONSENT_WITH_DATA})
 	)
+
+
+def get_registry_data(consent_request):
+	"""The farmer's registry record fetched under `consent_request`, as parsed JSON; None if none.
+
+	The consent request owns it: it is what the farmer consented to share, and a farmer's
+	later consent leaves the earlier one's data as it was.
+	"""
+	if not consent_request:
+		return None
+	raw = frappe.db.get_value("A2C Consent Request", consent_request, "raw_consent_data")
+	if isinstance(raw, str):
+		try:
+			raw = json.loads(raw)
+		except ValueError:
+			pass
+	return raw or None
+
+
+def get_profile_data_consent(profile):
+	"""The farmer's newest consent request that delivered data, matched by Fayda ID; None if none.
+
+	A profile keeps no pointer to it: a later consent still pending leaves the earlier
+	one's data as the profile's until the new one delivers.
+	"""
+	from oan_a2c.a2c_marketplace.farmer_identity import is_same_fayda_id, normalize_fayda_id
+
+	fayda_id = frappe.db.get_value("A2C Farmer Profile", profile, "fayda_id") if profile else None
+	needle = normalize_fayda_id(fayda_id)
+	if not needle:
+		return None
+	for row in frappe.get_all(
+		"A2C Consent Request",
+		filters={**CONSENT_WITH_DATA, "farmer_fayda_id": ("like", f"%{needle}%")},
+		fields=["name", "farmer_fayda_id"],
+		order_by="data_fetched_at desc",
+	):
+		if is_same_fayda_id(row.farmer_fayda_id, needle):
+			return row.name
+	return None
+
+
+def get_application_registry_data(application):
+	"""The registry record behind a loan application: that of its own consent, and only when
+	it names none (an agent's draft, before submission) that of its farmer's newest consent
+	with data."""
+	consent = application.get("consent_id")
+	if not consent and application.get("farmer_profile"):
+		consent = get_profile_data_consent(application.farmer_profile)
+	return get_registry_data(consent)
 
 
 class A2CConsentRequest(Document):

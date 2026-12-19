@@ -75,5 +75,54 @@
   "modified": "2026-08-20 00:00:00.000000",
   "name": "Complete",
   "workflow_action_name": "Complete"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow Action Master",
+  "modified": "2026-06-29 12:43:23.681578",
+  "name": "Assign to Bank Agent",
+  "workflow_action_name": "Assign to Bank Agent"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow Action Master",
+  "modified": "2026-06-29 12:43:23.681578",
+  "name": "Assign to Development Agent",
+  "workflow_action_name": "Assign to Development Agent"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow Action Master",
+  "modified": "2026-06-29 12:43:23.681578",
+  "name": "Unassign",
+  "workflow_action_name": "Unassign"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow Action Master",
+  "modified": "2026-06-29 12:43:23.681578",
+  "name": "Start Loan Review",
+  "workflow_action_name": "Start Loan Review"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow Action Master",
+  "modified": "2026-06-29 12:43:23.681578",
+  "name": "Approve Loan",
+  "workflow_action_name": "Approve Loan"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow Action Master",
+  "modified": "2026-06-29 12:43:23.681578",
+  "name": "Disburse Loan",
+  "workflow_action_name": "Disburse Loan"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow Action Master",
+  "modified": "2026-06-29 12:43:23.681578",
+  "name": "Reject Loan",
+  "workflow_action_name": "Reject Loan"
  }
 ]

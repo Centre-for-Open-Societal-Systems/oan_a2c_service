@@ -619,7 +619,6 @@ class TestFarmerApplicationCreation(FarmerB2CFixtures):
 			"gender",
 			"marital_status",
 			"education_level",
-			"total_farmland_size_as_landowner",
 		):
 			self.assertNotIn(removed_field, farmer_app)
 

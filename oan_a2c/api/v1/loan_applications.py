@@ -20,7 +20,6 @@ from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import MAX_LOAN_AMOUNT, MAX_QUERY_AMOUNT
 from oan_a2c.a2c_marketplace.farmer_identity import (
-	FAYDA_ID_TYPE,
 	hides_fayda_id,
 	is_filled_profile,
 	mask_fayda_id,
@@ -45,6 +44,11 @@ from oan_a2c.api.utils import (
 )
 from oan_a2c.api.v1.consent.bene360 import extract_identifier
 from oan_a2c.api.v1.consent.registry_view import build_registry_view
+from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
+	get_application_registry_data,
+	get_profile_data_consent,
+	get_registry_data,
+)
 
 route = prefixed("/api")
 
@@ -57,9 +61,7 @@ class GetBasicProfileSchema(BaseModel):
 class UpdateBasicProfileSchema(BaseModel):
 	lead_id: str | None = Field(None, max_length=140)
 	email: SafeEmail = None
-	region: str | None = Field(None, max_length=140)
-	woreda: str | None = Field(None, max_length=140)
-	kebele: str | None = Field(None, max_length=140)
+	administrative_area: str | None = Field(None, max_length=140)
 
 
 class LoanApplicationIDSchema(BaseModel):
@@ -81,9 +83,9 @@ class GetAllLoansSchema(BaseModel):
 	min_loan_amount: float | None = Field(None, ge=0, le=MAX_QUERY_AMOUNT)
 	max_loan_amount: float | None = Field(None, ge=0, le=MAX_QUERY_AMOUNT)
 	loan_type: str | None = Field(None, max_length=140)
-	# Location is three Data fields on the application, not one `location` column.
-	# A `location` filter used to be accepted here and put a nonexistent column into
-	# the WHERE clause, which failed the entire query rather than being ignored.
+	# Location is the farmer profile's (the application has no location columns of its
+	# own), one name per level. A `location` filter used to be accepted here and put a
+	# nonexistent column into the WHERE clause, which failed the entire query.
 	region: str | None = Field(None, max_length=140)
 	woreda: str | None = Field(None, max_length=140)
 	kebele: str | None = Field(None, max_length=140)
@@ -197,6 +199,28 @@ def _resolve_loan_type(doc) -> str | None:
 			t_name = frappe.db.get_value("A2C Term", term, "term_name") if term else None
 			return t_name or category
 	return None
+
+
+def _attach_locations(records: list[dict]) -> None:
+	"""Give each record the region, woreda and kebele of its farmer, one query for the page.
+
+	A loan application keeps no location of its own: its place is its farmer's profile.
+	"""
+	profile_ids = list({r["farmer_profile"] for r in records if r.get("farmer_profile")})
+	places = {}
+	if profile_ids:
+		places = {
+			row.name: row
+			for row in frappe.get_all(
+				"A2C Farmer Profile",
+				filters={"name": ["in", profile_ids]},
+				fields=["name", "region", "woreda", "kebele"],
+			)
+		}
+	for r in records:
+		place = places.get(r.pop("farmer_profile", None)) or {}
+		for level in ("region", "woreda", "kebele"):
+			r[level] = place.get(level)
 
 
 def _batch_resolve_loan_types(records: list[dict]) -> None:
@@ -387,6 +411,7 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 				"last_name": profile.last_name,
 				"phone_number": profile.phone_number,
 				"email": profile.email,
+				"administrative_area": profile.administrative_area,
 				"region": profile.region,
 				"woreda": profile.woreda,
 				"kebele": profile.kebele,
@@ -420,13 +445,8 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 		data["consent_request"] = None
 
 	if profile:
-		raw_data = profile.get("farmer_data_json")
-		if isinstance(raw_data, str):
-			try:
-				raw_data = json.loads(raw_data)
-			except Exception:
-				pass
-		profile_fayda_id = profile.id_number if profile.id_type == FAYDA_ID_TYPE else None
+		raw_data = get_registry_data(get_profile_data_consent(profile.name))
+		profile_fayda_id = profile.fayda_id
 		data["farmer_data"], data["registry_view"] = _farmer_data_for_caller(
 			raw_data, profile_fayda_id, consent_fayda_id
 		)
@@ -448,17 +468,18 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 def update_basic_profile(
 	lead_id: str | None = None,
 	email: str | None = None,
-	region: str | None = None,
-	woreda: str | None = None,
-	kebele: str | None = None,
+	administrative_area: str | None = None,
 ):
 	"""
-	Updates the email and location details for a lead's farmer profile or the authenticated farmer.
+	Updates the email and location for a lead's farmer profile or the authenticated farmer.
+
+	The location is one A2C Administrative Area (the kebele, or the deepest level known);
+	the region, zone, woreda and kebele names follow from it.
 	"""
 	user = frappe.session.user
 	lead_doc = None
 	if lead_id:
-		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 		lead_doc = _get_lead(lead_id)
 		if not lead_doc.farmer_profile:
 			frappe.throw(_("Farmer Profile not found for this lead"), frappe.ValidationError)
@@ -478,7 +499,7 @@ def update_basic_profile(
 	_require_profile_names(farmer_doc)
 
 	changed = False
-	updates = {"email": email, "region": region, "woreda": woreda, "kebele": kebele}
+	updates = {"email": email, "administrative_area": administrative_area}
 
 	for field, value in updates.items():
 		if value is not None:
@@ -492,11 +513,14 @@ def update_basic_profile(
 	if changed:
 		farmer_doc.save(ignore_permissions=False)
 		if lead_doc:
-			lead_doc.save(ignore_permissions=False)
+			# Agents read their leads but hold no write on them; the profile write above
+			# carries the permission check.
+			lead_doc.save(ignore_permissions=True)
 
 	return success_response(
 		data={
 			"email": farmer_doc.email,
+			"administrative_area": farmer_doc.administrative_area,
 			"region": farmer_doc.region,
 			"woreda": farmer_doc.woreda,
 			"kebele": farmer_doc.kebele,
@@ -522,7 +546,7 @@ def get_full_profile(**kwargs):
 	doc = _get_app(application_id)
 	status_info = status_payload(doc)
 
-	fayda_id = doc.id_number if doc.id_type == FAYDA_ID_TYPE else None
+	fayda_id = doc.fayda_id
 	hide_fayda_id = hides_fayda_id()
 
 	loan_officer_name = None
@@ -563,14 +587,7 @@ def get_full_profile(**kwargs):
 	if can_see_onboarding_step(user):
 		data["current_step"] = cint(doc.current_step)
 
-	raw_data = doc.get("farmer_data_json")
-	if not raw_data and doc.farmer_profile:
-		raw_data = frappe.db.get_value("A2C Farmer Profile", doc.farmer_profile, "farmer_data_json")
-	if isinstance(raw_data, str):
-		try:
-			raw_data = json.loads(raw_data)
-		except Exception:
-			pass
+	raw_data = get_application_registry_data(doc)
 	consent_fayda_id = (
 		frappe.db.get_value("A2C Consent Request", doc.consent_id, "farmer_fayda_id")
 		if hide_fayda_id and doc.consent_id
@@ -751,11 +768,17 @@ def get_all_loans(**kwargs):
 		if valid_loan_types:
 			filters["loan_type"] = ["in", valid_loan_types]
 
-	# One field per level of the hierarchy, each ANDed. A prefix match keeps this
-	# usable from a plain text box while still hitting an index.
-	for location_field, location_value in (("region", region), ("woreda", woreda), ("kebele", kebele)):
-		if location_value:
-			filters[location_field] = ("like", f"{location_value}%")
+	# One name per level of the hierarchy, each ANDed, matched on the farmer's profile.
+	# A prefix match keeps this usable from a plain text box while still hitting an index.
+	# Resolved to profile names first: Frappe's filters cannot join to a linked doctype.
+	profile_filters = {
+		location_field: ("like", f"{location_value}%")
+		for location_field, location_value in (("region", region), ("woreda", woreda), ("kebele", kebele))
+		if location_value
+	}
+	if profile_filters:
+		matching_profiles = frappe.get_all("A2C Farmer Profile", filters=profile_filters, pluck="name")
+		filters["farmer_profile"] = ["in", matching_profiles or ["__NONE__"]]
 
 	if phone_number:
 		filters["phone_number"] = ("like", f"{phone_number}%")
@@ -764,8 +787,7 @@ def get_all_loans(**kwargs):
 		filters["farmer_id"] = ("like", f"{farmer_id}%")
 
 	if fayda_id:
-		filters["id_type"] = "uid"
-		filters["id_number"] = ("like", f"{fayda_id}%")
+		filters["fayda_id"] = ("like", f"{fayda_id}%")
 
 	# Assignment tab filter: exactly three options, matching get_loan_summary's
 	# tab_counts -- "all" (no filter), "my" (loans where the caller is the officer),
@@ -790,7 +812,7 @@ def get_all_loans(**kwargs):
 		or_filters.append(["name", "like", search_query_param])
 		or_filters.append(["phone_number", "like", search_query_param])
 		or_filters.append(["farmer_id", "like", search_query_param])
-		or_filters.append(["id_number", "like", search_query_param])
+		or_filters.append(["fayda_id", "like", search_query_param])
 		or_filters.append(["first_name", "like", search_query_param])
 		or_filters.append(["last_name", "like", search_query_param])
 		or_filters.append(["loan_product_name", "like", search_query_param])
@@ -825,13 +847,10 @@ def get_all_loans(**kwargs):
 		"loan_product",
 		"loan_product_name",
 		"bank",
-		"region",
-		"woreda",
-		"kebele",
+		"farmer_profile",
 		"phone_number",
 		"farmer_id",
-		"id_type",
-		"id_number",
+		"fayda_id",
 		"creation",
 		"submitted_at",
 	]
@@ -851,14 +870,12 @@ def get_all_loans(**kwargs):
 
 	build_status_payloads(records)
 	_batch_resolve_loan_types(records)
+	_attach_locations(records)
 	hide_fayda_id = hides_fayda_id(user)
 	for r in records:
-		r["fayda_id"] = r["id_number"] if r.get("id_type") == FAYDA_ID_TYPE else None
-		# A2C-610: a Development Agent gets the ID masked, in both fields that carry it.
+		# A2C-610: a Development Agent gets the ID masked.
 		if hide_fayda_id:
 			r["fayda_id"] = mask_fayda_id(r["fayda_id"])
-			if r.get("id_type") == FAYDA_ID_TYPE:
-				r["id_number"] = mask_fayda_id(r["id_number"])
 		r["loan_amount"] = float(r["loan_amount"]) if r.get("loan_amount") else 0.0
 		if can_see_step:
 			r["step"] = cint(r.get("step"))
@@ -1178,11 +1195,8 @@ def create_loan_application(**kwargs):
 	if not loan_app.phone_number:
 		loan_app.phone_number = lead_doc.get("phone_number")
 
-	if not loan_app.id_number and loan_app.consent_id:
-		fayda_id = frappe.db.get_value("A2C Consent Request", loan_app.consent_id, "farmer_fayda_id")
-		if fayda_id:
-			loan_app.id_type = "uid"
-			loan_app.id_number = fayda_id
+	if not loan_app.fayda_id and loan_app.consent_id:
+		loan_app.fayda_id = frappe.db.get_value("A2C Consent Request", loan_app.consent_id, "farmer_fayda_id")
 
 	loan_app.loan_type = credit_info.loan_type
 	loan_app.loan_amount = flt(credit_info.loan_amount)
@@ -1195,10 +1209,9 @@ def create_loan_application(**kwargs):
 
 	loan_app.insert(ignore_permissions=False)
 
-	# NOTE: the lead is intentionally NOT advanced here. Lead status transitions go through the
-	# A2C Lead Workflow (Active -> Verified -> Processed), driven by the frontend via
-	# update_lead_status. There is no Active -> Processed shortcut, so loan creation does not
-	# move the lead; the client applies the workflow actions explicitly.
+	# NOTE: the lead is intentionally NOT advanced here. It follows the loan application
+	# (sync_lead_with_loan): In Review once the application is submitted, then Disbursed
+	# or Loan Rejected as the bank decides.
 
 	status_info = status_payload(loan_app)
 	return success_response(

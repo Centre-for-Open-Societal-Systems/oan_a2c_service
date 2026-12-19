@@ -37,6 +37,7 @@ from oan_a2c.api.v1.loan_applications import (
 	_resolve_loan_type,
 )
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
+	get_application_registry_data,
 	has_farmer_data,
 )
 
@@ -83,11 +84,11 @@ def _profile_snapshot(profile, user):
 		"first_name": profile.first_name,
 		"last_name": profile.last_name,
 		"phone_number": profile.phone_number or frappe.db.get_value("User", user, "mobile_no"),
+		"administrative_area": profile.administrative_area,
 		"region": profile.region,
 		"woreda": profile.woreda,
 		"kebele": profile.kebele,
 		"farmer_id": profile.farmer_id,
-		"farmer_data_json": profile.get("farmer_data_json"),
 	}
 
 
@@ -220,7 +221,7 @@ def get_application(**kwargs):
 		"last_name": doc.last_name,
 		"phone_number": doc.phone_number,
 		"farmer_id": doc.farmer_id,
-		"fayda_id": doc.id_number if doc.id_type == "uid" else None,
+		"fayda_id": doc.fayda_id,
 		"consent_id": doc.consent_id,
 		# True when the linked consent is approved with the farmer's data fetched: a
 		# resumed draft can then be submitted without the farmer repeating the OTP.
@@ -242,14 +243,7 @@ def get_application(**kwargs):
 		"submitted_at": to_tz_aware_iso(doc.submitted_at) if doc.submitted_at else None,
 	}
 
-	raw_data = doc.get("farmer_data_json")
-	if not raw_data and doc.farmer_profile:
-		raw_data = frappe.db.get_value("A2C Farmer Profile", doc.farmer_profile, "farmer_data_json")
-	if isinstance(raw_data, str):
-		try:
-			raw_data = json.loads(raw_data)
-		except Exception:
-			pass
+	raw_data = get_application_registry_data(doc)
 	data["farmer_data"] = raw_data or {}
 	data["registry_view"] = build_registry_view(raw_data)
 

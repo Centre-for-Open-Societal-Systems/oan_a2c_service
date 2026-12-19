@@ -2,12 +2,15 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from oan_a2c.a2c_marketplace.lead_status import LOCKED_STATUSES
+
 
 class A2CCreditInformation(Document):
 	"""A lead's credit request: exactly one per lead (A2C-561).
 
-	It can be added only while the lead is not yet verified, and edited until a loan
-	application exists for the lead. There is no delete path for users; the row goes
+	It can be added, and edited, until a loan application exists for the lead or the lead
+	is rejected. Verification does not wait for it: a lead verifies once its consent data
+	is fetched. There is no delete path for users; the row goes
 	only with its lead (A2CLead._remove_lead_owned_records).
 
 	All checks live here, so the API endpoints only set fields and insert/save. The
@@ -32,12 +35,10 @@ class A2CCreditInformation(Document):
 			frappe.throw(_("A2C Lead {0} does not exist").format(self.lead), frappe.DoesNotExistError)
 
 	def _enforce_single_entry_per_lead(self):
-		from oan_a2c.openagrinet_access_to_credit.doctype.a2c_lead.a2c_lead import A2CLead
-
 		# Lock the lead row so two concurrent adds for the same lead are serialised and
 		# the second one sees the first instead of both passing the existence check.
 		lead_status = frappe.db.get_value("A2C Lead", self.lead, "status", for_update=True)
-		if lead_status in A2CLead.VERIFIED_OR_LATER_STATUSES:
+		if lead_status in LOCKED_STATUSES:
 			frappe.throw(
 				_("Credit information cannot be added because the lead is already {0}.").format(
 					_(lead_status)
@@ -51,8 +52,6 @@ class A2CCreditInformation(Document):
 			)
 
 	def _enforce_editable(self):
-		from oan_a2c.openagrinet_access_to_credit.doctype.a2c_lead.a2c_lead import A2CLead
-
 		if self.has_value_changed("lead"):
 			frappe.throw(_("Credit information cannot be moved to another lead."), frappe.ValidationError)
 		if frappe.db.exists("A2C Loan Application", {"lead_id": self.lead}):
@@ -61,7 +60,7 @@ class A2CCreditInformation(Document):
 				frappe.ValidationError,
 			)
 		lead_status = frappe.db.get_value("A2C Lead", self.lead, "status")
-		if lead_status in A2CLead.LOCKED_STATUSES:
+		if lead_status in LOCKED_STATUSES:
 			frappe.throw(
 				_("Credit information cannot be edited because the lead is {0}.").format(_(lead_status)),
 				frappe.ValidationError,

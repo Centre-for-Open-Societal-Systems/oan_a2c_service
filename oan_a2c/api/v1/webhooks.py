@@ -4,6 +4,7 @@ from frappe.utils import sanitize_html
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import api_doc, handle_api_errors, success_response, validate_phone_string
 
+from oan_a2c.a2c_marketplace.lead_status import LOCKED_STATUSES
 from oan_a2c.api.utils import notify_lead_event
 
 route = prefixed("/api")
@@ -104,11 +105,10 @@ def lead_inbound(
 		if existing_by_ref:
 			return _update_existing_lead(existing_by_ref, lead_source, external_ref_id, timestamp)
 
-	# 2. Secondary Deduplication Check: By Phone Number (Active funnel)
-	active_statuses = ("Active", "Verified")
+	# 2. Secondary Deduplication Check: By Phone Number (a lead still open)
 	existing_by_phone = frappe.db.get_value(
 		"A2C Lead",
-		{"phone_number": phone_number, "status": ("in", active_statuses)},
+		{"phone_number": phone_number, "status": ("not in", LOCKED_STATUSES)},
 		"name",
 	)
 	if existing_by_phone:

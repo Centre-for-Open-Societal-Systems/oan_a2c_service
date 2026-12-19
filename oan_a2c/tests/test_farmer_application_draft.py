@@ -302,6 +302,7 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 			"data": {"farmer": {"record": {"name": "Renewed Farmer", "woreda": "Newer Woreda"}}},
 			"sources": {"farmer": {"status": "ok"}},
 		}
+		frappe.db.set_value("A2C Consent Request", newer, "raw_consent_data", json.dumps(newer_data))
 		frappe.db.set_value(
 			"A2C Farmer Profile",
 			self.profile_a.name,
@@ -310,7 +311,6 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 				"first_name": "Renewed",
 				"woreda": "Newer Woreda",
 				"farmer_id": f"FR-NEW-{self.h}",
-				"farmer_data_json": json.dumps(newer_data),
 			},
 		)
 
@@ -321,7 +321,6 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 		self.assertEqual(doc.first_name, "Renewed")
 		self.assertEqual(doc.woreda, "Newer Woreda")
 		self.assertEqual(doc.farmer_id, f"FR-NEW-{self.h}")
-		self.assertEqual(json.loads(doc.farmer_data_json), newer_data)
 		self.assertEqual(self._get(app_id)["farmer_data"], newer_data)
 
 	def test_a_draft_of_a_product_no_longer_active_cannot_be_submitted(self):

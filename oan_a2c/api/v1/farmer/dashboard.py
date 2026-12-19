@@ -22,12 +22,10 @@ _PROFILE_FIELDS = (
 	"first_name",
 	"last_name",
 	"farmer_id",
+	"administrative_area",
 	"region",
 	"woreda",
 	"kebele",
-	"farmland_size_hectares",
-	"land_ownership_status",
-	"source_of_income",
 )
 
 
