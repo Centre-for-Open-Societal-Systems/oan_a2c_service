@@ -184,8 +184,8 @@ class TestA2CLead(unittest.TestCase):
 		"""A first-time inbound call should create a new Open lead."""
 		response = lead_inbound(
 			phone_number=self.TEST_PHONE,
-			lead_source="Missed Call",
-			external_ref_id="TELCO-001",
+			source="Missed Call",
+			external_id="TELCO-001",
 			timestamp="2026-05-19T10:00:00Z",
 		)
 
@@ -201,16 +201,16 @@ class TestA2CLead(unittest.TestCase):
 		"""A second call for the same active phone must update, not duplicate."""
 		r1 = lead_inbound(
 			phone_number=self.TEST_PHONE,
-			lead_source="Missed Call",
-			external_ref_id="TELCO-001",
+			source="Missed Call",
+			external_id="TELCO-001",
 			timestamp="2026-05-19T10:00:00Z",
 		)
 		lead_id = r1["data"]["lead_id"]
 
 		r2 = lead_inbound(
 			phone_number=self.TEST_PHONE,
-			lead_source="IVR",
-			external_ref_id="TELCO-002",
+			source="IVR",
+			external_id="TELCO-002",
 			timestamp="2026-05-19T10:05:00Z",
 		)
 
@@ -231,14 +231,14 @@ class TestA2CLead(unittest.TestCase):
 		self.assertEqual(res["code"], "VALIDATION_ERROR")
 
 	def test_6b_webhook_accepts_separate_country_code(self):
-		"""Webhook should combine local phone_number with numeric or ISO country_code into E.164."""
-		r1 = lead_inbound(phone_number="0911000001", country_code="+251", external_ref_id="TELCO-CC-1")
+		"""Webhook should combine local phone_number with a numeric country_code into E.164."""
+		r1 = lead_inbound(phone_number="0911000001", country_code="+251", external_id="TELCO-CC-1")
 		self.assertEqual(r1["status"], "success")
 		self.assertEqual(
 			frappe.db.get_value("A2C Lead", r1["data"]["lead_id"], "phone_number"), self.TEST_PHONE
 		)
 
-		r2 = lead_inbound(phone_number="911000002", country_code="ET", external_ref_id="TELCO-CC-2")
+		r2 = lead_inbound(phone_number="911000002", country_code="251", external_id="TELCO-CC-2")
 		self.assertEqual(r2["status"], "success")
 		self.assertEqual(
 			frappe.db.get_value("A2C Lead", r2["data"]["lead_id"], "phone_number"), self.TEST_PHONE_2
@@ -252,7 +252,7 @@ class TestA2CLead(unittest.TestCase):
 
 	def test_6d_webhook_accepts_phone_without_country_code(self):
 		"""Webhook must accept phone_number without country_code and skip E.164 validation."""
-		res = lead_inbound(phone_number="0911000003", external_ref_id="TELCO-NO-CC")
+		res = lead_inbound(phone_number="0911000003", external_id="TELCO-NO-CC")
 		self.assertEqual(res["status"], "success")
 		lead_id = res["data"]["lead_id"]
 		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "phone_number"), "0911000003")

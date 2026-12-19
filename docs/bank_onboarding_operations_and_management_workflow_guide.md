@@ -3198,20 +3198,22 @@ Automated lead intake from external telco systems (IVR, missed-call gateways) wi
 ```json
 {
   "phone_number": "{{phone_number}}",
-  "lead_source": "{{lead_source}}",
-  "external_ref_id": "{{external_ref_id}}",
+  "source": "{{source}}",
+  "external_id": "{{external_id}}",
   "timestamp": "{{timestamp}}"
 }
 ```
 
 #### Variables
 
-| Variable              | Type   | Required | Description                                          | Example                |
-| :-------------------- | :----- | :------- | :--------------------------------------------------- | :--------------------- |
-| `{{phone_number}}`    | string | Yes      | Caller phone number                                  | `+251911000000`        |
-| `{{lead_source}}`     | string | No       | `Missed Call`, `IVR`, `SMS` (default: `Missed Call`) | `Missed Call`          |
-| `{{external_ref_id}}` | string | No       | External telco transaction reference ID              | `TELCO-778899`         |
-| `{{timestamp}}`       | string | No       | Caller-reported ISO timestamp                        | `2026-09-14T09:00:00Z` |
+| Variable           | Type   | Required | Description                                          | Example                |
+| :----------------- | :----- | :------- | :--------------------------------------------------- | :--------------------- |
+| `{{phone_number}}` | string | Yes      | Caller phone number                                  | `+251911000000`        |
+| `{{source}}`       | string | No       | `Missed Call`, `IVR`, `SMS` (default: `Missed Call`) | `Missed Call`          |
+| `{{external_id}}`  | string | No       | The lead's id in the sending system (leads-api)      | `leads-778899`         |
+| `{{timestamp}}`    | string | No       | Caller-reported ISO timestamp                        | `2026-09-14T09:00:00Z` |
+
+**Voice note.** An IVR call can bring the caller's recording: send `multipart/form-data` with the fields above and one file, MP3 or WAV, up to 10 MB. The file is checked by its contents, kept privately on the lead, and linked from that call's line in the lead's call history (`voice_note`). A bad file refuses the whole call.
 
 #### Success Response
 
