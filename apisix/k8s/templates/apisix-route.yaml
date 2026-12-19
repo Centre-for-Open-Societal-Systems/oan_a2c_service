@@ -1774,7 +1774,7 @@ spec:
       config:
         whitelist:
 {{- range .Values.ipAllowlist }}
-        - {{ tpl . $ | quote }}
+        - {{ . | quote }}
 {{- end }}
     - name: consumer-restriction
       enable: true
@@ -1853,7 +1853,7 @@ spec:
       config:
         whitelist:
 {{- range .Values.ipAllowlist }}
-        - {{ tpl . $ | quote }}
+        - {{ . | quote }}
 {{- end }}
     - name: consumer-restriction
       enable: true
