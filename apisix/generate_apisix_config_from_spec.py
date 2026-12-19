@@ -100,14 +100,13 @@ TIERS = {
 		"cache misses and this can be tightened.",
 	},
 	"public-dashboards": {
-		"limit_by": "consumer",
+		"limit_by": "ip",
 		"minute": 600,
 		"hour": 20000,
 		"policy": "redis",
-		"note": "Programme dashboard charts: aggregate-only reads by the OAN dashboards, the one "
-		"consumer holding a dashboard key. It calls on behalf of every viewer and caches each chart "
-		"for 15 minutes, so its steady load is low. Same number as RATE_LIMIT_PER_MINUTE in "
-		"oan_a2c/api/v1/dashboard.py.",
+		"note": "Programme dashboard charts: aggregate-only reads by the OAN dashboards, "
+		"authenticated by the viewer's Bearer token and role check in Frappe. Same number as "
+		"RATE_LIMIT_PER_MINUTE in oan_a2c/api/v1/dashboard.py.",
 	},
 	"uploads": {
 		"limit_by": "consumer",
@@ -251,7 +250,7 @@ TIER_OVERRIDES = {
 }
 
 # Spec security scheme -> auth label. Every other operation is bearer or public.
-KEY_AUTH_SCHEMES = {"PartnerApiKeyAuth": "partner-key", "DashboardKeyAuth": "dashboard-key"}
+KEY_AUTH_SCHEMES = {"PartnerApiKeyAuth": "partner-key"}
 
 # Key-auth consumers, prefixed with the app because consumer names are global in APISIX.
 # Keys are secret references resolved by APISIX from its own
@@ -268,7 +267,6 @@ PARTNER_ENDPOINTS = {
 	"/v1/webhooks/consent-data": "a2c-openg2p-consent-webhook",
 	"/v1/webhooks/leads": gw.IVR_VENDOR_CONSUMER,
 }
-DASHBOARD_CONSUMERS = {"a2c-oan-dashboards": "A2C_OAN_DASHBOARDS_KEY"}
 
 # Partner routes reach Frappe as a dedicated, login-disabled service user: the gateway
 # replaces whatever Authorization the partner sent with `token <api_key>:<api_secret>`.
@@ -323,22 +321,17 @@ def by_consumer(limit: dict) -> dict:
 def add_key_auth(service: dict) -> None:
 	rewrite = service["plugins"]["proxy-rewrite"]
 	for route in service["routes"]:
-		auth = route["labels"]["auth"]
-		if auth not in ("partner-key", "dashboard-key"):
+		if route["labels"]["auth"] != "partner-key":
 			continue
 		plugins = route["plugins"]
 		plugins["limit-count"] = by_consumer(plugins["limit-count"])
 		plugins["key-auth"] = {"header": "apikey", "hide_credentials": True}
-		if auth == "partner-key":
-			plugins["ip-restriction"] = {"whitelist": list(WEBHOOK_ALLOWED_CIDRS)}
-			# A route-level proxy-rewrite replaces the service's, so repeat its uri rewrite.
-			plugins["proxy-rewrite"] = {
-				**copy.deepcopy(rewrite),
-				"headers": {"set": {"Authorization": FRAPPE_SERVICE_AUTHORIZATION}},
-			}
-		else:
-			# Frappe treats the dashboard routes as public: this key is the only check.
-			plugins["consumer-restriction"] = {"whitelist": sorted(DASHBOARD_CONSUMERS)}
+		plugins["ip-restriction"] = {"whitelist": list(WEBHOOK_ALLOWED_CIDRS)}
+		# A route-level proxy-rewrite replaces the service's, so repeat its uri rewrite.
+		plugins["proxy-rewrite"] = {
+			**copy.deepcopy(rewrite),
+			"headers": {"set": {"Authorization": FRAPPE_SERVICE_AUTHORIZATION}},
+		}
 
 
 def split_partner_routes(service: dict) -> None:
@@ -411,7 +404,6 @@ def route_files_to_nginx(path: Path) -> None:
 
 
 def consumers() -> list[dict]:
-	keys = {**PARTNER_CONSUMERS, **DASHBOARD_CONSUMERS}
 	return [
 		*(
 			{
@@ -419,7 +411,7 @@ def consumers() -> list[dict]:
 				"labels": {"app": APP},
 				"plugins": {"key-auth": {"key": f"$env://{env_name}"}},
 			}
-			for name, env_name in sorted(keys.items())
+			for name, env_name in sorted(PARTNER_CONSUMERS.items())
 		),
 		*(gw.shared_consumer(name, APP) for name in PARTNER_SHARED_CONSUMERS),
 	]
