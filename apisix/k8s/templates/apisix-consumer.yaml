@@ -5,19 +5,6 @@
 apiVersion: apisix.apache.org/v2
 kind: ApisixConsumer
 metadata:
-  name: a2c-oan-dashboards
-  labels:
-    app: oan-a2c
-spec:
-  ingressClassName: {{ .Values.ingressClassName | quote }}
-  authParameter:
-    keyAuth:
-      secretRef:
-        name: a2c-oan-dashboards
----
-apiVersion: apisix.apache.org/v2
-kind: ApisixConsumer
-metadata:
   name: a2c-openg2p-consent-webhook
   labels:
     app: oan-a2c

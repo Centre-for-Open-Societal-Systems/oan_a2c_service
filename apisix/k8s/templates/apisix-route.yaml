@@ -16,7 +16,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -80,7 +80,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -146,7 +146,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -206,7 +206,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -270,7 +270,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -330,7 +330,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -389,7 +389,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -448,7 +448,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -507,7 +507,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -567,7 +567,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -632,7 +632,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -694,7 +694,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -769,7 +769,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -833,7 +833,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -904,7 +904,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -967,7 +967,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1026,7 +1026,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1096,7 +1096,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1162,7 +1162,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1228,7 +1228,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1287,7 +1287,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1352,7 +1352,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1411,7 +1411,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1471,7 +1471,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1530,7 +1530,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1590,12 +1590,12 @@ spec:
     - serviceName: {{ required "web.serviceName is required" .Values.web.serviceName | quote }}
       servicePort: {{ .Values.web.port }}
 {{- end }}
-  - name: public-dashboards-dashboard-key-get
+  - name: public-dashboards-bearer-get
     match:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1631,26 +1631,16 @@ spec:
         rules:
         - count: 600
           time_window: 60
-          key: $consumer_name:min
+          key: $remote_addr:min
         - count: 20000
           time_window: 3600
-          key: $consumer_name:hour
+          key: $remote_addr:hour
         rejected_code: 429
         show_limit_quota_header: true
         policy: redis
         redis_host: {{ required "redis.host is required" .Values.redis.host | quote }}
         redis_port: 6379
         allow_degradation: true
-    - name: key-auth
-      enable: true
-      config:
-        header: apikey
-        hide_credentials: true
-    - name: consumer-restriction
-      enable: true
-      config:
-        whitelist:
-        - '{{ .Release.Namespace }}_a2c-oan-dashboards'
 {{- if .Values.web.externalHosts }}
     upstreams:
     - name: {{ required "web.serviceName is required" .Values.web.serviceName | quote }}
@@ -1664,7 +1654,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1725,7 +1715,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1804,7 +1794,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1883,7 +1873,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1957,7 +1947,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ tpl . $ | quote }}
+      - {{ . | quote }}
 {{- end }}
 {{- end }}
       paths:
