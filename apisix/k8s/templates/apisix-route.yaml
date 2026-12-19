@@ -16,7 +16,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -80,7 +80,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -146,7 +146,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -206,7 +206,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -270,7 +270,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -330,7 +330,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -389,7 +389,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -448,7 +448,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -507,7 +507,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -567,7 +567,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -632,7 +632,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -694,7 +694,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -769,7 +769,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -833,7 +833,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -904,7 +904,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -967,7 +967,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1026,7 +1026,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1096,7 +1096,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1162,7 +1162,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1228,7 +1228,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1287,7 +1287,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1352,7 +1352,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1411,7 +1411,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1471,7 +1471,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1530,7 +1530,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1595,7 +1595,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1654,7 +1654,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1715,7 +1715,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1774,7 +1774,7 @@ spec:
       config:
         whitelist:
 {{- range .Values.ipAllowlist }}
-        - {{ . | quote }}
+        - {{ tpl . $ | quote }}
 {{- end }}
     - name: consumer-restriction
       enable: true
@@ -1794,7 +1794,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1853,7 +1853,7 @@ spec:
       config:
         whitelist:
 {{- range .Values.ipAllowlist }}
-        - {{ . | quote }}
+        - {{ tpl . $ | quote }}
 {{- end }}
     - name: consumer-restriction
       enable: true
@@ -1873,7 +1873,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
@@ -1947,7 +1947,7 @@ spec:
 {{- if .Values.hosts }}
       hosts:
 {{- range .Values.hosts }}
-      - {{ . | quote }}
+      - {{ tpl . $ | quote }}
 {{- end }}
 {{- end }}
       paths:
