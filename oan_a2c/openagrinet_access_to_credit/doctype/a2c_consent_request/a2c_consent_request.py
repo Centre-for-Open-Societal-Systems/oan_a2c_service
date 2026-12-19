@@ -6,7 +6,9 @@ from frappe.model.document import Document
 # Filters for a consent the farmer's data was fetched under. A consent is Approved
 # when the Consent Manager grants it (OTP verified); the registry data is fetched
 # as a separate step. Anything that needs the farmer's data gates on both.
-CONSENT_WITH_DATA = {"status": "Approved", "data_fetched_at": ["is", "set"]}
+# Note: `["!=", None]` rather than `["is", "set"]` because Frappe's `is set` compiles
+# to `<> ''` on Datetime columns, which Postgres rejects (`invalid input syntax for type timestamp: ""`).
+CONSENT_WITH_DATA = {"status": "Approved", "data_fetched_at": ["!=", None]}
 
 
 def has_farmer_data(consent_request) -> bool:
