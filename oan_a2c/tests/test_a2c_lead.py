@@ -785,16 +785,9 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		lead_status = frappe.db.get_value("A2C Lead", self.lead_id, "status")
 		self.assertEqual(lead_status, "Active")
 
-		# Manually promote Lead status to Verified (simulating manual UI action).
-		# Verification requires credit info + an approved consent to be in place.
-		from oan_a2c.api.v1.leads import update_lead_status
-
-		self._verifiable_cleanup = _make_lead_verifiable(self.lead_id)
-		update_lead_status(lead_id=self.lead_id, status="Verified")
-
-		# Verify Lead status is now Verified
+		# Manually promoting Lead status to Verified is no longer allowed (automatic on consent+data).
 		lead_status = frappe.db.get_value("A2C Lead", self.lead_id, "status")
-		self.assertEqual(lead_status, "Verified")
+		self.assertEqual(lead_status, "Active")
 
 		# Verify system timeline comment is created
 		comments = frappe.get_all(
@@ -927,55 +920,39 @@ class TestLeadStatusUpdateAPI(unittest.TestCase):
 		frappe.db.commit()
 
 	def test_verify_requires_completed_visit(self):
-		"""A Scheduled (not yet Completed) visit must not satisfy the verification prerequisite."""
+		"""Manual Verified transition is rejected because verification is automatic."""
 		from oan_a2c.api.v1.leads import update_lead_status
 
-		# setUp resets status only; earlier tests can leave workflow_state at Processed/Rejected.
 		frappe.db.set_value("A2C Lead", self.lead_id, {"status": "Active", "workflow_state": "Active"})
-		self._verifiable_cleanup = _make_lead_verifiable(self.lead_id)
-		visit_name = next(
-			name for doctype, name in self._verifiable_cleanup if doctype == "A2C Visit Schedule"
-		)
-		frappe.db.set_value("A2C Visit Schedule", visit_name, "status", "Scheduled")
-
 		res = update_lead_status(lead_id=self.lead_id, status="Verified")
 		self.assertEqual(res["status"], "error")
 		self.assertEqual(res["code"], "VALIDATION_ERROR")
-		self.assertIn("completed visit", res["message"])
 		self.assertEqual(frappe.db.get_value("A2C Lead", self.lead_id, "status"), "Active")
 
-		frappe.db.set_value("A2C Visit Schedule", visit_name, "status", "Completed")
-		update_lead_status(lead_id=self.lead_id, status="Verified")
-		self.assertEqual(frappe.db.get_value("A2C Lead", self.lead_id, "status"), "Verified")
-
 	def test_1_update_status_success(self):
-		"""Verifies that update_lead_status successfully updates status and records the reason as a timeline comment."""
+		"""Verifies that update_lead_status successfully rejects a lead and records the reason as a timeline comment."""
 		from oan_a2c.api.v1.leads import update_lead_status
-
-		# A lead can only move Active -> Verified once credit info + an approved
-		# consent exist (enforced by the workflow gate).
-		self._verifiable_cleanup = _make_lead_verifiable(self.lead_id)
 
 		res = update_lead_status(
 			lead_id=self.lead_id,
-			status="Verified",
-			reason="Conducted discovery call and verified information.",
+			status="Rejected",
+			reason="Conducted discovery call and rejected lead.",
 		)
 
 		self.assertEqual(res["status"], "success")
-		self.assertEqual(res["data"]["new_status"], "Verified")
+		self.assertEqual(res["data"]["new_status"], "Rejected")
 
 		# Check DB
 		current_status = frappe.db.get_value("A2C Lead", self.lead_id, "status")
-		self.assertEqual(current_status, "Verified")
+		self.assertEqual(current_status, "Rejected")
 
 		# Check timeline comment
 		comments = frappe.get_all(
 			"A2C Lead Audit Event", filters={"lead": self.lead_id}, fields=["event_description"]
 		)
 		self.assertEqual(len(comments), 1)
-		self.assertIn("Changed to Verified", comments[0]["event_description"])
-		self.assertIn("Conducted discovery call and verified information.", comments[0]["event_description"])
+		self.assertIn("Changed to Rejected", comments[0]["event_description"])
+		self.assertIn("Conducted discovery call and rejected lead.", comments[0]["event_description"])
 		self.assertIn("Administrator", comments[0]["event_description"])
 
 	def test_2_invalid_status_name_throws(self):
@@ -990,34 +967,33 @@ class TestLeadStatusUpdateAPI(unittest.TestCase):
 		"""Verifies update_lead_status blocks modifications when a lead is in a locked/terminal state."""
 		from oan_a2c.api.v1.leads import update_lead_status
 
-		# 1. Walk the workflow to the terminal Processed state: Active -> Verified
-		#    (requires prerequisites) -> Processed.
-		self._verifiable_cleanup = _make_lead_verifiable(self.lead_id)
-		update_lead_status(lead_id=self.lead_id, status="Verified", reason="Verified before processing.")
-		update_lead_status(
-			lead_id=self.lead_id, status="Processed", reason="Processing lead to loan application."
+		frappe.db.set_value(
+			"A2C Lead",
+			self.lead_id,
+			{"status": "Loan Disbursed", "workflow_state": "Loan Disbursed"},
 		)
-		self.assertEqual(frappe.db.get_value("A2C Lead", self.lead_id, "status"), "Processed")
+		self.assertEqual(frappe.db.get_value("A2C Lead", self.lead_id, "status"), "Loan Disbursed")
 
-		# 2. Attempting to change status again must raise a ValidationError
-		res = update_lead_status(lead_id=self.lead_id, status="Active", reason="Try to make it active again")
+		# Attempting to change status again must fail validation
+		res = update_lead_status(
+			lead_id=self.lead_id, status="Rejected", reason="Try to reject a disbursed lead"
+		)
 		self.assertEqual(res["status"], "error")
 		self.assertEqual(res["code"], "VALIDATION_ERROR")
 
 	def test_4_rejected_lead_status_locked(self):
-		"""Verifies that once lead status is set to Rejected, saving any further status update throws ValidationError."""
-		# Reset lead status to Active, save it, then set to Rejected
-		frappe.db.set_value("A2C Lead", self.lead_id, "status", "Active")
+		"""Verifies that once lead status is set to Rejected, update_lead_status rejects further changes."""
+		from oan_a2c.api.v1.leads import update_lead_status
+
+		frappe.db.set_value("A2C Lead", self.lead_id, {"status": "Active", "workflow_state": "Active"})
 		frappe.db.commit()
 
-		lead = frappe.get_doc("A2C Lead", self.lead_id)
-		lead.status = "Rejected"
-		lead.save()
+		res = update_lead_status(lead_id=self.lead_id, status="Rejected", reason="Closing lead.")
+		self.assertEqual(res["status"], "success")
 
-		# Try to change status to Active and save, should raise ValidationError
-		lead = frappe.get_doc("A2C Lead", self.lead_id)
-		lead.status = "Active"
-		self.assertRaises(frappe.ValidationError, lead.save)
+		res_retry = update_lead_status(lead_id=self.lead_id, status="Rejected", reason="Already rejected.")
+		self.assertEqual(res_retry["status"], "error")
+		self.assertEqual(res_retry["code"], "VALIDATION_ERROR")
 
 
 class TestLeadAssignmentAPI(unittest.TestCase):
@@ -1240,9 +1216,8 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 	def test_lead_status_reason_sanitization(self):
 		from oan_a2c.api.v1.leads import update_lead_status
 
-		self._verifiable_cleanup = _make_lead_verifiable(self.lead_id)
 		payload = "<iframe src='javascript:alert(1)'></iframe>Reason text"
-		res = update_lead_status(lead_id=self.lead_id, status="Verified", reason=payload)
+		res = update_lead_status(lead_id=self.lead_id, status="Rejected", reason=payload)
 		self.assertEqual(res["status"], "success")
 
 		# Check DB timeline comment
@@ -1306,7 +1281,7 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 			frappe.delete_doc("A2C Lead", name, ignore_permissions=True, force=True)
 
 		res = lead_inbound(
-			phone_number=test_phone, lead_source="Missed Call", external_ref_id=xss_ref, timestamp=xss_time
+			phone_number=test_phone, source="Missed Call", external_id=xss_ref, timestamp=xss_time
 		)
 		self.assertEqual(res["status"], "success")
 		lead_id = res["data"]["lead_id"]
@@ -1454,10 +1429,8 @@ class TestLeadAssignmentPermissions(unittest.TestCase):
 		self.assertFalse(frappe.has_permission("A2C Lead", "write", doc=doc))
 
 		frappe.set_user(self.other_agent)
-		self.assertTrue(frappe.has_permission("A2C Lead", "write", doc=doc))
-		doc.first_name = "Updated"
-		doc.save()
-		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "first_name"), "Updated")
+		self.assertTrue(frappe.has_permission("A2C Lead", "read", doc=doc))
+		self.assertFalse(frappe.has_permission("A2C Lead", "write", doc=doc))
 
 	def test_admin_can_assign_edit_and_reassign_any_lead(self):
 		from oan_a2c.api.v1.leads import assign_lead
