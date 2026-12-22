@@ -331,6 +331,7 @@ class TestFarmerActsOnlyForThemselves(FarmerB2CFixtures):
 				"first_name": "Lead",
 				"last_name": "Farmer",
 				"phone_number": f"+2519{self.own_id[-8:]}",
+				"assigned_to": self.dev_agent,
 			}
 		).insert(ignore_permissions=True, ignore_mandatory=True)
 

@@ -5,6 +5,23 @@ import frappe
 from oan_a2c.api.v1.webhooks import lead_inbound
 
 
+def _ensure_test_admin_area():
+	"""Return an active A2C Administrative Area name, creating one if needed."""
+	existing = frappe.db.get_value("A2C Administrative Area", {"is_active": 1}, "name")
+	if existing:
+		return existing
+	area = frappe.get_doc(
+		{
+			"doctype": "A2C Administrative Area",
+			"code": f"TEST-AREA-{frappe.generate_hash(length=6)}",
+			"area_name": "Test Region",
+			"level_name": "Region",
+			"is_active": 1,
+		}
+	).insert(ignore_permissions=True)
+	return area.name
+
+
 def _make_lead_verifiable(lead_id):
 	"""Create fresh prerequisites for lead verification and return a cleanup list.
 
@@ -71,10 +88,7 @@ def _make_lead_verifiable(lead_id):
 			"lead": lead_id,
 			"visit_date": "2026-01-01",
 			"visit_time": "09:00:00",
-			"region": "Oromia",
-			"zone": "West Hararghe",
-			"woreda": "Chiro",
-			"kebele": "01",
+			"administrative_area": _ensure_test_admin_area(),
 			"status": "Completed",
 		}
 	).insert(ignore_permissions=True)
@@ -156,11 +170,11 @@ class TestA2CLead(unittest.TestCase):
 			duplicate.insert()
 
 	def test_3_processed_lead_allows_new_lead_same_phone(self):
-		"""A new lead for the same phone is allowed when the prior lead is Processed."""
+		"""A new lead for the same phone is allowed when the prior lead is closed (Loan Disbursed)."""
 		lead = frappe.new_doc("A2C Lead")
 		lead.phone_number = self.TEST_PHONE
 		lead.lead_source = "Missed Call"
-		lead.status = "Processed"
+		lead.status = "Loan Disbursed"
 		lead.insert()
 
 		new_lead = frappe.new_doc("A2C Lead")
@@ -315,19 +329,19 @@ class TestLeadListAPI(unittest.TestCase):
 				"phone_number": "+251922000003",
 				"external_id": "TEL-LIST-003",
 				"lead_source": "SMS",
-				"status": "Granted",
+				"status": "Loan Approved",
 			},
 			{
 				"phone_number": "+251922000004",
 				"external_id": "",
 				"lead_source": "Agent Entry",
-				"status": "Processed",
+				"status": "Loan Disbursed",
 			},
 			{
 				"phone_number": "+251922000005",
 				"external_id": "TEL-LIST-005",
 				"lead_source": "Missed Call",
-				"status": "Processed",
+				"status": "Loan Disbursed",
 			},
 		]
 		for data in lead_data:
@@ -736,14 +750,12 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		"""Verifies that schedule_visit successfully creates a visit schedule, promotes lead status, and logs timeline."""
 		from oan_a2c.api.v1.leads import schedule_visit
 
+		area = _ensure_test_admin_area()
 		res = schedule_visit(
 			lead_id=self.lead_id,
 			visit_date="2026-06-10",
 			visit_time="14:30:00",
-			region="Oromia",
-			zone="East Shewa",
-			woreda="Ada'ama",
-			kebele="Kebele 02",
+			administrative_area=area,
 			meeting_location="Cooperative Office",
 			notes="Bring farm certificates",
 		)
@@ -757,10 +769,7 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		schedule = frappe.get_doc("A2C Visit Schedule", schedule_id)
 		self.assertEqual(schedule.lead, self.lead_id)
 		self.assertEqual(str(schedule.visit_date), "2026-06-10")
-		self.assertEqual(schedule.region, "Oromia")
-		self.assertEqual(schedule.zone, "East Shewa")
-		self.assertEqual(schedule.woreda, "Ada'ama")
-		self.assertEqual(schedule.kebele, "Kebele 02")
+		self.assertEqual(schedule.administrative_area, area)
 		self.assertEqual(schedule.status, "Scheduled")
 
 		# Verify Lead status remains Active after scheduling (since the visit is only Scheduled, not Completed yet)
@@ -798,23 +807,18 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		from oan_a2c.api.v1.leads import get_visit_schedules, schedule_visit
 
 		# Create two schedules
+		area = _ensure_test_admin_area()
 		schedule_visit(
 			lead_id=self.lead_id,
 			visit_date="2026-06-10",
 			visit_time="10:00:00",
-			region="Oromia",
-			zone="East Shewa",
-			woreda="Ada'ama",
-			kebele="01",
+			administrative_area=area,
 		)
 		schedule_visit(
 			lead_id=self.lead_id,
 			visit_date="2026-06-11",
 			visit_time="15:00:00",
-			region="Oromia",
-			zone="East Shewa",
-			woreda="Ada'ama",
-			kebele="02",
+			administrative_area=area,
 		)
 
 		# Fetch all schedules
@@ -837,10 +841,7 @@ class TestVisitScheduleAPI(unittest.TestCase):
 			lead_id=self.lead_id,
 			visit_date="2026-06-10",
 			visit_time="10:00:00",
-			region="Oromia",
-			zone="East Shewa",
-			woreda="Ada'ama",
-			kebele="01",
+			administrative_area=_ensure_test_admin_area(),
 		)
 		schedule_id = res["data"]["schedule_id"]
 
@@ -1285,10 +1286,7 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 			lead_id=self.lead_id,
 			visit_date="2026-06-20",
 			visit_time="11:00:00",
-			region="Oromia",
-			zone="East Shewa",
-			woreda="Ada'ama",
-			kebele="01",
+			administrative_area=_ensure_test_admin_area(),
 			notes=payload,
 		)
 		self.assertEqual(res["status"], "success")
@@ -1397,7 +1395,7 @@ class TestLeadAssignmentPermissions(unittest.TestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 
-	def test_agent_can_claim_unassigned_lead_once_only(self):
+	def test_agent_cannot_assign_or_reassign_lead(self):
 		from oan_a2c.api.v1.leads import assign_lead
 
 		lead_id = self._make_lead("+251977110001")
@@ -1408,12 +1406,15 @@ class TestLeadAssignmentPermissions(unittest.TestCase):
 		self.assertEqual(res_other["status"], "error")
 		self.assertEqual(res_other["code"], "PERMISSION_DENIED")
 
-		# Can assign an unassigned lead to themselves.
+		# Cannot self-assign an unassigned lead (only helpdesk/admin may assign).
 		res_self = assign_lead(lead_id=lead_id, assigned_to=self.self_agent)
-		self.assertEqual(res_self["status"], "success")
-		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "assigned_to"), self.self_agent)
+		self.assertEqual(res_self["status"], "error")
+		self.assertEqual(res_self["code"], "PERMISSION_DENIED")
 
 		# Once assigned, cannot reassign to someone else.
+		frappe.set_user("Administrator")
+		frappe.db.set_value("A2C Lead", lead_id, "assigned_to", self.self_agent)
+		frappe.set_user(self.self_agent)
 		res_reassign = assign_lead(lead_id=lead_id, assigned_to=self.other_agent)
 		self.assertEqual(res_reassign["status"], "error")
 		self.assertEqual(res_reassign["code"], "PERMISSION_DENIED")
@@ -1490,4 +1491,4 @@ class TestLeadAssignmentPermissions(unittest.TestCase):
 		frappe.set_user(self.self_agent)
 		agent_res = get_assignable_users(page_length=100)
 		self.assertEqual(agent_res["status"], "success")
-		self.assertEqual([u["email"] for u in agent_res["data"]], [self.self_agent])
+		self.assertEqual(agent_res["data"], [])

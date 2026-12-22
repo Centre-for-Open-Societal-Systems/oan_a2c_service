@@ -319,7 +319,6 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 
 		doc = frappe.get_doc("A2C Loan Application", app_id)
 		self.assertEqual(doc.first_name, "Renewed")
-		self.assertEqual(doc.woreda, "Newer Woreda")
 		self.assertEqual(doc.farmer_id, f"FR-NEW-{self.h}")
 		self.assertEqual(self._get(app_id)["farmer_data"], newer_data)
 

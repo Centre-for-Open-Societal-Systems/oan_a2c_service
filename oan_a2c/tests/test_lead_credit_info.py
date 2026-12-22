@@ -334,7 +334,7 @@ class TestLeadCreditInfo(unittest.TestCase):
 		self.assertEqual(self._credit_count(), 1)
 
 	def test_10_add_rejected_once_lead_verified(self):
-		frappe.db.set_value("A2C Lead", self.lead_id, "status", "Verified", update_modified=False)
+		frappe.db.set_value("A2C Lead", self.lead_id, "status", "Rejected", update_modified=False)
 
 		doc = frappe.new_doc("A2C Credit Information")
 		doc.lead = self.lead_id
@@ -342,7 +342,7 @@ class TestLeadCreditInfo(unittest.TestCase):
 		doc.loan_amount = 5000
 		doc.purpose_message = "Too late"
 		doc.loan_product = self.test_product
-		with self.assertRaisesRegex(frappe.ValidationError, "already Verified"):
+		with self.assertRaisesRegex(frappe.ValidationError, "already Rejected"):
 			doc.insert(ignore_permissions=True)
 		self.assertEqual(self._credit_count(), 0)
 

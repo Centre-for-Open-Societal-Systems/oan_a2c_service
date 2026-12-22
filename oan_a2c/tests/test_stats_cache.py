@@ -398,23 +398,20 @@ class TestStatusLiteralDrift(unittest.TestCase):
 		)
 
 	def test_lead_summary_covers_every_lead_status(self):
-		"""get_lead_summary both filters and totals on this list.
+		"""get_lead_summary both filters and totals on LEAD_STATUSES.
 
 		A status missing from it is excluded from `total` as well as from
 		`by_status`, so the dashboard undercounts rather than merely omitting a
 		bucket -- and nothing on screen shows that leads are missing.
 		"""
-		import inspect
+		from oan_a2c.a2c_marketplace.lead_status import LEAD_STATUSES
 
-		from oan_a2c.api.v1.leads import get_lead_summary
-
-		source = inspect.getsource(get_lead_summary)
 		valid = self._select_options("A2C Lead", "status")
-		missing = sorted(status for status in valid if f'"{status}"' not in source)
+		missing = sorted(status for status in valid if status not in LEAD_STATUSES)
 		self.assertEqual(
 			missing,
 			[],
-			f"A2C Lead statuses {missing} are never counted by get_lead_summary, "
+			f"A2C Lead statuses {missing} are missing from LEAD_STATUSES, "
 			f"so they are absent from both by_status and total",
 		)
 
