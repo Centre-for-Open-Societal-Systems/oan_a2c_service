@@ -26,7 +26,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	redact_fayda_ids,
 )
 from oan_a2c.a2c_marketplace.loan_workflow import draft_state, successful_states, terminal_states
-from oan_a2c.a2c_marketplace.permissions import get_user_bank, get_user_farmer_profile
+from oan_a2c.a2c_marketplace.permissions import get_user_bank, get_user_farmer_profile, holds
 from oan_a2c.a2c_marketplace.stages import (
 	build_status_payloads,
 	get_visible_stages,
@@ -382,7 +382,12 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 	else:
 		profile_name = get_user_farmer_profile(user)
 		if not profile_name:
-			frappe.throw(_("lead_id is required"), frappe.ValidationError)
+			if holds(user, "A2C Lead", "read"):
+				frappe.throw(_("lead_id is required"), frappe.ValidationError)
+			return success_response(
+				data={"farmer_profile_created": False, "consent_request": None},
+				message="Basic profile retrieved successfully",
+			)
 		consent_id = None
 		if profile_name:
 			consent_id, first_name = frappe.db.get_value(
@@ -448,7 +453,7 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 		data["consent_request"] = None
 
 	if profile:
-		raw_data = get_registry_data(get_profile_data_consent(profile.name))
+		raw_data = get_registry_data(get_profile_data_consent(profile.name) or consent_id)
 		profile_fayda_id = profile.fayda_id
 		data["farmer_data"], data["registry_view"] = _farmer_data_for_caller(
 			raw_data, profile_fayda_id, consent_fayda_id

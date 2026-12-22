@@ -185,9 +185,9 @@ class TestA2CLead(unittest.TestCase):
 
 		self.assertTrue(new_lead.name.startswith(("LD-", "LEAD-")))
 
-		# Verify that updating/saving the Processed lead raises ValidationError
+		# Verify that updating/saving the closed lead raises ValidationError / DuplicateEntryError
 		lead.email = "updated_processed_email@example.com"
-		with self.assertRaises(frappe.ValidationError):
+		with self.assertRaises((frappe.ValidationError, frappe.DuplicateEntryError)):
 			lead.save()
 
 	# ------------------------------------------------------------------

@@ -403,6 +403,14 @@ def submit_application(**kwargs):
 		frappe.throw(
 			_("Link a consent request to the application before submitting it."), frappe.MandatoryError
 		)
+	consent_status = frappe.db.get_value("A2C Consent Request", doc.consent_id, "status")
+	if consent_status != "Approved":
+		frappe.throw(
+			_("The linked consent request is not approved (currently {0}).").format(
+				consent_status or "Missing"
+			),
+			frappe.ValidationError,
+		)
 	# A draft can be saved without an amount (see create_application); a bank cannot act on one.
 	if flt(doc.requested_amount) <= 0:
 		frappe.throw(

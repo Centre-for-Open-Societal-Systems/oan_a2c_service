@@ -276,13 +276,13 @@ class TestDashboardApi(unittest.TestCase):
 
 	def test_charts_move_only_when_the_snapshot_is_refreshed(self):
 		first = self._chart("a2cKpis")[0]["applications_total"]
-		frappe.db.set_value("A2C Loan Application", self.app_private, "status", "In Transition")
+		frappe.db.set_value("A2C Loan Application", self.app_private, "status", "In Review")
 		try:
 			self.assertEqual(self._chart("a2cKpis")[0]["applications_total"], first)
 			dashboard_rollup.refresh()
 			self.assertEqual(self._chart("a2cKpis")[0]["applications_total"], first + 1)
 		finally:
-			frappe.db.set_value("A2C Loan Application", self.app_private, "status", "Active")
+			frappe.db.set_value("A2C Loan Application", self.app_private, "status", "Draft")
 			dashboard_rollup.refresh()
 
 	def test_response_reports_the_snapshot_time(self):

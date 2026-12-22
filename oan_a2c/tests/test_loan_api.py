@@ -147,7 +147,7 @@ class TestLoansV1API(ApiTestCase):
 				"requested_amount": 5000,
 				"bank": "Test Bank",
 				"loan_type": "Input Loan",
-				"status": "Active",
+				"status": "Draft",
 				"region": "Addis Ababa",
 				"woreda": "Gulele",
 				"lead_id": "TEST_LEAD_999",
@@ -507,7 +507,7 @@ class TestLoansV1API(ApiTestCase):
 		self.assertEqual(res["status"], "success")
 		self.assertEqual(res["data"]["first_name"], "API_TEST_FARMER")
 		self.assertEqual(res["data"]["loan_amount"], 5000.0)
-		self.assertEqual(res["data"]["status"], "Active")
+		self.assertEqual(res["data"]["status"], "Draft")
 
 	def test_5_supporting_documents(self):
 		# Create a File document programmatically
@@ -632,19 +632,19 @@ class TestLoansV1API(ApiTestCase):
 		)
 		self.assertEqual(len(audit_events), 2)
 
-		# First event: Active -> In Transition
+		# First event: Draft -> Submitted
 		self.assertEqual(audit_events[0]["event_type"], "Status Changed")
 		self.assertEqual(audit_events[0]["event_title"], "Status Updated")
-		self.assertIn("In Transition", audit_events[0]["event_description"])
+		self.assertIn("Submitted", audit_events[0]["event_description"])
 		self.assertIn("Administrator", audit_events[0]["event_description"])
 
-		# Second event: In Transition -> Completed/Rejected (with reason)
+		# Second event: Submitted -> Rejected (with reason)
 		self.assertIn("Rejected", audit_events[1]["event_description"])
 		self.assertIn("Insufficient collateral provided.", audit_events[1]["event_description"])
 		self.assertIn("Administrator", audit_events[1]["event_description"])
 
 		# A further transition is illegal from a terminal state and rejected.
-		res = update_loan_status(application_id=self.app_id, status="Active")
+		res = update_loan_status(application_id=self.app_id, status="Draft")
 		self.assertEqual(res["status"], "error")
 
 		# No additional audit event should be created for the failed transition
@@ -760,14 +760,12 @@ class TestLoansV1API(ApiTestCase):
 		before = self._stage_and_audit_count()
 		self.assertEqual(before, (("Approved", "Approved"), 2))
 
-		self._assert_refused(
-			self._move("In Review"), "Status cannot be moved back from 'Approved' to 'In Review'."
-		)
+		self._assert_refused(self._move("Processed"), "Cannot change status from 'Approved' to 'In Review'.")
 		self._assert_refused(self._move("Approved"), "The application is already at 'Approved'.")
 		# A bare archetype name is not a way round the order either.
 		self._assert_refused(
 			update_loan_status(application_id=self.app_id, status="In Review"),
-			"Status cannot be moved back from 'Approved' to 'In Review'.",
+			"Cannot change status from 'Approved' to 'In Review'.",
 		)
 		self._assert_refused(
 			update_loan_status(application_id=self.app_id, status="Draft"),
@@ -841,10 +839,9 @@ class TestLoansV1API(ApiTestCase):
 		self._assert_refused(self._move("Rejected"), "The application is already at 'Rejected'.")
 		self._assert_refused(self._move("Disbursed"), "Cannot change status from 'Rejected' to 'Disbursed'.")
 		self._assert_refused(self._move("Approved"), "Cannot change status from 'Rejected' to 'Approved'.")
-		# The bare archetype name drops the stage id but keeps the archetype, so the workflow has
-		# nothing to refuse: Frappe's submitted-document guard does.
-		self._assert_refused_after_submission(
-			update_loan_status(application_id=self.app_id, status="Rejected")
+		self._assert_refused(
+			update_loan_status(application_id=self.app_id, status="Rejected"),
+			"The application is already at 'Rejected'.",
 		)
 		self.assertEqual(self._stage_and_audit_count(), before)
 
@@ -1101,6 +1098,21 @@ class TestLoanStatusReadPath(ApiTestCase):
 				fields=["name", "stage_id", "label", "sequence", "archetype_state"],
 			)
 		}
+		for bank_name, stage_map in (
+			(cls.bank_1.name, cls.stages_bank_1),
+			(cls.bank_2.name, cls.stages_bank_2),
+		):
+			if "Verified" not in stage_map:
+				doc = frappe.get_doc(
+					{
+						"doctype": "A2C Loan Status Stage",
+						"bank": bank_name,
+						"label": "Verified",
+						"archetype_state": "In Review",
+						"sequence": max(s.sequence for s in stage_map.values()) + 1,
+					}
+				).insert(ignore_permissions=True)
+				stage_map["Verified"] = doc
 
 		# Create products
 		cls.prod_1 = frappe.get_doc(
@@ -1213,7 +1225,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 		"""1. Farmer list + detail return Submitted (not In Transition) for a submitted application, and Active before submission."""
 		from oan_a2c.api.v1.farmer.applications import get_application, list_applications, submit_application
 
-		# Create Active application
+		# Create Draft application
 		app = frappe.get_doc(
 			{
 				"doctype": "A2C Loan Application",
@@ -1224,7 +1236,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 				"requested_amount": 1000,
 				"loan_amount": 1000,
 				"consent_id": self.consent.name,
-				"status": "Active",
+				"status": "Draft",
 				"current_step": 1,
 				"first_name": "RPFarmer",
 				"last_name": "Test",
@@ -1432,31 +1444,31 @@ class TestLoanStatusReadPath(ApiTestCase):
 			{
 				"stage_id": self.stages_bank_1["Submitted"].stage_id,
 				"label": "Submitted",
-				"archetype_state": "In Transition",
+				"archetype_state": "Submitted",
 				"sequence": 1,
 			},
 			{
-				"stage_id": self.stages_bank_1["Processed"].stage_id,
-				"label": "Processed",
-				"archetype_state": "In Transition",
+				"stage_id": self.stages_bank_1["In Review"].stage_id,
+				"label": "In Review",
+				"archetype_state": "In Review",
 				"sequence": 2,
 			},
 			{
 				"stage_id": self.stages_bank_1["Verified"].stage_id,
 				"label": "Field Check",
-				"archetype_state": "In Transition",
+				"archetype_state": "In Review",
 				"sequence": 3,
 			},
 			{
 				"stage_id": self.stages_bank_1["Approved"].stage_id,
 				"label": "Approved",
-				"archetype_state": "In Transition",
+				"archetype_state": "Approved",
 				"sequence": 4,
 			},
 			{
 				"stage_id": self.stages_bank_1["Disbursed"].stage_id,
 				"label": "Disbursed",
-				"archetype_state": "Completed",
+				"archetype_state": "Disbursed",
 				"sequence": 5,
 			},
 			{
