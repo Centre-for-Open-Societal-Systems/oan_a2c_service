@@ -193,6 +193,12 @@
    "read": 1,
    "role": "A2C ATI Helpdesk",
    "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "A2C Bank Admin",
+   "write": 1
   }
  ],
  "row_format": "Dynamic",

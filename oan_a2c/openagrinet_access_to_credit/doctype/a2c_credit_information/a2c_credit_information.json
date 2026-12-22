@@ -143,6 +143,18 @@
    "role": "A2C ATI Helpdesk",
    "share": 0,
    "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 0,
+   "role": "A2C Bank Admin",
+   "share": 0,
+   "write": 1
   }
  ],
  "sort_field": "creation",
