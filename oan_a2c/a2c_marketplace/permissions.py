@@ -140,13 +140,9 @@ def check_lead_assignee(caller, assignee) -> None:
 
 
 def is_development_agent(user=None) -> bool:
-	"""True if the user works leads without being a bank user or platform admin."""
+	"""True if the user works leads without being bound to a bank or platform admin."""
 	user = user or frappe.session.user
-	return (
-		holds(user, "A2C Lead", "read")
-		and not holds(user, "A2C Participating Bank", "read")
-		and not is_platform_admin(user)
-	)
+	return holds(user, "A2C Lead", "read") and not get_user_bank(user) and not is_platform_admin(user)
 
 
 def is_farmer(user=None):
