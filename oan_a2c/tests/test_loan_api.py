@@ -760,7 +760,7 @@ class TestLoansV1API(ApiTestCase):
 		before = self._stage_and_audit_count()
 		self.assertEqual(before, (("Approved", "Approved"), 2))
 
-		self._assert_refused(self._move("Processed"), "Cannot change status from 'Approved' to 'In Review'.")
+		self._assert_refused(self._move("In Review"), "Cannot change status from 'Approved' to 'In Review'.")
 		self._assert_refused(self._move("Approved"), "The application is already at 'Approved'.")
 		# A bare archetype name is not a way round the order either.
 		self._assert_refused(
