@@ -94,4 +94,5 @@ def execute():
 		return
 	for doctype in ("A2C Farmer Profile", "A2C Loan Application"):
 		if frappe.db.has_column(doctype, "farmer_data_json"):
+			# nosemgrep: oan-no-raw-sql -- DDL column drop has no ORM form
 			frappe.db.sql_ddl(f"ALTER TABLE `tab{doctype}` DROP COLUMN `farmer_data_json`")

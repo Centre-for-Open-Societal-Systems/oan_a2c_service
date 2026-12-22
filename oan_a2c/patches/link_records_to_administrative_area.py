@@ -89,4 +89,5 @@ def execute():
 	# The visit schedule keeps only the area; its copied names are dropped once linked.
 	for _level, field in LEVELS:
 		if frappe.db.has_column("A2C Visit Schedule", field):
+			# nosemgrep: oan-no-raw-sql -- DDL column drop has no ORM form
 			frappe.db.sql_ddl(f"ALTER TABLE `tabA2C Visit Schedule` DROP COLUMN `{field}`")

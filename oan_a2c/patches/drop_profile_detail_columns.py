@@ -39,4 +39,5 @@ def execute():
 	for doctype, columns in COLUMNS_BY_DOCTYPE.items():
 		for column in columns:
 			if frappe.db.has_column(doctype, column):
+				# nosemgrep: oan-no-raw-sql -- DDL column drop has no ORM form
 				frappe.db.sql_ddl(f"ALTER TABLE `tab{doctype}` DROP COLUMN `{column}`")
