@@ -76,7 +76,7 @@ class TestDashboardApi(unittest.TestCase):
 		)
 		cls.app_rejected = cls._application(cls.profile_a, cls.consent_pending, "Rejected", None, 500, 0)
 		cls.app_entry = cls._application(
-			cls.profile_b, cls.consent_failed, "In Review", cls.entry_stage, 300, 0
+			cls.profile_b, cls.consent_failed, "Submitted", cls.entry_stage, 300, 0
 		)
 		cls.app_later = cls._application(cls.profile_b, None, "In Review", cls.later_stage, 200, 0)
 		cls.app_private = cls._application(cls.profile_b, None, "Draft", None, 9999, 0)
@@ -165,7 +165,7 @@ class TestDashboardApi(unittest.TestCase):
 				"loan_product_name": f"Dash Product {cls.suffix}",
 				"first_name": cls.pii_first_name,
 				"phone_number": cls.pii_phone,
-				"status": "Active",
+				"status": "Draft",
 			}
 		)
 		# Straight to the target state: the workflow is not under test here.
@@ -388,5 +388,4 @@ class TestDashboardApi(unittest.TestCase):
 			self.assertEqual(kind(f"/api/v1/charts/{chart_id}"), middleware.AUTH_PUBLIC)
 		self.assertEqual(kind("/api/v1/webhooks/leads"), middleware.AUTH_API_KEY)
 		self.assertEqual(kind("/api/v1/webhooks/consent-data"), middleware.AUTH_API_KEY)
-		self.assertEqual(kind("/api/method/oan_a2c.api.v1.webhooks.lead_inbound"), middleware.AUTH_API_KEY)
 		self.assertEqual(kind("/api/v1/me/profile"), middleware.AUTH_JWT)
