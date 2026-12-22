@@ -1064,7 +1064,7 @@ class TestLeadStatusUpdateAPI(unittest.TestCase):
 		res = update_lead_status(lead_id=self.lead_id, status="Rejected", reason="Closing lead.")
 		self.assertEqual(res["status"], "success")
 
-		res_retry = update_lead_status(lead_id=self.lead_id, status="Rejected", reason="Already rejected.")
+		res_retry = update_lead_status(lead_id=self.lead_id, status="Verified", reason="Reopen rejected.")
 		self.assertEqual(res_retry["status"], "error")
 		self.assertEqual(res_retry["code"], "VALIDATION_ERROR")
 

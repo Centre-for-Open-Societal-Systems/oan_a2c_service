@@ -67,7 +67,7 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 		app_id = self._create()
 
 		data = self._get(app_id)
-		self.assertEqual(data["status"], "Active")
+		self.assertEqual(data["status"], "Draft")
 		self.assertEqual(data["loan_product"], self.prod_1.name)
 		self.assertIsNone(data["requested_amount"])
 		self.assertIsNone(data["loan_amount"])
@@ -105,7 +105,7 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 		rows = list_applications(page=1, page_size=100)["data"]
 		draft = next((r for r in rows if r["application_id"] == app_id), None)
 		self.assertIsNotNone(draft, "the saved draft must show in My Applications")
-		self.assertEqual(draft["status"], "Active")
+		self.assertEqual(draft["status"], "Draft")
 		self.assertIsNone(draft["requested_amount"])
 		self.assertIsNone(draft["loan_amount"])
 
@@ -212,7 +212,7 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 
 		res = submit_application(application_id=app_id)
 		self.assertEqual(res["status"], "success", res)
-		self.assertEqual(frappe.db.get_value("A2C Loan Application", app_id, "status"), "In Transition")
+		self.assertEqual(frappe.db.get_value("A2C Loan Application", app_id, "status"), "Submitted")
 
 	def test_a_draft_without_an_amount_cannot_be_submitted(self):
 		import frappe
@@ -224,7 +224,7 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 		res = submit_application(application_id=app_id)
 		self.assertEqual(res["status"], "error")
 		self.assertIn("loan amount", res["message"].lower())
-		self.assertEqual(frappe.db.get_value("A2C Loan Application", app_id, "status"), "Active")
+		self.assertEqual(frappe.db.get_value("A2C Loan Application", app_id, "status"), "Draft")
 
 	def test_the_amount_added_on_resume_must_fit_the_product(self):
 		from oan_a2c.api.v1.farmer.applications import update_application
@@ -333,7 +333,7 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 		res = submit_application(application_id=app_id)
 		self.assertEqual(res["status"], "error")
 		self.assertIn("is not active", res["message"])
-		self.assertEqual(frappe.db.get_value("A2C Loan Application", app_id, "status"), "Active")
+		self.assertEqual(frappe.db.get_value("A2C Loan Application", app_id, "status"), "Draft")
 
 	def test_a_draft_cannot_be_submitted_while_the_bank_is_suspended(self):
 		import frappe
@@ -348,4 +348,4 @@ class TestFarmerApplicationDraft(FarmerB2CFixtures):
 		res = submit_application(application_id=app_id)
 		self.assertEqual(res["status"], "error")
 		self.assertIn("bank is not active", res["message"])
-		self.assertEqual(frappe.db.get_value("A2C Loan Application", app_id, "status"), "Active")
+		self.assertEqual(frappe.db.get_value("A2C Loan Application", app_id, "status"), "Draft")

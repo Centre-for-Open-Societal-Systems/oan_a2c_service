@@ -333,7 +333,7 @@ class TestActiveExclusion(_BankFixtureMixin, unittest.TestCase):
 		# reconcile would silently correct a number the user already acted on.
 		self.assertEqual(warm, _compute_from_db(self.bank_name))
 
-		self.farmer_private_app.status = "Active"
+		self.farmer_private_app.status = "Draft"
 		self.farmer_private_app.save(ignore_permissions=True)
 
 		reverted = get_stats_for_bank(self.bank_name)

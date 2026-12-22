@@ -49,6 +49,17 @@ class TestDashboardApi(unittest.TestCase):
 		)
 		stages = sorted(get_stage_map(cls.bank).items(), key=lambda s: s[1]["sequence"])
 		in_transition = [sid for sid, s in stages if s["archetype_state"] == "In Review"]
+		if len(in_transition) < 2:
+			extra = cls._insert(
+				{
+					"doctype": "A2C Loan Status Stage",
+					"bank": cls.bank,
+					"label": "Credit Check",
+					"archetype_state": "In Review",
+					"sequence": max(s["sequence"] for _sid, s in stages) + 1,
+				}
+			)
+			in_transition.append(frappe.db.get_value("A2C Loan Status Stage", extra, "stage_id"))
 		cls.entry_stage, cls.later_stage = in_transition[0], in_transition[1]
 
 		cls.consent_delivered = cls._consent(

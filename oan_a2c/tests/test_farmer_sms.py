@@ -115,8 +115,9 @@ class TestFarmerSms(IntegrationTestCase):
 		self.assertEqual(m.oan_event, "loan_disbursed")
 
 	def test_paid_out_only_for_a_disbursed_stage(self):
-		self.assertEqual(events.event_for_transition("Disbursed", " disbursed "), "loan_disbursed")
-		for label in (None, "", "Approved", "Sanctioned", "Loan Closed"):
+		for label in (None, "", " disbursed "):
+			self.assertEqual(events.event_for_transition("Disbursed", label), "loan_disbursed", label)
+		for label in ("Approved", "Sanctioned", "Loan Closed"):
 			self.assertEqual(events.event_for_transition("Disbursed", label), "application_completed", label)
 
 	def test_submitted_event_without_a_bank_names_your_bank(self):
