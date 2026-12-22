@@ -12,17 +12,13 @@ from oan_auth_service.api.utils import (
 )
 from pydantic import BaseModel, Field, field_validator
 
-from oan_a2c.a2c_marketplace.farmer_identity import get_own_fayda_id
+from oan_a2c.a2c_marketplace.farmer_identity import ensure_profile, get_own_fayda_id
 from oan_a2c.a2c_marketplace.permissions import (
 	PERMISSION_ACTIONS,
-	ProfileNotEditable,
 	a2c_doctypes,
-	can_manage_all_leads,
 	get_user_bank,
+	get_user_farmer_profile,
 	holds,
-	is_development_agent,
-	is_farmer,
-	is_platform_admin,
 	role_grants,
 )
 from oan_a2c.api.utils import FieldValidationError, PersonName
@@ -38,42 +34,6 @@ class ChangePasswordSchema(BaseModel):
 	@classmethod
 	def validate_new_password(cls, v: str) -> str:
 		return validate_password_complexity(v)
-
-
-_USER_TYPE_LABELS = {
-	"bank_admin": "Bank Admin",
-	"bank_agent": "Bank Agent",
-	"bank_helpdesk": "Bank Helpdesk",
-	"ati_helpdesk": "ATI Helpdesk",
-	"dev_agent": "Development Agent",
-	"marketplace": "Marketplace Admin",
-	"farmer": "Farmer",
-}
-
-
-BANK_USER_TYPES = ("bank_admin", "bank_agent", "bank_helpdesk")
-
-
-def _classify_user_type(user: str) -> str:
-	"""Map a user's permissions to a single portal kind string.
-
-	Read from DocPerm, so a role granted the same rights is classified the same. On
-	A2C Participating Bank: the platform may delete banks, a Bank Admin may change its
-	own (or, before registering one, create it), and a Bank Agent may only read it.
-	"""
-	if is_platform_admin(user):
-		return "marketplace"
-	if holds(user, "A2C Participating Bank", "write") or holds(user, "A2C Participating Bank", "create"):
-		return "bank_admin"
-	if can_manage_all_leads(user):
-		return "bank_helpdesk" if get_user_bank(user) else "ati_helpdesk"
-	if holds(user, "A2C Participating Bank", "read"):
-		return "bank_agent"
-	if is_development_agent(user):
-		return "dev_agent"
-	if is_farmer(user):
-		return "farmer"
-	return "unknown"
 
 
 def _get_user_bank_context(user_id: str) -> dict[str, str | None]:
@@ -121,15 +81,6 @@ def _get_user_bank_context(user_id: str) -> dict[str, str | None]:
 	}
 
 
-def access_token_claims(user: str, roles: list[str]) -> dict:
-	"""`on_access_token_claims` hook: put the user type in every access token.
-
-	The frontend decides which portal a user may see from this claim without a
-	network call, so it has to travel in the token.
-	"""
-	return {"user_type": _classify_user_type(user)}
-
-
 def _user_permissions(user: str) -> list[str]:
 	"""Sorted "<DocType>:<action>" strings the user holds on this app's DocTypes via DocPerm."""
 	return [
@@ -143,15 +94,14 @@ def _user_permissions(user: str) -> list[str]:
 def on_user_profile(user_doc, roles: list[str]) -> tuple[str, dict]:
 	"""`on_user_profile` hook for oan_auth_service's `GET /api/v1/auth/me`.
 
-	Adds the a2c-specific identity fields (user type, DocPerm permissions and bank binding) under
-	`data.profiles.a2c`.
+	Adds the a2c-specific identity fields (DocPerm permissions, the Fayda ID of the profile the
+	user holds a User Permission on, and bank binding) under `data.profiles.a2c`.
 	"""
-	user_type = _classify_user_type(user_doc.name)
-	data = {"user_type": user_type, "permissions": _user_permissions(user_doc.name)}
-	if is_farmer(user_doc.name):
+	data = {"permissions": _user_permissions(user_doc.name)}
+	if get_user_farmer_profile(user_doc.name):
 		# A2C-563: the client pre-fills this (read-only) on Apply for Loan.
 		data["fayda_id"] = get_own_fayda_id(user_doc.name)
-	if user_type in BANK_USER_TYPES:
+	if get_user_bank(user_doc.name):
 		data.update(_get_user_bank_context(user_doc.name))
 	return "a2c", data
 
@@ -178,8 +128,15 @@ def on_user_registered(user_doc, role=None, roles=None, **kwargs) -> None:
 	_RegisteredNameSchema(full_name=full_name)
 
 
+# The login option (`OAN IAM Service.key`) farmers sign in with: the national ID (eSignet).
+FARMER_LOGIN_OPTION = "beneficiary"
+
+
 def on_delegated_login(user: str, principal: dict, login_option: str) -> bool:
-	"""`oan_auth_on_delegated_login` hook: bind partner-realm users to their bank via `partner_id`.
+	"""`oan_auth_on_delegated_login` hook: bind a delegated login to what scopes it.
+
+	A farmer (the `beneficiary` option) gets their profile, and so their User Permission.
+	A partner-realm user is bound to their bank via `partner_id`, as follows.
 
 	Users from the Keycloak `partner` realm have no pre-existing account in A2C. Once
 	`oan_auth_service` provisions the local user, this hook resolves the matching
@@ -187,6 +144,13 @@ def on_delegated_login(user: str, principal: dict, login_option: str) -> bool:
 	binding the user to that bank. Raises `LoginDenied` (403) if `partner_id` is
 	missing or does not match any participating bank.
 	"""
+	if login_option == FARMER_LOGIN_OPTION:
+		# Everyone who signs in with a national ID is a farmer. The profile gives them the User
+		# Permission that scopes them, so it exists before their first request; a failure here
+		# refuses the login instead of letting a farmer in unscoped.
+		ensure_profile(user)
+		return False
+
 	if login_option != "partner":
 		return False
 
@@ -300,18 +264,14 @@ def get_user_profile():
 	user = frappe.get_doc("User", frappe.session.user)
 	roles = [d.role for d in user.roles]
 
-	user_type = _classify_user_type(frappe.session.user)
-	has_bank_role = user_type in BANK_USER_TYPES
 	bank_context = {
 		"bank_name": None,
 	}
-	if has_bank_role:
+	if get_user_bank(frappe.session.user):
 		bank_context = _get_user_bank_context(frappe.session.user)
 
-	if user_type == "bank_admin" and not holds(user.name, "A2C Participating Bank", "write"):
-		user_role_label = "Bank Applicant"
-	else:
-		user_role_label = _USER_TYPE_LABELS.get(user_type) or (roles[0] if roles else "User")
+	a2c_roles = [r.removeprefix("A2C ") for r in roles if r.startswith("A2C ")]
+	user_role_label = (a2c_roles or roles or ["User"])[0]
 	organization = bank_context.get("bank_name") or "OpenAgriNet"
 	# Never the account's docname: for oan_auth_service accounts that is the synthetic
 	# `<hash>@id.openagrinet.internal` id, which the UI showed as the email (A2C-598).
@@ -445,7 +405,7 @@ def update_profile(**kwargs):
 	"""
 	if frappe.session.user == "Guest":
 		frappe.throw(_("Not permitted"), frappe.AuthenticationError)
-	raise ProfileNotEditable(_("Profile cannot be edited."))
+	frappe.throw(_("Profile cannot be edited."), frappe.PermissionError)
 
 
 @me_route("/password", methods=("PATCH",), summary="Change password")

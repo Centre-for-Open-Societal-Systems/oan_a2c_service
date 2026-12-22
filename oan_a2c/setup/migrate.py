@@ -1,6 +1,7 @@
 import frappe
 from frappe.installer import install_app, update_site_config
 
+from oan_a2c.a2c_marketplace.loan_workflow import install_loan_workflow
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_APPLICANT_ROLE, FARMER_ROLE
 from oan_a2c.setup.administrative_areas import seed_administrative_areas
 from oan_a2c.setup.custom_fields import setup_custom_fields
@@ -40,8 +41,23 @@ def setup_desk_home_page():
 		frappe.db.set_default("desktop:home_page", "workspace")
 
 
+def setup_strict_user_permissions():
+	"""Hide a record whose Link is empty from a user with a User Permission on that Link.
+
+	Without it Frappe lets such a record through, so a bank user would see a document with
+	no bank and a farmer an application with no profile. This app's bank and farmer-profile
+	scoping rests on User Permissions, so it must not leave that gap.
+	"""
+	frappe.db.set_single_value("System Settings", "apply_strict_user_permissions", 1)
+
+
 def after_install():
 	setup_roles()
+	setup_strict_user_permissions()
+	# Patches do not run on a fresh install. Installing the loan workflow builds the lead
+	# workflow too (lead_workflow.on_workflow_update); both are kept in the database, not
+	# in fixtures, so states added in Desk survive a migrate.
+	install_loan_workflow()
 	ensure_partner_service_user()
 	setup_custom_fields()
 	setup_self_registerable_roles()
@@ -59,6 +75,7 @@ def ensure_messaging_app():
 def after_migrate():
 	ensure_messaging_app()
 	setup_roles()
+	setup_strict_user_permissions()
 	ensure_partner_service_user()
 	setup_custom_fields()
 	setup_self_registerable_roles()

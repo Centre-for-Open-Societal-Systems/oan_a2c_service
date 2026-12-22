@@ -30,7 +30,13 @@ from frappe.utils import getdate, now_datetime
 from pypika.functions import NullIf, Trim
 
 from oan_a2c.a2c_marketplace.farmer_identity import FILLED_PROFILE_FILTER
-from oan_a2c.a2c_marketplace.stages import get_stage_map
+from oan_a2c.a2c_marketplace.loan_workflow import (
+	draft_state,
+	entry_state,
+	rejected_states,
+	successful_states,
+	terminal_states,
+)
 
 SNAPSHOT = "A2C Dashboard Snapshot"
 AS_OF_DEFAULT = "a2c_dashboard_as_of"
@@ -49,16 +55,13 @@ UNSPECIFIED = "Unspecified"
 REASON_NOT_RECORDED = "Reason not recorded"
 MAX_REASON_LENGTH = 120
 
-# The dashboards bucket applications into four outcomes. They are derived from
-# the archetype state, never from a stage label (tenant-defined free text; see
-# stages.py). `In Transition` is split at the bank's entry stage: an application
-# still sitting in it has not been picked up yet (PENDING), one past it is being
-# assessed (IN_PROGRESS).
-_ARCHETYPE_OUTCOME = {"Completed": APPROVED, "Rejected": DECLINED, "Cancelled": CANCELLED}
-
-# The farmer's private pre-submission stage; excluded exactly as stats_cache and
-# loan_application_scope_query exclude it for bank users.
-PRIVATE_APPLICATION_STATUS = "Active"
+# The dashboards bucket applications into outcomes derived from the loan workflow state,
+# never from a stage label (tenant-defined free text; see stages.py): a successful
+# terminal state is APPROVED, a declined one DECLINED, any other terminal one CANCELLED.
+# Undecided applications are split at the state a submitted draft enters: one still there
+# has not been picked up yet (PENDING), one past it is being assessed (IN_PROGRESS).
+# The draft, the farmer's private pre-submission stage, is excluded exactly as stats_cache
+# and loan_application_scope_query exclude it for bank users.
 
 CONSENT_OUTCOME = {
 	"Approved": APPROVED,
@@ -214,17 +217,14 @@ def _geo(field_on_profile):
 	return NullIf(Trim(field_on_profile), "")
 
 
-def _outcome(row, entry_stages: dict) -> str:
-	if row.status in _ARCHETYPE_OUTCOME:
-		return _ARCHETYPE_OUTCOME[row.status]
-	bank = row.bank or ""
-	if bank not in entry_stages:
-		stage_map = get_stage_map(bank)
-		entry_stages[bank] = next(
-			(sid for sid, s in stage_map.items() if s.get("archetype_state") == "In Transition"), None
-		)
-	entry = entry_stages[bank]
-	if not row.stage_id or (entry and row.stage_id == entry):
+def _outcome(row) -> str:
+	if row.status in successful_states():
+		return APPROVED
+	if row.status in rejected_states():
+		return DECLINED
+	if row.status in terminal_states():
+		return CANCELLED
+	if row.status == entry_state():
 		return PENDING
 	return IN_PROGRESS
 
@@ -241,11 +241,10 @@ def _application_rows() -> list[dict]:
 		frappe.qb.from_(LoanApplication)
 		.left_join(FarmerProfile)
 		.on(FarmerProfile.name == LoanApplication.farmer_profile)
-		.where(LoanApplication.status != PRIVATE_APPLICATION_STATUS)
+		.where(LoanApplication.status != draft_state())
 		.select(
 			LoanApplication.bank.as_("bank"),
 			LoanApplication.status.as_("status"),
-			LoanApplication.stage_id.as_("stage_id"),
 			region.as_("region"),
 			woreda.as_("woreda"),
 			product.as_("product"),
@@ -257,7 +256,6 @@ def _application_rows() -> list[dict]:
 		.groupby(
 			LoanApplication.bank,
 			LoanApplication.status,
-			LoanApplication.stage_id,
 			region,
 			woreda,
 			product,
@@ -266,10 +264,9 @@ def _application_rows() -> list[dict]:
 		.run(as_dict=True)
 	)
 
-	entry_stages: dict = {}
 	merged: dict[tuple, dict] = {}
 	for row in rows:
-		outcome = _outcome(row, entry_stages)
+		outcome = _outcome(row)
 		key = (row.bank or "", outcome, row.region or "", row.woreda or "", row.product or "", str(row.month))
 		target = merged.setdefault(
 			key,
@@ -308,7 +305,7 @@ def _farmer_rows() -> list[dict]:
 	applied = (
 		frappe.qb.from_(LoanApplication)
 		.select(LoanApplication.bank, LoanApplication.farmer_profile)
-		.where(LoanApplication.status != PRIVATE_APPLICATION_STATUS)
+		.where(LoanApplication.status != draft_state())
 		.where(LoanApplication.farmer_profile.isnotnull())
 		.distinct()
 		.run(as_dict=True)

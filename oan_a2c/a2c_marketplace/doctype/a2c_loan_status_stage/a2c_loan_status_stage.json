@@ -41,10 +41,11 @@
   },
   {
    "fieldname": "archetype_state",
-   "fieldtype": "Select",
+   "description": "The A2C Loan Application Workflow state after the draft this stage belongs to.",
+   "fieldtype": "Link",
    "in_list_view": 1,
    "label": "Archetype State",
-   "options": "In Transition\nCompleted\nRejected",
+   "options": "Workflow State",
    "reqd": 1
   },
   {
@@ -66,7 +67,7 @@
    "label": "Description"
   }
  ],
- "modified": "2026-08-20 00:00:00.000000",
+ "modified": "2026-12-19 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "A2C Marketplace",
  "name": "A2C Loan Status Stage",

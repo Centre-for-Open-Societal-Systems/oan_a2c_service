@@ -21,13 +21,12 @@ from oan_a2c.a2c_marketplace.lead_status import (
 	ACTIVE,
 	ASSIGNED_BANK_AGENT,
 	ASSIGNED_DEVELOPMENT_AGENT,
-	LOAN_DISBURSED,
-	LOAN_IN_REVIEW,
 	VERIFIED,
 )
 from oan_a2c.a2c_marketplace.lead_workflow import install_lead_workflow
 
-RENAMED = {"Processed": LOAN_IN_REVIEW, "Granted": LOAN_DISBURSED, "Dormant": ACTIVE}
+# The loan statuses' names at the time; rename_loan_statuses moves them on.
+RENAMED = {"Processed": "Loan Application In Review", "Granted": "Loan Disbursed", "Dormant": ACTIVE}
 
 
 def execute():

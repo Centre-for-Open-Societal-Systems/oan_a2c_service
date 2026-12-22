@@ -139,14 +139,15 @@ after_migrate = [
 BANK_SCOPED = [
 	"A2C Loan Product",
 	"A2C Term Relationship",
-	"A2C Loan Product Lookup",
 	"A2C Loan Product Attribute Lookup",
 	"A2C Loan Application",
 	"A2C Loan Application Audit Event",
 	"A2C Loan Status Stage",
 ]
 
-permission_query_conditions = {d: "oan_a2c.a2c_marketplace.permissions.bank_scope_query" for d in BANK_SCOPED}
+# Which bank's records a user sees is their bank User Permission's call; the hooks below
+# add only what it cannot say (status and source rules).
+permission_query_conditions = {}
 permission_query_conditions["A2C Loan Application"] = (
 	"oan_a2c.a2c_marketplace.permissions.loan_application_scope_query"
 )
@@ -155,47 +156,37 @@ permission_query_conditions["A2C Loan Application"] = (
 permission_query_conditions["A2C Loan Product"] = (
 	"oan_a2c.a2c_marketplace.permissions.loan_product_scope_query"
 )
-# Neither of these is bank-scoped, so neither had a hook before farmers existed.
-permission_query_conditions["A2C Farmer Profile"] = (
-	"oan_a2c.a2c_marketplace.permissions.farmer_own_profile_query"
-)
-permission_query_conditions["A2C Consent Request"] = (
-	"oan_a2c.a2c_marketplace.permissions.farmer_own_consent_query"
-)
-# Bookmarking is open to every signed-in user (DocPerm role "All"), so this hook is
-# the only thing scoping one user's saved list away from another's.
-permission_query_conditions["A2C Saved Product"] = (
-	"oan_a2c.a2c_marketplace.permissions.saved_product_own_query"
-)
-permission_query_conditions["A2C Lead"] = "oan_a2c.a2c_marketplace.permissions.lead_scope_query"
 has_permission = {d: "oan_a2c.a2c_marketplace.permissions.bank_scope_doc" for d in BANK_SCOPED}
-has_permission["A2C Saved Product"] = "oan_a2c.a2c_marketplace.permissions.saved_product_own_doc"
-has_permission["A2C Farmer Profile"] = "oan_a2c.a2c_marketplace.permissions.farmer_own_profile_doc"
-has_permission["A2C Consent Request"] = "oan_a2c.a2c_marketplace.permissions.farmer_own_consent_doc"
-has_permission["A2C Lead"] = "oan_a2c.a2c_marketplace.permissions.lead_has_permission"
 
 # Document Events
 # ---------------
 # Hook on document methods and events
 
 doc_events = {
+	# The lead keeps one "Loan <state>" status per loan workflow state (lead_workflow.py).
+	"Workflow": {"on_update": "oan_a2c.a2c_marketplace.lead_workflow.on_workflow_update"},
 	"A2C Loan Product": {
 		"after_insert": "oan_a2c.a2c_marketplace.stats_cache.on_product_change",
 		"on_update": [
-			"oan_a2c.a2c_marketplace.lookups.refresh_product_lookups",
 			"oan_a2c.a2c_marketplace.stats_cache.on_product_change",
 		],
 		"on_trash": [
-			"oan_a2c.a2c_marketplace.lookups.delete_product_lookups",
 			"oan_a2c.a2c_marketplace.stats_cache.on_product_change",
 		],
+	},
+	# An agent is bound to the leads assigned to them by a User Permission on `assigned_to`.
+	"User": {"on_update": "oan_a2c.a2c_marketplace.permissions.sync_lead_assignment_permission"},
+	# A farmer's profile is bound to their account by a User Permission, like a bank's staff.
+	"A2C Farmer Profile": {
+		"on_update": "oan_a2c.a2c_marketplace.permissions.sync_farmer_profile_permission",
+		"on_trash": "oan_a2c.a2c_marketplace.permissions.drop_farmer_profile_permission",
 	},
 	"A2C Loan Application": {
 		"after_insert": "oan_a2c.a2c_marketplace.stats_cache.on_application_change",
 		"on_update": [
 			"oan_a2c.a2c_marketplace.stats_cache.on_application_change",
 			# The lead behind a loan follows the loan's state, however the loan was saved.
-			"oan_a2c.api.utils.sync_lead_with_loan",
+			"oan_a2c.a2c_marketplace.lead_workflow.sync_lead_with_loan",
 		],
 		"on_trash": "oan_a2c.a2c_marketplace.stats_cache.on_application_change",
 	},
@@ -303,10 +294,8 @@ before_request = ["oan_a2c.api.router.ensure_routes_registered"]
 # --------------------------------
 
 # JWT validation, login, refresh and password flows live in oan_auth_service.
-# Adds user type and bank binding to its GET /api/v1/auth/me response, and the
-# user type to every access token.
+# Adds the DocPerm permissions, Fayda ID and bank binding to its GET /api/v1/auth/me response.
 on_user_profile = ["oan_a2c.api.auth.on_user_profile"]
-on_access_token_claims = ["oan_a2c.api.auth.access_token_claims"]
 # Applies the A2C full-name rule to self-registration (A2C-566).
 on_user_registered = ["oan_a2c.api.auth.on_user_registered"]
 # Binds delegated Keycloak partner-realm users to their A2C Participating Bank via partner_id.

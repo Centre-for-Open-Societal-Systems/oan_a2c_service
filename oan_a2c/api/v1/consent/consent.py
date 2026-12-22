@@ -1,6 +1,5 @@
 import base64
 import binascii
-import json
 import re
 from datetime import timedelta
 from typing import Literal
@@ -26,8 +25,8 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	is_same_fayda_id,
 	refuse_not_own_fayda_id,
 )
-from oan_a2c.a2c_marketplace.lead_status import VERIFIED_OR_LATER_STATUSES
-from oan_a2c.api.utils import verify_lead_on_consent
+from oan_a2c.a2c_marketplace.lead_status import verified_or_later_statuses
+from oan_a2c.a2c_marketplace.lead_workflow import verify_lead_on_consent
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 
 from .bene360 import extract_profile_fields
@@ -461,7 +460,7 @@ def request_otp(**kwargs):
 		if lead_status == "Rejected":
 			frappe.throw(_(LEAD_REJECTED_MESSAGE), frappe.ValidationError)
 		# A2C-561: once the lead is verified its consent is settled; no new consent request.
-		if lead_status in VERIFIED_OR_LATER_STATUSES:
+		if lead_status in verified_or_later_statuses():
 			frappe.throw(
 				_("Cannot request new consent because the lead is already {0}.").format(_(lead_status)),
 				frappe.ValidationError,

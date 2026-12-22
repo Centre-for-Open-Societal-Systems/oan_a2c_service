@@ -2,7 +2,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from oan_a2c.a2c_marketplace.lead_status import LOCKED_STATUSES
+from oan_a2c.a2c_marketplace.lead_status import locked_statuses
 
 
 class A2CCreditInformation(Document):
@@ -38,7 +38,7 @@ class A2CCreditInformation(Document):
 		# Lock the lead row so two concurrent adds for the same lead are serialised and
 		# the second one sees the first instead of both passing the existence check.
 		lead_status = frappe.db.get_value("A2C Lead", self.lead, "status", for_update=True)
-		if lead_status in LOCKED_STATUSES:
+		if lead_status in locked_statuses():
 			frappe.throw(
 				_("Credit information cannot be added because the lead is already {0}.").format(
 					_(lead_status)
@@ -60,7 +60,7 @@ class A2CCreditInformation(Document):
 				frappe.ValidationError,
 			)
 		lead_status = frappe.db.get_value("A2C Lead", self.lead, "status")
-		if lead_status in LOCKED_STATUSES:
+		if lead_status in locked_statuses():
 			frappe.throw(
 				_("Credit information cannot be edited because the lead is {0}.").format(_(lead_status)),
 				frappe.ValidationError,

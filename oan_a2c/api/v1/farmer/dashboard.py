@@ -10,7 +10,6 @@ from oan_auth_service.api.utils import (
 )
 
 from oan_a2c.a2c_marketplace.farmer_identity import FILLED_PROFILE_FILTER
-from oan_a2c.a2c_marketplace.permissions import require_farmer
 from oan_a2c.a2c_marketplace.stages import build_status_payloads
 
 route = prefixed("/api")
@@ -32,7 +31,6 @@ _PROFILE_FIELDS = (
 @route("/v1/me/dashboard", methods=("GET",), summary="Get the farmer's dashboard summary")
 @handle_api_errors
 @api_doc(summary="Get the farmer's dashboard summary", tags=["Catalog Discovery"])
-@require_farmer
 @require_permission("A2C Farmer Profile", "read")
 def get_dashboard_summary(**kwargs):
 	"""Aggregated data for the farmer dashboard.

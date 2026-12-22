@@ -2,7 +2,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from oan_a2c.a2c_marketplace.lead_status import LOCKED_STATUSES
+from oan_a2c.a2c_marketplace.lead_status import locked_statuses
 from oan_a2c.a2c_marketplace.permissions import can_manage_all_leads, check_lead_assignee
 
 
@@ -132,7 +132,7 @@ class A2CLead(Document):
 			"A2C Lead",
 			{
 				"phone_number": self.phone_number,
-				"status": ("not in", LOCKED_STATUSES),
+				"status": ("not in", locked_statuses()),
 				"name": ("!=", self.name or ""),
 			},
 			"name",

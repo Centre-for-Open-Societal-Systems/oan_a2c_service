@@ -9,6 +9,7 @@
  "is_submittable": 1,
  "field_order": [
   "application_id",
+  "external_id",
   "status",
   "submitted_at",
   "stage_id",
@@ -56,18 +57,28 @@
    "read_only": 1
   },
   {
+   "description": "The application's id in the bank's own system, as reported to the status update webhook. Unique per bank.",
+   "fieldname": "external_id",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "External Application ID",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
    "fieldname": "loan_officer",
    "fieldtype": "Link",
    "label": "Loan Officer",
    "options": "User"
   },
   {
-   "default": "Active",
+   "default": "Draft",
+   "description": "Mirrors the A2C Loan Application Workflow state; the states are the workflow's.",
    "fieldname": "status",
-   "fieldtype": "Select",
+   "fieldtype": "Link",
    "in_list_view": 1,
    "label": "Status",
-   "options": "Active\nIn Transition\nCompleted\nRejected\nCancelled",
+   "options": "Workflow State",
    "search_index": 1
   },
   {
@@ -240,10 +251,11 @@
   },
   {
    "fieldname": "bank",
-   "fieldtype": "Data",
+   "fieldtype": "Link",
    "label": "Bank",
    "reqd": 1,
-   "in_list_view": 1
+   "in_list_view": 1,
+   "options": "A2C Participating Bank"
   },
   {
    "fieldname": "loan_product",
@@ -307,7 +319,7 @@
    "group": "Attachments"
   }
  ],
- "modified": "2026-06-07 17:16:04.757867",
+ "modified": "2026-12-19 21:30:00.000000",
  "modified_by": "Administrator",
  "module": "OpenAgriNet Access to Credit",
  "name": "A2C Loan Application",

@@ -18,7 +18,7 @@ Scoping compares the two.
 | A2C Bank Admin, A2C Bank Agent    | Their own bank only                                              |
 | A2C Farmer                        | Their own applications and profile; every bank's live products   |
 
-One function (`is_bank_unbound`) decides whether a user sees every bank. Do not repeat role lists elsewhere.
+Whether a user has a bank row (`get_user_bank`) decides whether they see every bank. Do not repeat role lists elsewhere.
 
 ## Bank-scoped doctypes
 

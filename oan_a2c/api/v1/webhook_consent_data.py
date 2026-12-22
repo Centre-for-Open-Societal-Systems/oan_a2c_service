@@ -13,7 +13,8 @@ from oan_auth_service.api.utils import (
 )
 from pydantic import BaseModel, Field, ValidationError
 
-from oan_a2c.api.utils import notify_lead_event
+from oan_a2c.a2c_marketplace.farmer_identity import is_filled_profile
+from oan_a2c.a2c_marketplace.lead_workflow import notify_lead_event
 from oan_a2c.api.v1.consent.bene360 import extract_farmer_id, extract_profile_fields
 
 route = prefixed("/api")
@@ -210,17 +211,17 @@ def process_consent_data(data, consent_doc_name, consent_request_id):
 		#
 		# An agent-driven consent has no farmer account at all (the owner is the
 		# Development Agent), so there the lead is the identity.
-		from oan_a2c.a2c_marketplace.permissions import is_farmer
+		from oan_a2c.a2c_marketplace.permissions import get_user_farmer_profile
 
-		consenting_farmer = owner if owner and is_farmer(owner) else None
-
-		existing_profile_name = None
-		if consenting_farmer:
-			existing_profile_name = frappe.db.get_value(
-				"A2C Farmer Profile", {"user": consenting_farmer}, "name"
-			)
-		elif lead_id:
+		# A consent raised on a lead is the lead's farmer; one with no lead is a farmer's own,
+		# so it is the profile of the account that raised it (every farmer has one from
+		# their first sign-in).
+		if lead_id:
 			existing_profile_name = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
+			consenting_farmer = None
+		else:
+			existing_profile_name = get_user_farmer_profile(owner) if owner else None
+			consenting_farmer = owner if existing_profile_name else None
 
 		if existing_profile_name:
 			farmer_profile = frappe.get_doc("A2C Farmer Profile", existing_profile_name)
@@ -268,15 +269,21 @@ def process_consent_data(data, consent_doc_name, consent_request_id):
 						break
 				if farmer_user:
 					break
-			# `user` is 1:1 with the profile, so a user who already has one of their own
-			# cannot claim this one -- the insert would fail the unique constraint, and
-			# the intent (let a farmer claim the profile an agent built for them) does
-			# not apply once they have their own.
-			if (
-				farmer_user
-				and is_farmer(farmer_user)
-				and not frappe.db.exists("A2C Farmer Profile", {"user": farmer_user})
-			):
+			# `user` is 1:1 with the profile, so a user who already has a filled profile of
+			# their own cannot claim this one -- the insert would fail the unique
+			# constraint, and the intent (let a farmer claim the profile an agent built for
+			# them) does not apply once they have their own. The empty profile sign-in
+			# gives a farmer is not their own yet: it is replaced by the one claimed.
+			own = (
+				frappe.db.get_value(
+					"A2C Farmer Profile", {"user": farmer_user}, ["name", "first_name"], as_dict=True
+				)
+				if farmer_user
+				else None
+			)
+			# No profile of their own means the phone matched a user who is not a farmer.
+			if own and not is_filled_profile(own.first_name):
+				frappe.delete_doc("A2C Farmer Profile", own.name, ignore_permissions=True, force=True)
 				farmer_profile.user = farmer_user
 
 		# ignore_permissions=True is required because this background job processes webhooks

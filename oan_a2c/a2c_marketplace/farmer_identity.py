@@ -21,7 +21,7 @@ import re
 import frappe
 from frappe import _
 
-from oan_a2c.a2c_marketplace.permissions import NotOwnFaydaId, is_development_agent
+from oan_a2c.a2c_marketplace.permissions import get_user_farmer_profile
 
 DEFAULT_NATIONAL_ID_PATTERN = r"^\d{12}(\d{4})?$"
 DEFAULT_NATIONAL_ID_HINT = "a 12- or 16-digit number"
@@ -61,6 +61,31 @@ def get_own_fayda_id(user=None) -> str | None:
 	return frappe.db.get_value("A2C Farmer Profile", {"user": user}, "fayda_id") or None
 
 
+def ensure_profile(user=None) -> str | None:
+	"""The user's farmer profile, created empty if they have none yet.
+
+	Called at sign-in, so every farmer has a profile -- and the User Permission that binds
+	them to it -- before they make a request. Names are left blank for the consent webhook
+	to fill, hence ignore_mandatory. ignore_permissions: farmers hold no create DocPerm.
+	"""
+	user = user or frappe.session.user
+	profile = frappe.db.get_value("A2C Farmer Profile", {"user": user}, "name")
+	if profile or frappe.flags.read_only:
+		return profile
+	# Savepoint: on Postgres a failed insert aborts the whole transaction.
+	frappe.db.savepoint("a2c_ensure_profile")
+	try:
+		return (
+			frappe.get_doc({"doctype": "A2C Farmer Profile", "user": user})
+			.insert(ignore_permissions=True, ignore_mandatory=True)
+			.name
+		)
+	except (frappe.UniqueValidationError, frappe.DuplicateEntryError):
+		# A concurrent request created it first (`user` is unique).
+		frappe.db.rollback(save_point="a2c_ensure_profile")
+		return frappe.db.get_value("A2C Farmer Profile", {"user": user}, "name")
+
+
 def bind_fayda_id(fayda_id, user=None) -> None:
 	"""Record `fayda_id` as the user's own. Never overwrites one already recorded.
 
@@ -69,31 +94,12 @@ def bind_fayda_id(fayda_id, user=None) -> None:
 	user = user or frappe.session.user
 	if frappe.flags.read_only or get_own_fayda_id(user):
 		return
-	fayda_id = str(fayda_id).strip()
-
-	profile = frappe.db.get_value("A2C Farmer Profile", {"user": user}, "name")
-	if not profile:
-		# Savepoint: on Postgres a failed insert aborts the whole transaction.
-		frappe.db.savepoint("a2c_bind_fayda_id")
-		try:
-			# Names are left blank for the consent webhook to fill, hence
-			# ignore_mandatory. ignore_permissions: farmers hold no create DocPerm.
-			frappe.get_doc(
-				{
-					"doctype": "A2C Farmer Profile",
-					"user": user,
-					"fayda_id": fayda_id,
-				}
-			).insert(ignore_permissions=True, ignore_mandatory=True)
-			return
-		except (frappe.UniqueValidationError, frappe.DuplicateEntryError):
-			# A concurrent request created it first (`user` is unique).
-			frappe.db.rollback(save_point="a2c_bind_fayda_id")
-			profile = frappe.db.get_value("A2C Farmer Profile", {"user": user}, "name")
-
+	profile = ensure_profile(user)
 	# db.set_value: an existing profile may predate required fields, and this is a
 	# one-column write that must not run the rest of the profile's validation.
-	frappe.db.set_value("A2C Farmer Profile", profile, "fayda_id", fayda_id, update_modified=False)
+	frappe.db.set_value(
+		"A2C Farmer Profile", profile, "fayda_id", str(fayda_id).strip(), update_modified=False
+	)
 
 
 def find_profiles_by_fayda_id(fayda_id) -> list[str]:
@@ -153,11 +159,11 @@ def get_or_create_profile_for_fayda_id(fayda_id) -> str:
 
 
 def refuse_not_own_fayda_id():
-	frappe.throw(_(NOT_OWN_FAYDA_ID_MESSAGE), NotOwnFaydaId)
+	frappe.throw(_(NOT_OWN_FAYDA_ID_MESSAGE), frappe.PermissionError)
 
 
 def assert_own_fayda_id(fayda_id, user=None) -> None:
-	"""Raise NotOwnFaydaId unless `fayda_id` is the user's recorded Fayda ID."""
+	"""Raise PermissionError unless `fayda_id` is the user's recorded Fayda ID."""
 	if not is_same_fayda_id(get_own_fayda_id(user), fayda_id):
 		refuse_not_own_fayda_id()
 
@@ -192,8 +198,9 @@ def mask_fayda_id(value):
 
 
 def hides_fayda_id(user=None) -> bool:
-	"""True when `user` (default: the caller) may only see masked Fayda IDs."""
-	return is_development_agent(user or frappe.session.user)
+	"""True when `user` (default: the caller) may only see masked Fayda IDs: anyone who is
+	not a farmer, who sees only their own."""
+	return not get_user_farmer_profile(user or frappe.session.user)
 
 
 def redact_fayda_ids(data, fayda_ids):

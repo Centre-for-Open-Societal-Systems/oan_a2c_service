@@ -246,7 +246,7 @@ Fetches current identity, active platform roles, and associated bank context.
     "roles": ["A2C Bank Admin"],
     "profiles": {
       "a2c": {
-        "user_type": "bank_admin",
+        "permissions": ["A2C Loan Product:read"],
         "bank": "Example Bank",
         "bank_id": "A2C-BANK-0001",
         "bank_code": "BNK001",

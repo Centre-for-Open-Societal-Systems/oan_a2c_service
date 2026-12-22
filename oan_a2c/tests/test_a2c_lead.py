@@ -588,6 +588,79 @@ class TestLeadListAPI(unittest.TestCase):
 		self.assertIsNotNone(found_comment)
 		self.assertEqual(found_comment["event_description"], "Test comment from field officer.")
 
+	def test_get_lead_loan_application_audit(self):
+		"""Verifies loan application audit events for a lead are returned in get_lead_timeline."""
+		from oan_a2c.api.v1.leads import get_lead_timeline
+
+		target_lead = self.leads[0]
+
+		# Empty when lead has no linked loan applications
+		empty_res = get_lead_timeline(lead_id=target_lead)
+		self.assertEqual(empty_res["status"], "success")
+		self.assertEqual(empty_res["data"]["loan_application_audit"], [])
+
+		bank_row = frappe.db.get_value(
+			"A2C Participating Bank", {}, ["name", "bank_code", "bank_name"], as_dict=True
+		)
+		if bank_row:
+			bank_name_id = bank_row["name"]
+			expected_code = bank_row.get("bank_code") or bank_name_id
+			expected_name = bank_row.get("bank_name") or bank_name_id
+		else:
+			bank = frappe.get_doc(
+				{
+					"doctype": "A2C Participating Bank",
+					"bank_name": "Audit Test Bank",
+					"bank_code": "ATB",
+					"entity_type": "Commercial Bank",
+					"registered_email": "audit_bank_lead@test.com",
+					"registered_phone": "+251911000099",
+					"registered_region": "Oromia",
+					"registered_country": "Ethiopia",
+					"status": "Active",
+				}
+			)
+			bank.flags.ignore_links = True
+			bank.db_insert()
+			bank_name_id = bank.name
+			expected_code = "ATB"
+			expected_name = "Audit Test Bank"
+
+		app = frappe.get_doc(
+			{
+				"doctype": "A2C Loan Application",
+				"lead_id": target_lead,
+				"bank": bank_name_id,
+				"first_name": "Abebe",
+				"last_name": "Kebede",
+				"phone_number": "+251911000001",
+				"requested_amount": 10000,
+				"loan_amount": 10000,
+				"status": "Submitted",
+			}
+		).insert(ignore_permissions=True)
+
+		ev = frappe.get_doc(
+			{
+				"doctype": "A2C Loan Application Audit Event",
+				"loan_application": app.name,
+				"bank": bank_name_id,
+				"event_type": "Status Changed",
+				"event_title": "Status Updated",
+				"event_description": "Changed to Loan Approved (Approved)\nReason: Good credit",
+			}
+		).insert(ignore_permissions=True)
+
+		res = get_lead_timeline(lead_id=target_lead)
+		self.assertEqual(res["status"], "success")
+		self.assertEqual(res["data"]["lead_id"], target_lead)
+		events = res["data"]["loan_application_audit"]
+		self.assertEqual(len(events), 1)
+		self.assertEqual(events[0]["name"], ev.name)
+		self.assertEqual(events[0]["bank_code"], expected_code)
+		self.assertEqual(events[0]["bank_name"], expected_name)
+		self.assertEqual(events[0]["status_label"], "Loan Approved")
+
 	def test_get_lead_call_logs(self):
 		"""Verifies that call notes are correctly retrieved and parsed into structured call logs."""
 		from oan_a2c.api.v1.leads import get_lead_call_logs
@@ -1373,19 +1446,19 @@ class TestLeadAssignmentPermissions(unittest.TestCase):
 		lead_id = self._make_lead("+251977110001")
 		frappe.set_user(self.self_agent)
 
-		# Cannot assign an unassigned lead to someone else.
+		# Cannot assign an unassigned lead to someone else or themselves.
 		res_other = assign_lead(lead_id=lead_id, assigned_to=self.other_agent)
 		self.assertEqual(res_other["status"], "error")
 		self.assertEqual(res_other["code"], "PERMISSION_DENIED")
 
-		# Cannot self-assign an unassigned lead (only helpdesk/admin may assign).
 		res_self = assign_lead(lead_id=lead_id, assigned_to=self.self_agent)
 		self.assertEqual(res_self["status"], "error")
 		self.assertEqual(res_self["code"], "PERMISSION_DENIED")
+		self.assertIsNone(frappe.db.get_value("A2C Lead", lead_id, "assigned_to"))
 
-		# Once assigned, cannot reassign to someone else.
-		frappe.set_user("Administrator")
-		frappe.db.set_value("A2C Lead", lead_id, "assigned_to", self.self_agent)
+		# Even on their own assigned lead, an agent cannot reassign it.
+		frappe.set_user(self.admin_user)
+		assign_lead(lead_id=lead_id, assigned_to=self.self_agent)
 		frappe.set_user(self.self_agent)
 		res_reassign = assign_lead(lead_id=lead_id, assigned_to=self.other_agent)
 		self.assertEqual(res_reassign["status"], "error")

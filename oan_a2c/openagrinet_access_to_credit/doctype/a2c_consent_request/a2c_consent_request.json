@@ -174,7 +174,8 @@
    "create": 1,
    "read": 1,
    "role": "A2C Farmer",
-   "write": 1
+   "write": 1,
+   "if_owner": 1
   },
   {
    "create": 1,

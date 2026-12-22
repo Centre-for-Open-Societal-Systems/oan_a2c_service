@@ -1,0 +1,152 @@
+"""The A2C Loan Application Workflow: the loan's states, read from the installed workflow.
+
+The workflow is the source of truth for a loan's status. Add or rename a state on the
+A2C Loan Application Workflow (in Desk, or in DEFAULT_STATES and `install_loan_workflow`)
+and the rest follows: the status fields link to Workflow State rather than list options,
+bank stages are tied to any state after the draft, and the lead gets a matching
+"Loan <state>" state (lead_workflow.py, reinstalled whenever this workflow is saved).
+
+What a state means is read off the workflow, not its name:
+  - the first state is the draft, the farmer's own pre-submission stage;
+  - a state at docstatus 1 or 2 is terminal (the application is submitted or cancelled);
+  - a terminal state whose Workflow State style is Success is a successful outcome
+    (Disbursed), and one styled Danger a declined one (Rejected).
+"""
+
+import frappe
+
+DOCTYPE = "A2C Loan Application"
+WORKFLOW_NAME = "A2C Loan Application Workflow"
+
+# The installed defaults: (state, docstatus, Workflow State style), in lifecycle order.
+DEFAULT_STATES = (
+	("Draft", "0", "Primary"),
+	("Submitted", "0", "Info"),
+	("In Review", "0", "Warning"),
+	("Approved", "0", "Success"),
+	("Rejected", "1", "Danger"),
+	("Disbursed", "1", "Success"),
+)
+SUBMIT_ACTION = "Submit"
+SUBMIT_ROLES = ("A2C Development Agent", "A2C Farmer")
+BANK_ROLES = ("A2C Bank Agent", "A2C Bank Admin")
+
+
+def _states() -> list[dict]:
+	from oan_a2c.api.utils import get_workflow_definition
+
+	workflow = get_workflow_definition(DOCTYPE)
+	return [row for row in (workflow or {}).get("states", []) if row.get("state")]
+
+
+def loan_states() -> tuple[str, ...]:
+	"""Every state, in the workflow's order."""
+	return tuple(row["state"] for row in _states())
+
+
+def draft_state() -> str | None:
+	"""The first state: the application before it is submitted to the bank."""
+	states = loan_states()
+	return states[0] if states else None
+
+
+def pipeline_states() -> tuple[str, ...]:
+	"""The states after the draft: the ones a bank stage and a lead can be at."""
+	return loan_states()[1:]
+
+
+def terminal_states() -> tuple[str, ...]:
+	return tuple(row["state"] for row in _states() if str(row.get("doc_status") or "0") != "0")
+
+
+def pending_states() -> tuple[str, ...]:
+	"""Submitted and not yet decided: awaiting the bank."""
+	terminal = terminal_states()
+	return tuple(state for state in pipeline_states() if state not in terminal)
+
+
+def _terminal_with_style(style: str) -> tuple[str, ...]:
+	return tuple(
+		state
+		for state in terminal_states()
+		if frappe.get_cached_value("Workflow State", state, "style") == style
+	)
+
+
+def successful_states() -> tuple[str, ...]:
+	return _terminal_with_style("Success")
+
+
+def rejected_states() -> tuple[str, ...]:
+	return _terminal_with_style("Danger")
+
+
+def entry_state() -> str | None:
+	"""The state submitting a draft leads to."""
+	from oan_a2c.api.utils import get_workflow_definition
+
+	draft = draft_state()
+	for row in (get_workflow_definition(DOCTYPE) or {}).get("transitions", []):
+		if row.get("state") == draft and row.get("next_state") != draft:
+			return row["next_state"]
+	pipeline = pipeline_states()
+	return pipeline[0] if pipeline else None
+
+
+def install_loan_workflow() -> None:
+	"""Create or replace the A2C Loan Application Workflow with the default states.
+
+	Draft is submitted by a Development Agent or the farmer. From then on the bank moves the
+	application forward to any later state, or to a terminal one. The lead workflow
+	follows (Workflow on_update -> lead_workflow.on_workflow_update).
+	"""
+	for state, _docstatus, style in DEFAULT_STATES:
+		if not frappe.db.exists("Workflow State", state):
+			frappe.get_doc(
+				{"doctype": "Workflow State", "workflow_state_name": state, "style": style}
+			).insert(ignore_permissions=True)
+
+	draft = DEFAULT_STATES[0][0]
+	transitions = [
+		{"state": draft, "action": SUBMIT_ACTION, "next_state": DEFAULT_STATES[1][0], "allowed": role}
+		for role in SUBMIT_ROLES
+	]
+	pipeline = DEFAULT_STATES[1:]
+	for i, (state, docstatus, _style) in enumerate(pipeline):
+		if docstatus != "0":
+			continue
+		for next_state, _next_docstatus, _next_style in pipeline[i + 1 :]:
+			transitions.extend(
+				{"state": state, "action": move_action(next_state), "next_state": next_state, "allowed": role}
+				for role in BANK_ROLES
+			)
+
+	for action in {row["action"] for row in transitions}:
+		if not frappe.db.exists("Workflow Action Master", action):
+			frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": action}).insert(
+				ignore_permissions=True
+			)
+
+	if frappe.db.exists("Workflow", WORKFLOW_NAME):
+		frappe.delete_doc("Workflow", WORKFLOW_NAME, ignore_permissions=True, force=True)
+
+	workflow = frappe.new_doc("Workflow")
+	workflow.workflow_name = WORKFLOW_NAME
+	workflow.document_type = DOCTYPE
+	workflow.is_active = 1
+	workflow.workflow_state_field = "workflow_state"
+	workflow.send_email_alert = 0
+	for i, (state, docstatus, _style) in enumerate(DEFAULT_STATES):
+		if docstatus != "0":
+			editor = "System Manager"
+		else:
+			editor = "A2C Development Agent" if i == 0 else BANK_ROLES[0]
+		workflow.append("states", {"state": state, "doc_status": docstatus, "allow_edit": editor})
+	for row in transitions:
+		workflow.append("transitions", {**row, "allow_self_approval": 1})
+	workflow.insert(ignore_permissions=True)
+
+
+def move_action(state: str) -> str:
+	"""The workflow action that moves a record to `state`."""
+	return f"Move to {state}"

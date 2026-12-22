@@ -1,6 +1,8 @@
 import frappe
 from frappe.query_builder.functions import Count, IfNull
 
+from oan_a2c.a2c_marketplace.loan_workflow import draft_state, pending_states
+
 # Counters are split by value shape because the all-banks view aggregates them
 # differently: scalars sum, maps merge key-wise. Adding a counter to the wrong
 # tuple is a TypeError in _all_banks_view rather than a silently wrong number.
@@ -21,18 +23,14 @@ _COUNTERS = _SCALAR_COUNTERS + _MAP_COUNTERS
 
 _EXCLUDED_PRODUCT_STATUSES = set()
 
-# `Active` is the farmer's own pre-submission stage. loan_application_scope_query
-# hides it from bank users, so counting it would put a number on the dashboard
-# card that the list beneath it can never show -- and would disclose how many
-# hidden rows exist to exactly the users the scope query excludes. Kept out of
-# every application counter so the card and the list reconcile.
-_EXCLUDED_APPLICATION_STATUSES = {"Active"}
-
-# Archetype states are platform constants (docs/loan-status-workflow-plan.md): a bank
-# renames its own stage labels inside `In Transition`, never these four. `In
-# Transition` is the whole of a bank pipeline, so it is what "awaiting the bank"
-# means regardless of how that bank names its internal stages.
-_PENDING_APPLICATION_STATUS = "In Transition"
+# The draft (the loan workflow's first state) is the farmer's own pre-submission stage.
+# loan_application_scope_query hides it from bank users, so counting it would put a number
+# on the dashboard card that the list beneath it can never show -- and would disclose how
+# many hidden rows exist to exactly the users the scope query excludes. Kept out of every
+# application counter so the card and the list reconcile.
+#
+# Pending is every state after the draft that is not terminal (loan_workflow.pending_states):
+# "awaiting the bank", however that bank names its stages.
 
 
 def _key(bank: str, counter: str) -> str:
@@ -102,8 +100,7 @@ def _compute_from_db(bank: str) -> dict:
 	archived_products = sum(item.count for item in product_counts if item.status == "Archived")
 
 	app_filters = dict(filters)
-	if _EXCLUDED_APPLICATION_STATUSES:
-		app_filters["status"] = ["not in", sorted(_EXCLUDED_APPLICATION_STATUSES)]
+	app_filters["status"] = ["!=", draft_state()]
 
 	app_counts = frappe.get_all(  # bank-scope-exempt: bank scoped explicitly via filters above
 		"A2C Loan Application",
@@ -113,9 +110,7 @@ def _compute_from_db(bank: str) -> dict:
 	)
 
 	total_applications = sum(item.count for item in app_counts)
-	pending_applications = sum(
-		item.count for item in app_counts if item.status == _PENDING_APPLICATION_STATUS
-	)
+	pending_applications = sum(item.count for item in app_counts if item.status in pending_states())
 
 	# Distinct farmers, not applications: one farmer with three applications is one
 	# applicant. This needs its own query -- the grouped counts above cannot yield a
@@ -191,8 +186,7 @@ def _platform_distinct_applicants() -> int:
 		.select(Count(applications.farmer_profile).distinct())
 		.where(IfNull(applications.farmer_profile, "") != "")
 	)
-	if _EXCLUDED_APPLICATION_STATUSES:
-		query = query.where(IfNull(applications.status, "").notin(sorted(_EXCLUDED_APPLICATION_STATUSES)))
+	query = query.where(IfNull(applications.status, "") != draft_state())
 
 	# bank-scope-exempt: this is the platform-wide aggregate for the all-banks admin
 	# view, so spanning tenants is the entire point. Only reachable from
@@ -324,7 +318,7 @@ def _farmer_has_other_counted_application(bank: str, farmer_profile: str, exclud
 				"bank": bank,
 				"farmer_profile": farmer_profile,
 				"name": ["!=", exclude],
-				"status": ["not in", sorted(_EXCLUDED_APPLICATION_STATUSES)],
+				"status": ["!=", draft_state()],
 			},
 		)
 	)
@@ -346,14 +340,16 @@ def on_application_change(doc, event: str) -> None:
 
 	# Determine the effective stage name for this document
 	current_stage = doc.stage_label or doc.status
-	current_counted = doc.status not in _EXCLUDED_APPLICATION_STATUSES
+	draft = draft_state()
+	pending = pending_states()
+	current_counted = doc.status != draft
 
 	if event == "after_insert":
 		if current_counted:
 			_incr(bank, "total_applications")
 			_incr_stage(bank, current_stage, 1)
 			_apply_applicant_delta(doc, bank, 1)
-			if doc.status == _PENDING_APPLICATION_STATUS:
+			if doc.status in pending:
 				_incr(bank, "pending_applications")
 
 	elif event == "on_update":
@@ -362,9 +358,9 @@ def on_application_change(doc, event: str) -> None:
 			return  # after_insert already handled this
 
 		before_stage = before.stage_label or before.status
-		before_counted = before.status not in _EXCLUDED_APPLICATION_STATUSES
+		before_counted = before.status != draft
 
-		# Leaving `Active` (the farmer submits) is the moment an application first
+		# Leaving the draft (the farmer submits) is the moment an application first
 		# becomes countable; returning to it takes it back out. Without this the
 		# total would stay stuck at whatever it was when the row was inserted.
 		if before_counted and not current_counted:
@@ -374,11 +370,11 @@ def on_application_change(doc, event: str) -> None:
 			_incr(bank, "total_applications")
 			_apply_applicant_delta(doc, bank, 1)
 
-		# Pending tracks the `In Transition` archetype, which a loan enters on submit
-		# and leaves on completion -- both are plain status changes, so it moves here
+		# Pending tracks the undecided states after the draft, which a loan enters on submit
+		# and leaves on a decision -- both are plain status changes, so it moves here
 		# rather than alongside the countability flip above.
-		before_pending = before.status == _PENDING_APPLICATION_STATUS
-		current_pending = doc.status == _PENDING_APPLICATION_STATUS
+		before_pending = before.status in pending
+		current_pending = doc.status in pending
 		if before_pending and not current_pending:
 			_decr(bank, "pending_applications")
 		elif current_pending and not before_pending:
@@ -395,7 +391,7 @@ def on_application_change(doc, event: str) -> None:
 			_decr(bank, "total_applications")
 			_incr_stage(bank, current_stage, -1)
 			_apply_applicant_delta(doc, bank, -1)
-			if doc.status == _PENDING_APPLICATION_STATUS:
+			if doc.status in pending:
 				_decr(bank, "pending_applications")
 
 

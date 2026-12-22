@@ -24,7 +24,6 @@ from oan_messaging_service.api import queue_sms
 from .events import event_for_transition, visit_deadline
 
 DEFAULT_VISIT_TIME = "09:00:00"
-CLOSED_STATUSES = ("Completed", "Rejected")
 
 
 def _queue(
@@ -97,11 +96,13 @@ def notify_status_change(
 ) -> str | None:
 	"""Queue the farmer event for a status or stage change, if it has one.
 
-	A stage move on an application that is already closed (Completed or Rejected) is not
-	news to the farmer, except a bank recording the payout afterwards.
+	A stage move on an application that is already decided (a terminal workflow state) is
+	not news to the farmer, except a bank recording the payout afterwards.
 	"""
+	from oan_a2c.a2c_marketplace.loan_workflow import terminal_states
+
 	event = event_for_transition(new_status, stage_label)
-	if new_status in CLOSED_STATUSES and not status_changed and event != "loan_disbursed":
+	if new_status in terminal_states() and not status_changed and event != "loan_disbursed":
 		return None
 	return notify_application(doc, event)
 

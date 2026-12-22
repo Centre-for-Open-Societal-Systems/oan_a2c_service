@@ -25,10 +25,9 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	mask_fayda_id,
 	redact_fayda_ids,
 )
-from oan_a2c.a2c_marketplace.permissions import can_see_onboarding_step, get_user_farmer_profile, is_farmer
+from oan_a2c.a2c_marketplace.loan_workflow import draft_state, successful_states, terminal_states
+from oan_a2c.a2c_marketplace.permissions import get_user_bank, get_user_farmer_profile
 from oan_a2c.a2c_marketplace.stages import (
-	SUCCESSFUL_ARCHETYPES,
-	TERMINAL_ARCHETYPES,
 	build_status_payloads,
 	get_visible_stages,
 	resolve_status_filter,
@@ -70,6 +69,12 @@ class LoanApplicationIDSchema(BaseModel):
 
 class LeadIDSchema(BaseModel):
 	lead_id: str = Field(..., min_length=1, max_length=140)
+
+
+class CreateLoanApplicationSchema(LeadIDSchema):
+	consent_id: str | None = Field(
+		None, max_length=140, description="Defaults to the consent on the farmer's profile, then the lead's."
+	)
 
 
 class GetAllLoansSchema(BaseModel):
@@ -147,13 +152,12 @@ class AssignLoanOfficerSchema(BaseModel):
 	loan_officer: str = Field(..., min_length=1, max_length=140)
 
 
-def _require_draft_for_farmer(application_id):
-	"""A farmer may change an application's documents only while it is a draft (status Active, before submit).
+def _require_draft(application_id):
+	"""An application's documents change only while it is a draft (before submit), for anyone.
 
 	After submission the bank reviews those files, so they must not change under it.
-	Other roles are not limited here: their access is already scoped by bank and DocPerm.
 	"""
-	if is_farmer() and frappe.db.get_value("A2C Loan Application", application_id, "status") != "Active":
+	if frappe.db.get_value("A2C Loan Application", application_id, "status") != draft_state():
 		frappe.throw(
 			_("Documents can only be changed while the application is a draft."), frappe.PermissionError
 		)
@@ -376,10 +380,9 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 		if not profile_name and not consent_id:
 			frappe.throw(_("Farmer Profile not found for this lead"), frappe.ValidationError)
 	else:
-		if not is_farmer(user) or user == "Administrator":
-			frappe.throw(_("lead_id is required"), frappe.ValidationError)
-
 		profile_name = get_user_farmer_profile(user)
+		if not profile_name:
+			frappe.throw(_("lead_id is required"), frappe.ValidationError)
 		consent_id = None
 		if profile_name:
 			consent_id, first_name = frappe.db.get_value(
@@ -485,9 +488,9 @@ def update_basic_profile(
 			frappe.throw(_("Farmer Profile not found for this lead"), frappe.ValidationError)
 		profile_name = lead_doc.farmer_profile
 	else:
-		if not is_farmer(user) or user == "Administrator":
-			frappe.throw(_("lead_id is required"), frappe.ValidationError)
 		profile_name = get_user_farmer_profile(user)
+		if not profile_name:
+			frappe.throw(_("lead_id is required"), frappe.ValidationError)
 		# The empty profile a first Fayda lookup creates (A2C-563) is not editable yet.
 		if not profile_name or not is_filled_profile(
 			frappe.db.get_value("A2C Farmer Profile", profile_name, "first_name")
@@ -584,7 +587,7 @@ def get_full_profile(**kwargs):
 	}
 
 	user = frappe.session.user
-	if can_see_onboarding_step(user):
+	if not get_user_bank(user):
 		data["current_step"] = cint(doc.current_step)
 
 	raw_data = get_application_registry_data(doc)
@@ -622,18 +625,7 @@ def get_loan_summary():
 	# Zero-fill from the caller's visible stages so an empty stage reads 0 rather than
 	# going missing from the payload and rendering as a dash.
 	visible_stages = get_visible_stages(user)
-	summary = {"total": 0, "stages": dict.fromkeys(["Active", *(s["label"] for s in visible_stages)], 0)}
-
-	# Legacy rows sit on In Transition with no stage stamped on them. Name them after
-	# the entry stage, same as status_payload does, so the archetype never leaks into
-	# a bucket key. Counts are grouped across banks here, so this can only be the
-	# caller's own entry stage when they are bank-scoped -- which is the case that
-	# renders a pipeline.
-	#
-	# None when no In Transition stage is visible. Those rows then land in `total` but
-	# in no bucket: a breakdown that sums to less than the total is a visible symptom
-	# of a bank with no pipeline, where inventing a label would hide it.
-	entry_label = next((s["label"] for s in visible_stages if s["archetype_state"] == "In Transition"), None)
+	summary = {"total": 0, "stages": dict.fromkeys([draft_state(), *(s["label"] for s in visible_stages)], 0)}
 
 	my_applications = 0
 	unassigned = 0
@@ -642,10 +634,8 @@ def get_loan_summary():
 		count = row.get("count", 0)
 		summary["total"] += count
 
-		# If the bank has defined a stage, use it, else fallback to the archetype status
+		# The bank's stage, else the workflow state, as status_payload names it.
 		stage_name = row.stage_label or row.status
-		if stage_name == "In Transition":
-			stage_name = entry_label
 		if stage_name:
 			if stage_name not in summary["stages"]:
 				summary["stages"][stage_name] = 0
@@ -676,12 +666,12 @@ def get_loan_metadata():
 
 	user = frappe.session.user
 	status_list = []
-	if can_see_onboarding_step(user):
-		# "Active" is the pre-submission archetype and has no stage behind it, so it is
+	if not get_user_bank(user):
+		# The draft is the pre-submission state and has no stage behind it, so it is
 		# prepended for bank-unbound callers and farmers; bank users only see post-submission stages.
 		status_list.append(
 			{
-				"status": "Active",
+				"status": draft_state(),
 				"stage_id": None,
 				"sequence": None,
 				"is_terminal": False,
@@ -695,8 +685,8 @@ def get_loan_metadata():
 				"status": stage["label"],
 				"stage_id": stage["stage_id"],
 				"sequence": stage["sequence"],
-				"is_terminal": stage["archetype_state"] in TERMINAL_ARCHETYPES,
-				"is_successful": stage["archetype_state"] in SUCCESSFUL_ARCHETYPES,
+				"is_terminal": stage["archetype_state"] in terminal_states(),
+				"is_successful": stage["archetype_state"] in successful_states(),
 			}
 		)
 
@@ -818,7 +808,7 @@ def get_all_loans(**kwargs):
 		or_filters.append(["loan_product_name", "like", search_query_param])
 		or_filters.append(["loan_product", "like", search_query_param])
 
-	# Count via get_list (not frappe.db.count) so the bank_scope_query hook is
+	# Count via get_list (not frappe.db.count) so the bank User Permission is
 	# applied identically to the records query below — otherwise the total can
 	# report cross-bank rows that aren't in the returned page.
 	count_res = frappe.get_list(
@@ -832,7 +822,7 @@ def get_all_loans(**kwargs):
 	total_records = count_res[0].get("count") if count_res else 0
 
 	user = frappe.session.user
-	can_see_step = can_see_onboarding_step(user)
+	can_see_step = not get_user_bank(user)
 
 	fields = [
 		"name as application_id",
@@ -913,7 +903,7 @@ def upload_supporting_documents(**kwargs):
 	application_id = kwargs.get("application_id")
 
 	frappe.has_permission("A2C Loan Application", "write", doc=application_id, throw=True)
-	_require_draft_for_farmer(application_id)
+	_require_draft(application_id)
 	doc = _get_app(application_id)
 
 	if not frappe.request.files:
@@ -1072,7 +1062,7 @@ def delete_supporting_document(**kwargs):
 	file_id = kwargs.get("file_id")
 
 	frappe.has_permission("A2C Loan Application", "write", doc=application_id, throw=True)
-	_require_draft_for_farmer(application_id)
+	_require_draft(application_id)
 	_get_app(application_id)
 
 	if not frappe.db.exists(
@@ -1102,12 +1092,15 @@ def delete_supporting_document(**kwargs):
 
 
 @route("/v1/loan-applications", methods=("POST",), summary="Convert a lead into a loan application")
-@validate_request(LeadIDSchema)
+@validate_request(CreateLoanApplicationSchema)
 @handle_api_errors
 @api_doc(summary="Convert a lead into a loan application", tags=["Loan Underwriting"])
 def create_loan_application(**kwargs):
 	"""
 	Creates an A2C Loan Application by copying data from the Lead's linked Farmer Profile and Credit Information.
+
+	The application is linked to a consent request: the one named, else the farmer
+	profile's, else the lead's. An application with none is refused.
 	"""
 	lead_id = kwargs.get("lead_id")
 	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
@@ -1195,6 +1188,12 @@ def create_loan_application(**kwargs):
 	if not loan_app.phone_number:
 		loan_app.phone_number = lead_doc.get("phone_number")
 
+	consent_id = kwargs.get("consent_id") or loan_app.consent_id or lead_doc.get("consent_id")
+	if not consent_id:
+		frappe.throw(_("A consent request is required to create a loan application."), frappe.MandatoryError)
+	frappe.has_permission("A2C Consent Request", "read", doc=consent_id, throw=True)
+	loan_app.consent_id = consent_id
+
 	if not loan_app.fayda_id and loan_app.consent_id:
 		loan_app.fayda_id = frappe.db.get_value("A2C Consent Request", loan_app.consent_id, "farmer_fayda_id")
 
@@ -1205,13 +1204,13 @@ def create_loan_application(**kwargs):
 	loan_app.loan_product = loan_product
 	loan_app.loan_product_name = frappe.db.get_value("A2C Loan Product", loan_product, "product_name")
 	loan_app.bank = bank
-	loan_app.status = "Active"
+	loan_app.status = draft_state()
 
 	loan_app.insert(ignore_permissions=False)
 
 	# NOTE: the lead is intentionally NOT advanced here. It follows the loan application
-	# (sync_lead_with_loan): In Review once the application is submitted, then Disbursed
-	# or Loan Rejected as the bank decides.
+	# (sync_lead_with_loan) once the application is submitted: "Loan <state>" for each
+	# state the bank moves it to.
 
 	status_info = status_payload(loan_app)
 	return success_response(
@@ -1257,7 +1256,7 @@ class UpdateLoanStatusSchema(BaseModel):
 def update_loan_status(**kwargs):
 	"""
 	Updates the status of a loan application. Cannot update if current status is terminal.
-	Accepts an archetype status ('Completed') or a bank-defined stage ID/label.
+	Accepts a loan workflow state ('Disbursed') or a bank-defined stage ID/label.
 	Moves only forward through the bank's stages, or to Rejected; the order is kept by
 	A2CLoanApplication.validate() (A2C-605).
 	"""

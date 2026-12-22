@@ -11,9 +11,9 @@ from oan_auth_service.api.utils import (
 	validate_phone_string,
 )
 
-from oan_a2c.a2c_marketplace.lead_status import LOCKED_STATUSES
+from oan_a2c.a2c_marketplace.lead_status import locked_statuses
+from oan_a2c.a2c_marketplace.lead_workflow import notify_lead_event
 from oan_a2c.a2c_marketplace.voice_note import VoiceNote, attach_voice_note, read_voice_note
-from oan_a2c.api.utils import notify_lead_event
 
 route = prefixed("/api")
 
@@ -98,7 +98,7 @@ def lead_inbound(
 	# 2. Secondary Deduplication Check: By Phone Number (a lead still open)
 	existing_by_phone = frappe.db.get_value(
 		"A2C Lead",
-		{"phone_number": phone_number, "status": ("not in", LOCKED_STATUSES)},
+		{"phone_number": phone_number, "status": ("not in", locked_statuses())},
 		"name",
 	)
 	if existing_by_phone:

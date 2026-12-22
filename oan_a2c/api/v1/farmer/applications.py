@@ -21,7 +21,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	bind_fayda_id,
 	get_own_fayda_id,
 )
-from oan_a2c.a2c_marketplace.permissions import require_farmer
+from oan_a2c.a2c_marketplace.loan_workflow import draft_state, entry_state
 from oan_a2c.a2c_marketplace.stages import (
 	build_status_payloads,
 	resolve_status_filter,
@@ -60,7 +60,7 @@ class UpdateFarmerApplicationSchema(BaseModel):
 
 
 class DraftAlreadyExists(frappe.ValidationError):
-	"""The farmer already has an Active draft for this product; `details.application_id` names it."""
+	"""The farmer already has a draft for this product; `details.application_id` names it."""
 
 	http_status_code = 409
 
@@ -128,12 +128,11 @@ def _assert_consent_is_own_fayda_id(consent_id, user):
 @validate_request(GetAllLoansSchema)
 @handle_api_errors
 @api_doc(summary="List the farmer's applications", tags=["Applications (Farmer Self-Service)"])
-@require_farmer
 @require_permission("A2C Farmer Profile", "read")
 def list_applications(**kwargs):
 	"""Returns the farmer's own applications.
 
-	The bank_scope_query hook for A2C Loan Application restricts this to applications
+	The farmer-profile User Permission restricts this to applications
 	matching the farmer's profile.
 	"""
 	frappe.has_permission("A2C Loan Application", "read", throw=True)
@@ -204,7 +203,6 @@ def list_applications(**kwargs):
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
 @api_doc(summary="Get an application", tags=["Applications (Farmer Self-Service)"])
-@require_farmer
 @require_permission("A2C Farmer Profile", "read")
 def get_application(**kwargs):
 	"""Returns details of a specific application owned by the farmer."""
@@ -254,10 +252,9 @@ def get_application(**kwargs):
 @validate_request(UpdateFarmerApplicationSchema)
 @handle_api_errors
 @api_doc(summary="Update a draft application", tags=["Applications (Farmer Self-Service)"])
-@require_farmer
 @require_permission("A2C Loan Application", "write")
 def update_application(**kwargs):
-	"""Allows a farmer to update their Active (draft) application.
+	"""Allows a farmer to update their draft application.
 
 	`consent_request` re-links the draft to a consent the farmer completed after saving
 	it, for example when the consent the draft was saved with has since expired.
@@ -266,8 +263,8 @@ def update_application(**kwargs):
 	frappe.has_permission("A2C Loan Application", "write", doc=application_id, throw=True)
 
 	doc = _get_app(application_id)
-	if doc.status != "Active":
-		frappe.throw(_("Only Active applications can be updated."), frappe.ValidationError)
+	if doc.status != draft_state():
+		frappe.throw(_("Only draft applications can be updated."), frappe.ValidationError)
 
 	changed = False
 	consent_id = kwargs.get("consent_request")
@@ -302,11 +299,10 @@ def update_application(**kwargs):
 @validate_request(CreateFarmerApplicationSchema)
 @handle_api_errors
 @api_doc(summary="Create a draft application", tags=["Applications (Farmer Self-Service)"])
-@require_farmer
 @require_permission("A2C Loan Application", "create")
 @idempotent
 def create_application(**kwargs):
-	"""Creates an Active application for the farmer."""
+	"""Creates a draft application for the farmer."""
 	user = frappe.session.user
 	# The empty profile a first Fayda lookup creates (A2C-563) does not count: the
 	# application copies the farmer's details from it, which consent has not filled yet.
@@ -317,7 +313,7 @@ def create_application(**kwargs):
 	product = frappe.get_doc("A2C Loan Product", kwargs["loan_product"])
 	assert_product_selectable(product.name, product.status, product.bank)
 
-	# One Active self-service draft per product: a farmer saving again resumes the
+	# One self-service draft per product: a farmer saving again resumes the
 	# draft they have (PATCH) instead of starting a second one. The profile row lock
 	# makes two concurrent creates for the same farmer queue up behind this check.
 	frappe.db.get_value("A2C Farmer Profile", profile_name, "name", for_update=True)
@@ -327,7 +323,7 @@ def create_application(**kwargs):
 			"farmer_profile": profile_name,
 			"loan_product": product.name,
 			"application_source": "Self Service",
-			"status": "Active",
+			"status": draft_state(),
 		},
 		"name",
 	)
@@ -374,7 +370,7 @@ def create_application(**kwargs):
 			"loan_amount": requested_amount,
 			"loan_reason": kwargs.get("loan_reason"),
 			"consent_id": consent_id,
-			"status": "Active",
+			"status": draft_state(),
 			"current_step": 1,
 			**_profile_snapshot(profile, user),
 		}
@@ -393,13 +389,20 @@ def create_application(**kwargs):
 @require_permission("A2C Loan Application", "write")
 @idempotent
 def submit_application(**kwargs):
-	"""Submits an Active application to the bank (transitions to In Transition)."""
+	"""Submits a draft application to the bank (moves it to the state the workflow's Submit leads to).
+
+	The application has to be linked to a consent: the bank reads the farmer's data through it.
+	"""
 	application_id = kwargs.get("application_id")
 	frappe.has_permission("A2C Loan Application", "write", doc=application_id, throw=True)
 
 	doc = _get_app(application_id)
-	if doc.status != "Active":
-		frappe.throw(_("Only Active applications can be submitted."), frappe.ValidationError)
+	if doc.status != draft_state():
+		frappe.throw(_("Only draft applications can be submitted."), frappe.ValidationError)
+	if not doc.consent_id:
+		frappe.throw(
+			_("Link a consent request to the application before submitting it."), frappe.MandatoryError
+		)
 	# A draft can be saved without an amount (see create_application); a bank cannot act on one.
 	if flt(doc.requested_amount) <= 0:
 		frappe.throw(
@@ -424,7 +427,7 @@ def submit_application(**kwargs):
 		doc.db_set("stage_id", initial_stage["stage_id"])
 		doc.db_set("stage_label", initial_stage["label"])
 
-	apply_status_transition(doc, "In Transition")
+	apply_status_transition(doc, entry_state())
 	submitted_at = now_datetime()
 	doc.db_set("submitted_at", submitted_at)
 

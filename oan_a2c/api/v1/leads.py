@@ -32,10 +32,11 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 )
 from oan_a2c.a2c_marketplace.lead_status import (
 	ACTIVE,
-	LEAD_STATUSES,
 	REJECTED,
 	VERIFIED_STATUSES,
+	lead_statuses,
 )
+from oan_a2c.a2c_marketplace.lead_workflow import log_lead_status_change
 from oan_a2c.a2c_marketplace.permissions import (
 	assigned_status_for,
 	can_manage_all_leads,
@@ -50,7 +51,7 @@ from oan_a2c.api.auth import (
 	user_by_email,
 	user_display_email,
 )
-from oan_a2c.api.utils import apply_status_transition, log_lead_status_change, set_lead_status
+from oan_a2c.api.utils import apply_status_transition
 
 route = prefixed("/api")
 
@@ -227,7 +228,7 @@ def get_leads(**kwargs):
 	# Apply Status Filter (single or comma-separated multi-value)
 	# Note: Should we check if the status string is valid and raise a ValidationError if not?
 	if status:
-		valid_statuses = parse_multi_value(status, LEAD_STATUSES)
+		valid_statuses = parse_multi_value(status, lead_statuses())
 		if valid_statuses:
 			filters.append(["status", "in", valid_statuses])
 
@@ -555,7 +556,7 @@ def get_lead_summary():
 	# 1. Enforce Role-Based Access Control
 	frappe.has_permission("A2C Lead", "read", throw=True)
 
-	allowed_statuses = LEAD_STATUSES
+	allowed_statuses = lead_statuses()
 	counts_by_status = {st: 0 for st in allowed_statuses}
 	total_count = 0
 
@@ -611,24 +612,13 @@ def get_lead_metadata():
 	"""
 	frappe.has_permission("A2C Lead", "read", throw=True)
 
-	# This payload is derived purely from doctype Select options, which only change on
-	# migrate. Cache it for an hour instead of recomputing meta on every call (this endpoint
-	# fires on every New Lead form mount). The cache key is global (not user-scoped) because
-	# the options are identical for all users; RBAC is still enforced above on every request.
-	cache_key = "a2c_lead_metadata"
-	cached = frappe.cache().get_value(cache_key)
-	if cached:
-		return success_response(data=cached, message="Lead metadata retrieved successfully")
-
-	meta = frappe.get_meta("A2C Lead")
-	status_field = meta.get_field("status")
-	source_field = meta.get_field("lead_source")
-
-	statuses = status_field.options.split("\n") if status_field else []
-	sources = source_field.options.split("\n") if source_field else []
-
-	data = {"statuses": statuses, "sources": sources}
-	frappe.cache().set_value(cache_key, data, expires_in_sec=3600)
+	# The statuses come from the lead workflow (loan states included, see lead_status.py),
+	# read from its cached definition; the sources are the doctype's Select options.
+	source_field = frappe.get_meta("A2C Lead").get_field("lead_source")
+	data = {
+		"statuses": list(lead_statuses()),
+		"sources": source_field.options.split("\n") if source_field else [],
+	}
 
 	return success_response(data=data, message="Lead metadata retrieved successfully")
 
@@ -1086,8 +1076,91 @@ def get_lead_timeline(**kwargs):
 				event["owner"] = None
 
 	return success_response(
-		data={"lead_id": lead_id, "timeline": timeline}, message="Lead timeline retrieved successfully"
+		data={
+			"lead_id": lead_id,
+			"timeline": timeline,
+			"loan_application_audit": _get_lead_loan_application_audit(lead_id),
+		},
+		message="Lead timeline retrieved successfully",
 	)
+
+
+def _extract_loan_audit_status(
+	event_type: str | None, event_title: str | None, description: str | None
+) -> str:
+	"""Derive a concise status label from a loan application audit event."""
+	first_line = (description or "").splitlines()[0].strip() if description else ""
+	if first_line.startswith("Reported by the bank as "):
+		return first_line.removeprefix("Reported by the bank as ").strip()
+	if first_line.startswith("Changed to "):
+		label = first_line.removeprefix("Changed to ").strip()
+		if label.endswith(")") and " (" in label:
+			label = label.rsplit(" (", 1)[0].strip()
+		return label
+	return (event_title or event_type or "").strip()
+
+
+def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
+	"""Return loan application audit events for all loan applications linked to a lead."""
+	apps = frappe.get_all(
+		"A2C Loan Application",
+		filters={"lead_id": lead_id},
+		fields=["name", "bank", "status", "stage_label"],
+	)
+	if not apps:
+		return []
+
+	app_by_name = {a["name"]: a for a in apps}
+	events = frappe.get_all(
+		"A2C Loan Application Audit Event",
+		filters={"loan_application": ["in", list(app_by_name.keys())]},
+		fields=[
+			"name",
+			"loan_application",
+			"bank",
+			"event_type",
+			"event_title",
+			"event_description",
+			"creation",
+			"owner",
+		],
+		order_by="creation asc",
+	)
+
+	bank_ids = {e.get("bank") for e in events if e.get("bank")} | {
+		a.get("bank") for a in apps if a.get("bank")
+	}
+	bank_map = {}
+	if bank_ids:
+		for b in frappe.get_all(
+			"A2C Participating Bank",
+			filters={"name": ["in", list(bank_ids)]},
+			fields=["name", "bank_code", "bank_name"],
+		):
+			bank_map[b["name"]] = b
+
+	owner_map = resolve_user_emails([e.get("owner") for e in events if e.get("owner")])
+	for event in events:
+		app_row = app_by_name.get(event.get("loan_application"), {})
+		bank_id = event.get("bank") or app_row.get("bank")
+		bank_info = bank_map.get(bank_id, {}) if bank_id else {}
+		event["bank"] = bank_id
+		event["bank_code"] = bank_info.get("bank_code") or bank_id
+		event["bank_name"] = bank_info.get("bank_name") or bank_id
+		event["application_status"] = app_row.get("stage_label") or app_row.get("status")
+		event["status_label"] = _extract_loan_audit_status(
+			event.get("event_type"), event.get("event_title"), event.get("event_description")
+		)
+		if event.get("creation"):
+			event["creation"] = to_tz_aware_iso(event["creation"])
+		raw_owner = event.get("owner")
+		if raw_owner:
+			if raw_owner in owner_map:
+				event["owner"] = owner_map[raw_owner]
+			elif raw_owner.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN):
+				event["owner"] = None
+
+	return events
 
 
 @route("/v1/leads/<lead_id>/call-logs", methods=("GET",), summary="Get a lead's call history")
