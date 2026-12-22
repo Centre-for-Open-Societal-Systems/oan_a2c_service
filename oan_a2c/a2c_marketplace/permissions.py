@@ -476,23 +476,18 @@ def is_marketplace_product(doc) -> bool:
 def loan_product_scope_query(user=None):
 	"""permission_query_conditions for A2C Loan Product.
 
-	Farmers and Development Agents browse the marketplace across every bank
-	but only ever see Active products of Active banks -- Draft, Pending Approval,
-	Rejected and Archived belong to the owning bank's catalog workspace, and a bank
-	that is In Review or Suspended is not on the marketplace at all.
-	Platform admins see all products across all banks and statuses.
-	Everyone else keeps plain bank scoping.
+	Users bound to a bank (via User Permission on A2C Participating Bank) see
+	all products belonging to their bank across all statuses. Everyone else
+	(farmers, DAs, helpdesk, admins without a bank binding) sees only Active
+	products of Active banks across the marketplace.
 	"""
 	if not user:
 		user = frappe.session.user
 
-	if is_platform_admin(user):
-		return ""
+	if get_user_bank(user):
+		return bank_scope_query(user)
 
-	if is_farmer(user) or is_development_agent(user):
-		return MARKETPLACE_PRODUCT_CONDITION
-
-	return bank_scope_query(user)
+	return MARKETPLACE_PRODUCT_CONDITION
 
 
 def farmer_own_profile_query(user=None):
