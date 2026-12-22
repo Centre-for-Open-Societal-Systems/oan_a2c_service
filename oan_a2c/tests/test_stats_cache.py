@@ -2,13 +2,12 @@ import unittest
 
 import frappe
 
+from oan_a2c.a2c_marketplace.loan_workflow import draft_state, loan_states, pending_states
 from oan_a2c.a2c_marketplace.stats_cache import (
 	_COUNTERS,
-	_EXCLUDED_APPLICATION_STATUSES,
 	_EXCLUDED_PRODUCT_STATUSES,
 	_MAP_COUNTERS,
 	_NON_ADDITIVE_COUNTERS,
-	_PENDING_APPLICATION_STATUS,
 	_SCALAR_COUNTERS,
 	_compute_from_db,
 	compute_and_set,
@@ -359,9 +358,10 @@ class TestStatusLiteralDrift(unittest.TestCase):
 
 	def test_excluded_application_statuses_exist(self):
 		valid = self._select_options("A2C Loan Application", "status")
+		excluded = {draft_state()}
 		self.assertTrue(
-			_EXCLUDED_APPLICATION_STATUSES <= valid,
-			f"stats_cache filters on {_EXCLUDED_APPLICATION_STATUSES - valid}, "
+			excluded <= valid,
+			f"stats_cache filters on {excluded - valid}, "
 			f"which A2C Loan Application.status cannot hold (options: {sorted(valid)})",
 		)
 
@@ -381,37 +381,36 @@ class TestStatusLiteralDrift(unittest.TestCase):
 		)
 
 	def test_archetype_states_match_the_doctype(self):
-		"""ARCHETYPE_STATES is what every dashboard buckets loans by.
+		"""loan_states() is what every dashboard buckets loans by.
 
 		If it drifts from the Select options, `by_status` grows a bucket nothing
 		can land in (reads 0 forever) or silently drops a real one from the
 		breakdown while `total` still counts it.
 		"""
-		from oan_a2c.a2c_marketplace.stages import ARCHETYPE_STATES
-
+		states = loan_states()
 		valid = self._select_options("A2C Loan Application", "status")
 		self.assertEqual(
-			set(ARCHETYPE_STATES),
+			set(states),
 			valid,
-			f"ARCHETYPE_STATES {sorted(ARCHETYPE_STATES)} != "
-			f"A2C Loan Application.status options {sorted(valid)}",
+			f"loan_states() {sorted(states)} != A2C Loan Application.status options {sorted(valid)}",
 		)
 
 	def test_lead_summary_covers_every_lead_status(self):
-		"""get_lead_summary both filters and totals on LEAD_STATUSES.
+		"""get_lead_summary both filters and totals on lead_statuses().
 
 		A status missing from it is excluded from `total` as well as from
 		`by_status`, so the dashboard undercounts rather than merely omitting a
 		bucket -- and nothing on screen shows that leads are missing.
 		"""
-		from oan_a2c.a2c_marketplace.lead_status import LEAD_STATUSES
+		from oan_a2c.a2c_marketplace.lead_status import lead_statuses
 
+		statuses = lead_statuses()
 		valid = self._select_options("A2C Lead", "status")
-		missing = sorted(status for status in valid if status not in LEAD_STATUSES)
+		missing = sorted(status for status in valid if status not in statuses)
 		self.assertEqual(
 			missing,
 			[],
-			f"A2C Lead statuses {missing} are missing from LEAD_STATUSES, "
+			f"A2C Lead statuses {missing} are missing from lead_statuses(), "
 			f"so they are absent from both by_status and total",
 		)
 
@@ -585,13 +584,13 @@ class TestApplicantAndPendingCounters(unittest.TestCase):
 		self.assertEqual(warm, _compute_from_db(self.bank_name))
 
 	def test_pending_status_literal_exists(self):
-		"""The archetype the pending counter filters on must be a real option."""
+		"""The archetypes the pending counter filters on must be real options."""
 		options = {
 			opt.strip()
 			for opt in (frappe.get_meta("A2C Loan Application").get_field("status").options or "").split("\n")
 			if opt.strip()
 		}
-		self.assertIn(_PENDING_APPLICATION_STATUS, options)
+		self.assertTrue(set(pending_states()) <= options)
 
 
 class TestCrossBankApplicantCount(unittest.TestCase):
