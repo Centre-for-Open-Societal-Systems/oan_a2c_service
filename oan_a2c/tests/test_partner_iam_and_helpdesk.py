@@ -185,12 +185,14 @@ class TestPartnerIAMAndHelpdesk(FrappeTestCase):
 	def test_helpdesk_user_profile_types(self):
 		key, profile = on_user_profile(frappe.get_doc("User", self.bank_helpdesk), [BANK_HELPDESK_ROLE])
 		self.assertEqual(key, "a2c")
-		self.assertEqual(profile["user_type"], "bank_helpdesk")
+		self.assertIsInstance(profile["permissions"], list)
+		self.assertNotIn("user_type", profile)
 		self.assertEqual(profile["bank_id"], self.bank_a)
 
 		key, profile = on_user_profile(frappe.get_doc("User", self.ati_helpdesk), [ATI_HELPDESK_ROLE])
 		self.assertEqual(key, "a2c")
-		self.assertEqual(profile["user_type"], "ati_helpdesk")
+		self.assertIsInstance(profile["permissions"], list)
+		self.assertNotIn("user_type", profile)
 		self.assertNotIn("bank_id", profile)
 
 	def test_agents_only_see_assigned_leads(self):

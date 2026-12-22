@@ -1710,6 +1710,85 @@ spec:
     - serviceName: {{ required "web.serviceName is required" .Values.web.serviceName | quote }}
       servicePort: {{ .Values.web.port }}
 {{- end }}
+  - name: webhooks-inbound-partner-key-post-bank-loan-status-webhook
+    match:
+{{- if .Values.hosts }}
+      hosts:
+{{- range .Values.hosts }}
+      - {{ tpl . $ | quote }}
+{{- end }}
+{{- end }}
+      paths:
+      - /v1/webhooks/loan-applications/status
+      methods:
+      - POST
+    plugins:
+    - name: cors
+      enable: true
+      config:
+        allow_origins: https://cors-by-regex-only.invalid
+        allow_origins_by_regex:
+{{- range .Values.corsOriginRegexes }}
+        - {{ printf "^(?:%s)$" . | quote }}
+{{- end }}
+        allow_methods: GET,POST,PATCH,PUT,DELETE,OPTIONS
+        allow_headers: Authorization,Content-Type,X-Request-Id,X-CSRF-Token
+        allow_credential: true
+        max_age: 3600
+    - name: client-control
+      enable: true
+      config:
+        max_body_size: 20971520
+    - name: proxy-rewrite
+      enable: true
+      config:
+        regex_uri:
+        - ^/(v[0-9]+)/(.*)
+        - /api/$1/$2
+        headers:
+          set:
+            Authorization: $env://A2C_FRAPPE_SERVICE_AUTHORIZATION
+    - name: limit-count
+      enable: true
+      config:
+        rules:
+        - count: 3000
+          time_window: 60
+          key: $consumer_name:min
+        - count: 120000
+          time_window: 3600
+          key: $consumer_name:hour
+        rejected_code: 429
+        show_limit_quota_header: true
+        policy: redis
+        redis_host: {{ required "redis.host is required" .Values.redis.host | quote }}
+        redis_port: 6379
+        allow_degradation: true
+    - name: key-auth
+      enable: true
+      config:
+        header: apikey
+        hide_credentials: true
+    - name: ip-restriction
+      enable: true
+      config:
+        whitelist:
+{{- range .Values.ipAllowlist }}
+        - {{ . | quote }}
+{{- end }}
+    - name: consumer-restriction
+      enable: true
+      config:
+        whitelist:
+        - '{{ .Release.Namespace }}_a2c-bank-loan-status-webhook'
+{{- if .Values.web.externalHosts }}
+    upstreams:
+    - name: {{ required "web.serviceName is required" .Values.web.serviceName | quote }}
+{{- else }}
+    backends:
+    - serviceName: {{ required "web.serviceName is required" .Values.web.serviceName | quote }}
+      servicePort: {{ .Values.web.port }}
+{{- end }}
   - name: webhooks-inbound-partner-key-post-openg2p-consent-webhook
     match:
 {{- if .Values.hosts }}
