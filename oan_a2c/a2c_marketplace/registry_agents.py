@@ -5,8 +5,9 @@ Two kinds, one list:
 - `bank_agent`: Bank Agents, from the Participant Registry's Staff register, narrowed to the
   caller's bank and the lead's woreda.
 
-A bank login reaches both, with one `staff`-realm service account. Any other login reaches
-the DA registry only, with its own token forwarded, so the registry applies its own rules.
+Every read uses one `staff`-realm service account. A bank login reaches both registries;
+any other login (the ATI helpdesk) reaches the DA registry only. The DA scope is the same
+for both: the lead's kebele.
 
 A filter the registry does not know is dropped without an error, which would list everyone.
 So each hit is checked again here against what was asked for, and a hit that does not match
@@ -41,11 +42,6 @@ def caller_sources(user: str | None = None) -> list[str]:
 
 def _settings():
 	return frappe.get_cached_doc("A2C OpenG2P Settings")
-
-
-def _forwarded_token() -> str:
-	header = frappe.get_request_header("Authorization") or ""
-	return header[7:] if header.lower().startswith("bearer ") else ""
 
 
 def _service_token() -> str:
@@ -162,13 +158,10 @@ def list_agents(source, *, bank, woreda, kebele, search="", start=0, page_length
 
 	if not (s.da_registry_api_url and s.da_register_id and kebele):
 		return []
-	token = _service_token() if get_user_bank(frappe.session.user) else _forwarded_token()
-	if not token:
-		return []
 	hits = _search(
 		s.da_registry_api_url,
 		s.da_register_id,
-		token,
+		_service_token(),
 		search,
 		{"kebele_name": {"eq": kebele}},
 		start,
