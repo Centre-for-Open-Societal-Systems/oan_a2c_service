@@ -417,12 +417,12 @@ def bank_scope_doc(doc, user=None):
 
 	# Mirror of the query hooks above, for single-doc reads (get_doc, has_permission).
 	if not get_user_bank(user):
-		if is_platform_admin(user):
-			return True
-		# Everyone else with no bank browses products across banks, but only Active products of
-		# Active banks.
+		# Everyone with no bank browses products across banks, but only Active products of
+		# Active banks -- platform admins included.
 		if doc.doctype == "A2C Loan Product":
 			return is_marketplace_product(doc)
+		if is_platform_admin(user):
+			return True
 		# Mirror of loan_application_scope_query above: a farmer with a profile sees only
 		# their own applications; a user without one needs A2C Lead:read for agent-sourced ones.
 		if doc.doctype == "A2C Loan Application":
