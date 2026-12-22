@@ -21,7 +21,12 @@ import re
 import frappe
 from frappe import _
 
-from oan_a2c.a2c_marketplace.permissions import get_user_farmer_profile
+from oan_a2c.a2c_marketplace.permissions import (
+	get_user_bank,
+	get_user_farmer_profile,
+	is_platform_admin,
+	works_leads_only,
+)
 
 DEFAULT_NATIONAL_ID_PATTERN = r"^\d{12}(\d{4})?$"
 DEFAULT_NATIONAL_ID_HINT = "a 12- or 16-digit number"
@@ -198,9 +203,12 @@ def mask_fayda_id(value):
 
 
 def hides_fayda_id(user=None) -> bool:
-	"""True when `user` (default: the caller) may only see masked Fayda IDs: anyone who is
-	not a farmer, who sees only their own."""
-	return not get_user_farmer_profile(user or frappe.session.user)
+	"""True when `user` (default: the caller) may only see masked Fayda IDs:
+	Development Agents (no farmer profile, no bank binding, not platform admin)."""
+	user = user or frappe.session.user
+	if get_user_farmer_profile(user) or get_user_bank(user) or is_platform_admin(user):
+		return False
+	return works_leads_only(frappe.get_roles(user))
 
 
 def redact_fayda_ids(data, fayda_ids):

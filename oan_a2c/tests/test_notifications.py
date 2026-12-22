@@ -178,11 +178,11 @@ class TestNotifications(unittest.TestCase):
 				"phone_number": "+251911000001",
 				"loan_amount": 500,
 				"requested_amount": 500,
-				"status": "In Transition",
+				"status": "In Review",
 			}
 		).insert(ignore_permissions=True)
-		# The workflow reads workflow_state before status, and insert leaves it at Active.
-		frappe.db.set_value("A2C Loan Application", app.name, "workflow_state", "In Transition")
+		# The workflow reads workflow_state before status, and insert leaves it at Draft.
+		frappe.db.set_value("A2C Loan Application", app.name, "workflow_state", "In Review")
 		return app.name
 
 	def test_status_change_notification_includes_reason_and_omits_actor_email(self):
@@ -194,7 +194,7 @@ class TestNotifications(unittest.TestCase):
 
 		frappe.set_user(ADMIN_USER)
 		try:
-			res = update_loan_status(application_id=app_id, status="Completed", reason="X")
+			res = update_loan_status(application_id=app_id, status="Disbursed", reason="X")
 		finally:
 			frappe.set_user("Administrator")
 		self.assertEqual(res["status"], "success")
@@ -221,7 +221,7 @@ class TestNotifications(unittest.TestCase):
 
 		frappe.set_user(ADMIN_USER)
 		try:
-			res = update_loan_status(application_id=app_id, status="Completed")
+			res = update_loan_status(application_id=app_id, status="Disbursed")
 		finally:
 			frappe.set_user("Administrator")
 		self.assertEqual(res["status"], "success")

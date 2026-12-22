@@ -291,8 +291,8 @@ class TestActiveExclusion(_BankFixtureMixin, unittest.TestCase):
 	def setUpClass(cls):
 		frappe.set_user("Administrator")
 		cls._make_bank("Active Exclusion", "+251911000005")
-		cls.visible_app = cls._make_application("In Transition")
-		cls.farmer_private_app = cls._make_application("Active")
+		cls.visible_app = cls._make_application("In Review")
+		cls.farmer_private_app = cls._make_application("Draft")
 		frappe.db.commit()
 
 	@classmethod
@@ -308,26 +308,26 @@ class TestActiveExclusion(_BankFixtureMixin, unittest.TestCase):
 		frappe.cache().delete_keys(f"dashboard_stats:{self.bank_name}:*")
 
 	def test_active_applications_are_excluded_from_db_computation(self):
-		"""`Active` never reaches a bank counter."""
+		"""`Draft` never reaches a bank counter."""
 		stats = _compute_from_db(self.bank_name)
 
-		# Two applications exist on this bank; only the non-Active one counts.
+		# Two applications exist on this bank; only the non-Draft one counts.
 		self.assertEqual(frappe.db.count("A2C Loan Application", {"bank": self.bank_name}), 2)
 		self.assertEqual(stats["total_applications"], 1)
-		self.assertNotIn("Active", stats["stage_counts"])
+		self.assertNotIn("Draft", stats["stage_counts"])
 
 	def test_submitting_moves_an_application_into_the_counters(self):
-		"""Leaving `Active` is when an application first becomes countable."""
+		"""Leaving `Draft` is when an application first becomes countable."""
 		compute_and_set(self.bank_name)  # warm the cache so incr/decr apply
 		self.assertEqual(get_stats_for_bank(self.bank_name)["total_applications"], 1)
 
 		self.farmer_private_app.reload()
-		self.farmer_private_app.status = "In Transition"
+		self.farmer_private_app.status = "In Review"
 		self.farmer_private_app.save(ignore_permissions=True)
 
 		warm = get_stats_for_bank(self.bank_name)
 		self.assertEqual(warm["total_applications"], 2)
-		self.assertEqual(warm["stage_counts"], {"In Transition": 2})
+		self.assertEqual(warm["stage_counts"], {"In Review": 2})
 
 		# The incremental hooks must agree with a cold recompute, or the hourly
 		# reconcile would silently correct a number the user already acted on.
@@ -553,8 +553,8 @@ class TestApplicantAndPendingCounters(unittest.TestCase):
 
 	def test_deleting_one_of_two_keeps_the_applicant(self):
 		"""A farmer stays an applicant while any countable application survives."""
-		first = self._app(self.profiles[0], "In Transition")
-		self._app(self.profiles[0], "In Transition")
+		first = self._app(self.profiles[0], "In Review")
+		self._app(self.profiles[0], "In Review")
 		compute_and_set(self.bank_name)
 
 		frappe.delete_doc("A2C Loan Application", first.name, force=True)
@@ -567,20 +567,20 @@ class TestApplicantAndPendingCounters(unittest.TestCase):
 
 	def test_pending_tracks_the_in_transition_archetype(self):
 		"""Pending counts the bank's pipeline, whatever the bank names its stages."""
-		self._app(self.profiles[0], "In Transition")
-		self._app(self.profiles[1], "Completed")
+		self._app(self.profiles[0], "In Review")
+		self._app(self.profiles[1], "Disbursed")
 
 		stats = _compute_from_db(self.bank_name)
 		self.assertEqual(stats["total_applications"], 2)
 		self.assertEqual(stats["pending_applications"], 1)
 
 	def test_completing_an_application_clears_it_from_pending(self):
-		doc = self._app(self.profiles[0], "In Transition")
+		doc = self._app(self.profiles[0], "In Review")
 		compute_and_set(self.bank_name)
 		self.assertEqual(get_stats_for_bank(self.bank_name)["pending_applications"], 1)
 
 		doc.reload()
-		doc.status = "Completed"
+		doc.status = "Disbursed"
 		doc.save(ignore_permissions=True)
 
 		warm = get_stats_for_bank(self.bank_name)

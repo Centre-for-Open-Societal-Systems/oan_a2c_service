@@ -48,7 +48,7 @@ class TestDashboardApi(unittest.TestCase):
 			}
 		)
 		stages = sorted(get_stage_map(cls.bank).items(), key=lambda s: s[1]["sequence"])
-		in_transition = [sid for sid, s in stages if s["archetype_state"] == "In Transition"]
+		in_transition = [sid for sid, s in stages if s["archetype_state"] == "In Review"]
 		cls.entry_stage, cls.later_stage = in_transition[0], in_transition[1]
 
 		cls.consent_delivered = cls._consent(
@@ -61,14 +61,14 @@ class TestDashboardApi(unittest.TestCase):
 		cls.profile_b = cls._profile(cls.woreda_b, cls.consent_failed)
 
 		cls.app_completed = cls._application(
-			cls.profile_a, cls.consent_delivered, "Completed", None, 1000, 800
+			cls.profile_a, cls.consent_delivered, "Disbursed", None, 1000, 800
 		)
 		cls.app_rejected = cls._application(cls.profile_a, cls.consent_pending, "Rejected", None, 500, 0)
 		cls.app_entry = cls._application(
-			cls.profile_b, cls.consent_failed, "In Transition", cls.entry_stage, 300, 0
+			cls.profile_b, cls.consent_failed, "In Review", cls.entry_stage, 300, 0
 		)
-		cls.app_later = cls._application(cls.profile_b, None, "In Transition", cls.later_stage, 200, 0)
-		cls.app_private = cls._application(cls.profile_b, None, "Active", None, 9999, 0)
+		cls.app_later = cls._application(cls.profile_b, None, "In Review", cls.later_stage, 200, 0)
+		cls.app_private = cls._application(cls.profile_b, None, "Draft", None, 9999, 0)
 
 		cls._insert(
 			{
