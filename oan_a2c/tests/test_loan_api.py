@@ -657,33 +657,35 @@ class TestLoansV1API(ApiTestCase):
 		)
 
 	def test_7c_completed_loan_grants_lead(self):
-		# The lead starts Verified, so the sync walks Verified -> Processed -> Granted.
+		# The lead starts Verified, so the sync moves it to Loan Disbursed on Completed.
 		update_loan_status(application_id=self.app_id, status="In Transition")
 		res = update_loan_status(application_id=self.app_id, status="Completed")
 		self.assertEqual(res["status"], "success")
 
-		self.assertEqual(self._lead_state(), ("Granted", "Granted"))
+		self.assertEqual(self._lead_state(), ("Loan Disbursed", "Loan Disbursed"))
 		events = self._lead_sync_events()
 		self.assertEqual(len(events), 1)
-		self.assertIn("Changed to Granted", events[0])
+		self.assertIn("Changed to Loan Disbursed", events[0])
 
 	def test_7d_rejected_loan_rejects_lead(self):
 		update_loan_status(application_id=self.app_id, status="In Transition")
 		res = update_loan_status(application_id=self.app_id, status="Rejected", reason="Low score.")
 		self.assertEqual(res["status"], "success")
 
-		self.assertEqual(self._lead_state(), ("Rejected", "Rejected"))
-		self.assertIn("Changed to Rejected", self._lead_sync_events()[0])
+		self.assertEqual(self._lead_state(), ("Loan Rejected", "Loan Rejected"))
+		self.assertIn("Changed to Loan Rejected", self._lead_sync_events()[0])
 
 	def test_7e_processed_lead_is_granted(self):
-		# Processed is a locked status for plain saves; the workflow Grant must still land.
+		# Loan Application In Review is a locked status for plain saves; the workflow transition must still land.
 		frappe.db.set_value(
-			"A2C Lead", "TEST_LEAD_999", {"status": "Processed", "workflow_state": "Processed"}
+			"A2C Lead",
+			"TEST_LEAD_999",
+			{"status": "Loan Application In Review", "workflow_state": "Loan Application In Review"},
 		)
 		update_loan_status(application_id=self.app_id, status="In Transition")
 		update_loan_status(application_id=self.app_id, status="Completed")
 
-		self.assertEqual(self._lead_state(), ("Granted", "Granted"))
+		self.assertEqual(self._lead_state(), ("Loan Disbursed", "Loan Disbursed"))
 
 	def test_7f_dormant_lead_is_left_alone(self):
 		frappe.db.set_value("A2C Lead", "TEST_LEAD_999", {"status": "Dormant", "workflow_state": "Dormant"})

@@ -426,10 +426,10 @@ class TestLeadListAPI(unittest.TestCase):
 		"""Verifies applying status and lead_source filters works."""
 		from oan_a2c.api.v1.leads import get_leads
 
-		# Filter by Granted status (new status)
-		res_status = get_leads(status="Granted", search_query="+251922000")
+		# Filter by Loan Approved status
+		res_status = get_leads(status="Loan Approved", search_query="+251922000")
 		self.assertEqual(res_status["pagination"]["total"], 1)
-		self.assertEqual(res_status["data"][0]["status"], "Granted")
+		self.assertEqual(res_status["data"][0]["status"], "Loan Approved")
 
 		# Filter by Lead Source
 		res_source = get_leads(lead_source="Missed Call", search_query="+251922000")
@@ -550,9 +550,9 @@ class TestLeadListAPI(unittest.TestCase):
 		by_status = res["data"]["by_status"]
 		self.assertEqual(by_status["Active"], 1)
 		self.assertEqual(by_status["Verified"], 1)
-		self.assertEqual(by_status["Granted"], 1)
+		self.assertEqual(by_status["Loan Approved"], 1)
 		self.assertEqual(by_status["Rejected"], 0)
-		self.assertEqual(by_status["Processed"], 2)
+		self.assertEqual(by_status["Loan Disbursed"], 2)
 
 	def test_get_lead_metadata(self):
 		"""Verifies get_lead_metadata dynamically parses Select field options."""

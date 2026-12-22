@@ -136,6 +136,7 @@ class TestFaydaIdMaskedForDevelopmentAgent(ApiTestCase):
 				"phone_number": cls.phone,
 				"lead_source": "Agent Entry",
 				"status": "Active",
+				"assigned_to": cls.dev_agent,
 			}
 		).insert(ignore_permissions=True)
 
