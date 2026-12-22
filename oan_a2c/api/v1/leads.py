@@ -1102,7 +1102,7 @@ def _extract_loan_audit_status(
 
 def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	"""Return loan application audit events for all loan applications linked to a lead."""
-	apps = frappe.get_all(
+	apps = frappe.get_list(
 		"A2C Loan Application",
 		filters={"lead_id": lead_id},
 		fields=["name", "bank", "status", "stage_label"],
@@ -1111,7 +1111,7 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 		return []
 
 	app_by_name = {a["name"]: a for a in apps}
-	events = frappe.get_all(
+	events = frappe.get_list(
 		"A2C Loan Application Audit Event",
 		filters={"loan_application": ["in", list(app_by_name.keys())]},
 		fields=[

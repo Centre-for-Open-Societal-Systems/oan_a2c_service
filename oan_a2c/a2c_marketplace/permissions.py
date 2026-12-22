@@ -320,8 +320,12 @@ def loan_application_scope_query(user=None):
 		# of farmer users into a NOT IN, which grows with the user base.
 		profile = get_user_farmer_profile(user)
 		if profile:
-			return f"({AGENT_SOURCED_ONLY} or `farmer_profile` = {frappe.db.escape(profile)})"
-		return AGENT_SOURCED_ONLY
+			return f"`farmer_profile` = {frappe.db.escape(profile)}"
+		# TODO: revisit this — loan application access currently depends on A2C Lead:read
+		# to distinguish Development Agents/helpdesk from an unlinked farmer with no profile.
+		if holds(user, "A2C Lead", "read"):
+			return AGENT_SOURCED_ONLY
+		return "1=0"
 
 	# Bank users (Bank Admin, Bank Agent) DO see self-service applications, but only
 	# once the workflow moves them past the draft (which is the farmer's private stage).
@@ -413,19 +417,23 @@ def bank_scope_doc(doc, user=None):
 
 	# Mirror of the query hooks above, for single-doc reads (get_doc, has_permission).
 	if not get_user_bank(user):
-		# Everyone with no bank browses products across banks, but only Active products of
-		# Active banks -- platform admins included.
-		if doc.doctype == "A2C Loan Product":
-			return is_marketplace_product(doc)
 		if is_platform_admin(user):
 			return True
-		# Mirror of the application filter above: a Development Agent does not work
-		# self-service applications, but a farmer reaches their own.
+		# Everyone else with no bank browses products across banks, but only Active products of
+		# Active banks.
+		if doc.doctype == "A2C Loan Product":
+			return is_marketplace_product(doc)
+		# Mirror of loan_application_scope_query above: a farmer with a profile sees only
+		# their own applications; a user without one needs A2C Lead:read for agent-sourced ones.
 		if doc.doctype == "A2C Loan Application":
 			profile = get_user_farmer_profile(user)
-			return (doc.get("application_source") or "Agent") != SELF_SERVICE or (
-				bool(profile) and doc.get("farmer_profile") == profile
-			)
+			if profile:
+				return doc.get("farmer_profile") == profile
+			# TODO: revisit this — loan application access currently depends on A2C Lead:read
+			# to distinguish Development Agents/helpdesk from an unlinked farmer with no profile.
+			if holds(user, "A2C Lead", "read"):
+				return (doc.get("application_source") or "Agent") != SELF_SERVICE
+			return False
 		return True
 
 	# A bank user reaches here bound to a bank, and which bank's documents they may open is

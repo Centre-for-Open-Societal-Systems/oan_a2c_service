@@ -1,6 +1,7 @@
 import frappe
 from frappe.installer import install_app, update_site_config
 
+from oan_a2c.a2c_marketplace.lead_workflow import install_lead_workflow
 from oan_a2c.a2c_marketplace.loan_workflow import install_loan_workflow
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_APPLICANT_ROLE, FARMER_ROLE
 from oan_a2c.setup.administrative_areas import seed_administrative_areas
@@ -54,10 +55,10 @@ def setup_strict_user_permissions():
 def after_install():
 	setup_roles()
 	setup_strict_user_permissions()
-	# Patches do not run on a fresh install. Installing the loan workflow builds the lead
-	# workflow too (lead_workflow.on_workflow_update); both are kept in the database, not
-	# in fixtures, so states added in Desk survive a migrate.
+	# Patches do not run on a fresh install. Call both explicitly because doc_events hooks
+	# are not yet loaded during after_install (frappe.local.doc_events_hooks is reset after).
 	install_loan_workflow()
+	install_lead_workflow()
 	ensure_partner_service_user()
 	setup_custom_fields()
 	setup_self_registerable_roles()
