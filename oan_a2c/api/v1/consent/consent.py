@@ -1,6 +1,5 @@
 import base64
 import binascii
-import json
 import re
 from datetime import timedelta
 from typing import Literal
@@ -26,8 +25,9 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	is_same_fayda_id,
 	refuse_not_own_fayda_id,
 )
+from oan_a2c.a2c_marketplace.lead_status import verified_or_later_statuses
+from oan_a2c.a2c_marketplace.lead_workflow import verify_lead_on_consent
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
-from oan_a2c.openagrinet_access_to_credit.doctype.a2c_lead.a2c_lead import A2CLead
 
 from .bene360 import extract_profile_fields
 from .openg2p_client import OpenG2PClient
@@ -460,15 +460,15 @@ def request_otp(**kwargs):
 		if lead_status == "Rejected":
 			frappe.throw(_(LEAD_REJECTED_MESSAGE), frappe.ValidationError)
 		# A2C-561: once the lead is verified its consent is settled; no new consent request.
-		if lead_status in A2CLead.VERIFIED_OR_LATER_STATUSES:
+		if lead_status in verified_or_later_statuses():
 			frappe.throw(
 				_("Cannot request new consent because the lead is already {0}.").format(_(lead_status)),
 				frappe.ValidationError,
 			)
-		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 		linked_profile = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
 		linked_fayda = (
-			frappe.db.get_value("A2C Farmer Profile", linked_profile, "id_number") if linked_profile else None
+			frappe.db.get_value("A2C Farmer Profile", linked_profile, "fayda_id") if linked_profile else None
 		)
 		if linked_fayda and not is_same_fayda_id(fayda_id, linked_fayda):
 			frappe.throw(
@@ -663,7 +663,7 @@ def verify_otp(**kwargs):
 	cr_doc = _lock_consent_request(consent_request, "Pending OTP")
 	lead_id = _lead_for_consent_request(cr_doc, lead_id)
 	if lead_id:
-		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 		_refuse_rejected_lead(lead_id)
 
 	consent = OpenG2PClient().verify_otp(cr_doc.otp_transaction_id, otp_code)
@@ -720,7 +720,7 @@ def resend_otp(**kwargs):
 	cr_doc = _lock_consent_request(consent_request, "Pending OTP")
 	lead_id = _lead_for_consent_request(cr_doc, kwargs.get("lead_id"))
 	if lead_id:
-		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 		_refuse_rejected_lead(lead_id)
 
 	cm_request = OpenG2PClient().resend_otp(cr_doc.otp_transaction_id)
@@ -775,7 +775,7 @@ def upload_evidence(**kwargs):
 	cr_doc = _lock_consent_request(consent_request, "Pending OTP")
 	lead_id = _lead_for_consent_request(cr_doc, kwargs.get("lead_id"))
 	if lead_id:
-		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 		_refuse_rejected_lead(lead_id)
 
 	file_content, content_type = _decode_evidence(kwargs["filename"], kwargs["content_base64"])
@@ -817,7 +817,7 @@ def submit_consent(**kwargs):
 	# and the live path are checked identically.
 	lead_id = _lead_for_consent_request(frappe.get_doc("A2C Consent Request", consent_request), lead_id)
 	if lead_id:
-		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 		# Also on the replay path: its response carries the farmer's name.
 		_refuse_rejected_lead(lead_id)
 
@@ -938,16 +938,20 @@ def submit_consent(**kwargs):
 			}
 			try:
 				lead = frappe.get_doc("A2C Lead", lead_id)
-				lead.consent_data = json.dumps(consent_payload, indent=2, ensure_ascii=False)
 				lead.first_name = farmer_preview["given_name"]
 				if farmer_preview["family_name"]:
 					lead.last_name = farmer_preview["family_name"]
 				if mobile and not lead.phone_number:
 					lead.phone_number = mobile
-				# ignore_permissions=False is required here for row-level permission enforcement.
-				lead.save(ignore_permissions=False)
+				# The agent reads the lead but holds no write on it, so the system saves it; the
+				# read check at the top of this endpoint is the access control.
+				lead.flags.ignore_permissions = True
+				lead.save()
 			except Exception as e:
 				frappe.logger().warning(f"Could not save farmer fields to lead {lead_id}: {e}")
+
+			# Approved consent with the farmer's data fetched: the lead is verified.
+			verify_lead_on_consent(lead_id)
 
 	except Exception as e:
 		# The consent stays granted upstream and the request stays Approved with no

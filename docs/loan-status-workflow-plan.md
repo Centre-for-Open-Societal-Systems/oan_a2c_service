@@ -205,7 +205,7 @@ omits the stage:
 | `loan_applications.py` `get_all_loans`                         | the CRM list for Dev Agents and bank users selects no stage fields at all                             |
 | `loan_applications.py` `get_full_profile`                      | returns the archetype                                                                                 |
 | `loan_applications.py` `get_loan_metadata`                     | the status dropdown is read from the archetype Select options                                         |
-| `GetAllLoansSchema.validate_statuses` + `get_all_loans` filter | validate against `get_workflow_state_names()`, so `status=Verified` **400s**                          |
+| `GetAllLoansSchema.validate_statuses` + `get_all_loans` filter | validate against `loan_workflow.loan_states()`, so `status=Verified` **400s**                         |
 | `farmer/applications.py` status filter                         | passes the value straight at the archetype column — `status=Verified` returns **zero rows, silently** |
 | `a2c_loan_application.py` `on_update`                          | notification subject reads `"… is now In Transition"`                                                 |
 
@@ -333,7 +333,7 @@ restricted to **agent-sourced** applications by `AGENT_SOURCED_ONLY` (`:232`) �
 `Draft` (`:276`, `:358`). Under the new model: only once the archetype state is
 `In Transition` or later.
 
-**`A2C Farmer`** — scoped by `farmer_profile`, not by bank or `owner` (`:252-260`); no
+**`A2C Farmer`** — scoped by `farmer_profile`, not by bank or `owner`; no
 draft gate, since `Active` is the farmer's own working stage.
 
 ---

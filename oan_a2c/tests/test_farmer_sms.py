@@ -93,10 +93,10 @@ class TestFarmerSms(IntegrationTestCase):
 	def test_status_changes_queue_the_matching_farmer_event(self):
 		cases = {
 			("Rejected", "Rejected"): "application_rejected",
-			("Completed", "Disbursed"): "loan_disbursed",
-			("Completed", "Loan Closed"): "application_completed",
-			("In Transition", "Approved"): "application_approved",
-			("In Transition", "Verified"): "stage_changed",
+			("Disbursed", "Disbursed"): "loan_disbursed",
+			("Disbursed", "Loan Closed"): "application_completed",
+			("In Review", "Approved"): "application_approved",
+			("In Review", "Verified"): "stage_changed",
 		}
 		for (status, stage), event in cases.items():
 			m = self.msg(notify.notify_status_change(app_doc(), status, stage))
@@ -106,18 +106,19 @@ class TestFarmerSms(IntegrationTestCase):
 			self.assertEqual(m.oan_source_reference, f"a2c:{APP}:{event}")
 			self.assertEqual((m.oan_reference_doctype, m.oan_reference_name), ("A2C Loan Application", APP))
 			self.assertIn(APP, m.message)
-		self.assertIsNone(notify.notify_status_change(app_doc(), "Active", None))
+		self.assertIsNone(notify.notify_status_change(app_doc(), "Draft", None))
 
 	def test_stage_moves_on_a_closed_application_send_only_paid_out(self):
-		for status, stage in (("Completed", "Loan Closed"), ("Rejected", "Appeal Noted")):
+		for status, stage in (("Disbursed", "Loan Closed"), ("Rejected", "Appeal Noted")):
 			self.assertIsNone(notify.notify_status_change(app_doc(), status, stage, status_changed=False))
-		m = self.msg(notify.notify_status_change(app_doc(), "Completed", "Disbursed", status_changed=False))
+		m = self.msg(notify.notify_status_change(app_doc(), "Disbursed", "Disbursed", status_changed=False))
 		self.assertEqual(m.oan_event, "loan_disbursed")
 
 	def test_paid_out_only_for_a_disbursed_stage(self):
-		self.assertEqual(events.event_for_transition("Completed", " disbursed "), "loan_disbursed")
-		for label in (None, "", "Approved", "Sanctioned", "Loan Closed"):
-			self.assertEqual(events.event_for_transition("Completed", label), "application_completed", label)
+		for label in (None, "", " disbursed "):
+			self.assertEqual(events.event_for_transition("Disbursed", label), "loan_disbursed", label)
+		for label in ("Approved", "Sanctioned", "Loan Closed"):
+			self.assertEqual(events.event_for_transition("Disbursed", label), "application_completed", label)
 
 	def test_submitted_event_without_a_bank_names_your_bank(self):
 		m = self.msg(notify.notify_application(app_doc(), "application_submitted"))

@@ -48,7 +48,18 @@ class TestDashboardApi(unittest.TestCase):
 			}
 		)
 		stages = sorted(get_stage_map(cls.bank).items(), key=lambda s: s[1]["sequence"])
-		in_transition = [sid for sid, s in stages if s["archetype_state"] == "In Transition"]
+		in_transition = [sid for sid, s in stages if s["archetype_state"] == "In Review"]
+		if len(in_transition) < 2:
+			extra = cls._insert(
+				{
+					"doctype": "A2C Loan Status Stage",
+					"bank": cls.bank,
+					"label": "Credit Check",
+					"archetype_state": "In Review",
+					"sequence": max(s["sequence"] for _sid, s in stages) + 1,
+				}
+			)
+			in_transition.append(frappe.db.get_value("A2C Loan Status Stage", extra, "stage_id"))
 		cls.entry_stage, cls.later_stage = in_transition[0], in_transition[1]
 
 		cls.consent_delivered = cls._consent(
@@ -61,14 +72,14 @@ class TestDashboardApi(unittest.TestCase):
 		cls.profile_b = cls._profile(cls.woreda_b, cls.consent_failed)
 
 		cls.app_completed = cls._application(
-			cls.profile_a, cls.consent_delivered, "Completed", None, 1000, 800
+			cls.profile_a, cls.consent_delivered, "Disbursed", None, 1000, 800
 		)
 		cls.app_rejected = cls._application(cls.profile_a, cls.consent_pending, "Rejected", None, 500, 0)
 		cls.app_entry = cls._application(
-			cls.profile_b, cls.consent_failed, "In Transition", cls.entry_stage, 300, 0
+			cls.profile_b, cls.consent_failed, "Submitted", cls.entry_stage, 300, 0
 		)
-		cls.app_later = cls._application(cls.profile_b, None, "In Transition", cls.later_stage, 200, 0)
-		cls.app_private = cls._application(cls.profile_b, None, "Active", None, 9999, 0)
+		cls.app_later = cls._application(cls.profile_b, None, "In Review", cls.later_stage, 200, 0)
+		cls.app_private = cls._application(cls.profile_b, None, "Draft", None, 9999, 0)
 
 		cls._insert(
 			{
@@ -154,7 +165,7 @@ class TestDashboardApi(unittest.TestCase):
 				"loan_product_name": f"Dash Product {cls.suffix}",
 				"first_name": cls.pii_first_name,
 				"phone_number": cls.pii_phone,
-				"status": "Active",
+				"status": "Draft",
 			}
 		)
 		# Straight to the target state: the workflow is not under test here.
@@ -265,13 +276,13 @@ class TestDashboardApi(unittest.TestCase):
 
 	def test_charts_move_only_when_the_snapshot_is_refreshed(self):
 		first = self._chart("a2cKpis")[0]["applications_total"]
-		frappe.db.set_value("A2C Loan Application", self.app_private, "status", "In Transition")
+		frappe.db.set_value("A2C Loan Application", self.app_private, "status", "In Review")
 		try:
 			self.assertEqual(self._chart("a2cKpis")[0]["applications_total"], first)
 			dashboard_rollup.refresh()
 			self.assertEqual(self._chart("a2cKpis")[0]["applications_total"], first + 1)
 		finally:
-			frappe.db.set_value("A2C Loan Application", self.app_private, "status", "Active")
+			frappe.db.set_value("A2C Loan Application", self.app_private, "status", "Draft")
 			dashboard_rollup.refresh()
 
 	def test_response_reports_the_snapshot_time(self):
@@ -377,5 +388,4 @@ class TestDashboardApi(unittest.TestCase):
 			self.assertEqual(kind(f"/api/v1/charts/{chart_id}"), middleware.AUTH_PUBLIC)
 		self.assertEqual(kind("/api/v1/webhooks/leads"), middleware.AUTH_API_KEY)
 		self.assertEqual(kind("/api/v1/webhooks/consent-data"), middleware.AUTH_API_KEY)
-		self.assertEqual(kind("/api/method/oan_a2c.api.v1.webhooks.lead_inbound"), middleware.AUTH_API_KEY)
 		self.assertEqual(kind("/api/v1/me/profile"), middleware.AUTH_JWT)

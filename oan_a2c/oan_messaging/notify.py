@@ -24,7 +24,6 @@ from oan_messaging_service.api import queue_sms
 from .events import event_for_transition, visit_deadline
 
 DEFAULT_VISIT_TIME = "09:00:00"
-CLOSED_STATUSES = ("Completed", "Rejected")
 
 
 def _queue(
@@ -97,11 +96,13 @@ def notify_status_change(
 ) -> str | None:
 	"""Queue the farmer event for a status or stage change, if it has one.
 
-	A stage move on an application that is already closed (Completed or Rejected) is not
-	news to the farmer, except a bank recording the payout afterwards.
+	A stage move on an application that is already decided (a terminal workflow state) is
+	not news to the farmer, except a bank recording the payout afterwards.
 	"""
+	from oan_a2c.a2c_marketplace.loan_workflow import terminal_states
+
 	event = event_for_transition(new_status, stage_label)
-	if new_status in CLOSED_STATUSES and not status_changed and event != "loan_disbursed":
+	if new_status in terminal_states() and not status_changed and event != "loan_disbursed":
 		return None
 	return notify_application(doc, event)
 
@@ -123,7 +124,9 @@ def notify_visit(schedule: Any, event: str) -> str | None:
 	if deadline is None:
 		return None
 	local = start.astimezone(tz)
-	place = (schedule.get("meeting_location") or schedule.get("kebele") or "the agreed place").strip()
+	area = schedule.get("administrative_area")
+	area_name = frappe.db.get_value("A2C Administrative Area", area, "area_name") if area else None
+	place = (schedule.get("meeting_location") or area_name or "the agreed place").strip()
 	lead = schedule.get("lead")
 	phone = frappe.db.get_value("A2C Lead", lead, "phone_number") if lead else None
 	fields = {

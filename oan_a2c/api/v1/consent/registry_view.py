@@ -1,6 +1,6 @@
 """Turn the stored composite farmer-profile message into a generic display view.
 
-The message (see bene360.py for its shape) is kept as it arrived in `farmer_data_json` /
+The message (see bene360.py for its shape) is kept as it arrived in the consent request's
 `raw_consent_data`. This module walks it without knowing any scope or field name, so a
 scope the Aggregation Layer starts returning shows up on every screen with no code change:
 

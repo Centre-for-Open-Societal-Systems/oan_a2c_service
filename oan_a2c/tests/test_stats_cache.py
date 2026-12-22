@@ -2,13 +2,12 @@ import unittest
 
 import frappe
 
+from oan_a2c.a2c_marketplace.loan_workflow import draft_state, loan_states, pending_states
 from oan_a2c.a2c_marketplace.stats_cache import (
 	_COUNTERS,
-	_EXCLUDED_APPLICATION_STATUSES,
 	_EXCLUDED_PRODUCT_STATUSES,
 	_MAP_COUNTERS,
 	_NON_ADDITIVE_COUNTERS,
-	_PENDING_APPLICATION_STATUS,
 	_SCALAR_COUNTERS,
 	_compute_from_db,
 	compute_and_set,
@@ -292,8 +291,8 @@ class TestActiveExclusion(_BankFixtureMixin, unittest.TestCase):
 	def setUpClass(cls):
 		frappe.set_user("Administrator")
 		cls._make_bank("Active Exclusion", "+251911000005")
-		cls.visible_app = cls._make_application("In Transition")
-		cls.farmer_private_app = cls._make_application("Active")
+		cls.visible_app = cls._make_application("In Review")
+		cls.farmer_private_app = cls._make_application("Draft")
 		frappe.db.commit()
 
 	@classmethod
@@ -309,32 +308,32 @@ class TestActiveExclusion(_BankFixtureMixin, unittest.TestCase):
 		frappe.cache().delete_keys(f"dashboard_stats:{self.bank_name}:*")
 
 	def test_active_applications_are_excluded_from_db_computation(self):
-		"""`Active` never reaches a bank counter."""
+		"""`Draft` never reaches a bank counter."""
 		stats = _compute_from_db(self.bank_name)
 
-		# Two applications exist on this bank; only the non-Active one counts.
+		# Two applications exist on this bank; only the non-Draft one counts.
 		self.assertEqual(frappe.db.count("A2C Loan Application", {"bank": self.bank_name}), 2)
 		self.assertEqual(stats["total_applications"], 1)
-		self.assertNotIn("Active", stats["stage_counts"])
+		self.assertNotIn("Draft", stats["stage_counts"])
 
 	def test_submitting_moves_an_application_into_the_counters(self):
-		"""Leaving `Active` is when an application first becomes countable."""
+		"""Leaving `Draft` is when an application first becomes countable."""
 		compute_and_set(self.bank_name)  # warm the cache so incr/decr apply
 		self.assertEqual(get_stats_for_bank(self.bank_name)["total_applications"], 1)
 
 		self.farmer_private_app.reload()
-		self.farmer_private_app.status = "In Transition"
+		self.farmer_private_app.status = "In Review"
 		self.farmer_private_app.save(ignore_permissions=True)
 
 		warm = get_stats_for_bank(self.bank_name)
 		self.assertEqual(warm["total_applications"], 2)
-		self.assertEqual(warm["stage_counts"], {"In Transition": 2})
+		self.assertEqual(warm["stage_counts"], {"In Review": 2})
 
 		# The incremental hooks must agree with a cold recompute, or the hourly
 		# reconcile would silently correct a number the user already acted on.
 		self.assertEqual(warm, _compute_from_db(self.bank_name))
 
-		self.farmer_private_app.status = "Active"
+		self.farmer_private_app.status = "Draft"
 		self.farmer_private_app.save(ignore_permissions=True)
 
 		reverted = get_stats_for_bank(self.bank_name)
@@ -357,12 +356,18 @@ class TestStatusLiteralDrift(unittest.TestCase):
 		self.assertIsNotNone(field, f"{doctype}.{fieldname} does not exist")
 		return {opt.strip() for opt in (field.options or "").split("\n") if opt.strip()}
 
+	def _workflow_states(self, doctype: str) -> set[str]:
+		wf_name = frappe.db.get_value("Workflow", {"document_type": doctype, "is_active": 1}, "name")
+		self.assertIsNotNone(wf_name, f"No active Workflow found for {doctype}")
+		return set(frappe.get_all("Workflow Document State", filters={"parent": wf_name}, pluck="state"))
+
 	def test_excluded_application_statuses_exist(self):
-		valid = self._select_options("A2C Loan Application", "status")
+		valid = self._workflow_states("A2C Loan Application")
+		excluded = {draft_state()}
 		self.assertTrue(
-			_EXCLUDED_APPLICATION_STATUSES <= valid,
-			f"stats_cache filters on {_EXCLUDED_APPLICATION_STATUSES - valid}, "
-			f"which A2C Loan Application.status cannot hold (options: {sorted(valid)})",
+			excluded <= valid,
+			f"stats_cache filters on {excluded - valid}, "
+			f"which A2C Loan Application Workflow cannot hold (states: {sorted(valid)})",
 		)
 
 	def test_product_status_literals_exist(self):
@@ -381,40 +386,36 @@ class TestStatusLiteralDrift(unittest.TestCase):
 		)
 
 	def test_archetype_states_match_the_doctype(self):
-		"""ARCHETYPE_STATES is what every dashboard buckets loans by.
+		"""loan_states() is what every dashboard buckets loans by.
 
 		If it drifts from the Select options, `by_status` grows a bucket nothing
 		can land in (reads 0 forever) or silently drops a real one from the
 		breakdown while `total` still counts it.
 		"""
-		from oan_a2c.a2c_marketplace.stages import ARCHETYPE_STATES
-
-		valid = self._select_options("A2C Loan Application", "status")
+		states = loan_states()
+		valid = self._workflow_states("A2C Loan Application")
 		self.assertEqual(
-			set(ARCHETYPE_STATES),
+			set(states),
 			valid,
-			f"ARCHETYPE_STATES {sorted(ARCHETYPE_STATES)} != "
-			f"A2C Loan Application.status options {sorted(valid)}",
+			f"loan_states() {sorted(states)} != A2C Loan Application Workflow states {sorted(valid)}",
 		)
 
 	def test_lead_summary_covers_every_lead_status(self):
-		"""get_lead_summary both filters and totals on this list.
+		"""get_lead_summary both filters and totals on lead_statuses().
 
 		A status missing from it is excluded from `total` as well as from
 		`by_status`, so the dashboard undercounts rather than merely omitting a
 		bucket -- and nothing on screen shows that leads are missing.
 		"""
-		import inspect
+		from oan_a2c.a2c_marketplace.lead_status import lead_statuses
 
-		from oan_a2c.api.v1.leads import get_lead_summary
-
-		source = inspect.getsource(get_lead_summary)
-		valid = self._select_options("A2C Lead", "status")
-		missing = sorted(status for status in valid if f'"{status}"' not in source)
+		statuses = lead_statuses()
+		valid = self._workflow_states("A2C Lead")
+		missing = sorted(status for status in valid if status not in statuses)
 		self.assertEqual(
 			missing,
 			[],
-			f"A2C Lead statuses {missing} are never counted by get_lead_summary, "
+			f"A2C Lead statuses {missing} are missing from lead_statuses(), "
 			f"so they are absent from both by_status and total",
 		)
 
@@ -552,8 +553,8 @@ class TestApplicantAndPendingCounters(unittest.TestCase):
 
 	def test_deleting_one_of_two_keeps_the_applicant(self):
 		"""A farmer stays an applicant while any countable application survives."""
-		first = self._app(self.profiles[0], "In Transition")
-		self._app(self.profiles[0], "In Transition")
+		first = self._app(self.profiles[0], "In Review")
+		self._app(self.profiles[0], "In Review")
 		compute_and_set(self.bank_name)
 
 		frappe.delete_doc("A2C Loan Application", first.name, force=True)
@@ -566,20 +567,20 @@ class TestApplicantAndPendingCounters(unittest.TestCase):
 
 	def test_pending_tracks_the_in_transition_archetype(self):
 		"""Pending counts the bank's pipeline, whatever the bank names its stages."""
-		self._app(self.profiles[0], "In Transition")
-		self._app(self.profiles[1], "Completed")
+		self._app(self.profiles[0], "In Review")
+		self._app(self.profiles[1], "Disbursed")
 
 		stats = _compute_from_db(self.bank_name)
 		self.assertEqual(stats["total_applications"], 2)
 		self.assertEqual(stats["pending_applications"], 1)
 
 	def test_completing_an_application_clears_it_from_pending(self):
-		doc = self._app(self.profiles[0], "In Transition")
+		doc = self._app(self.profiles[0], "In Review")
 		compute_and_set(self.bank_name)
 		self.assertEqual(get_stats_for_bank(self.bank_name)["pending_applications"], 1)
 
 		doc.reload()
-		doc.status = "Completed"
+		doc.status = "Disbursed"
 		doc.save(ignore_permissions=True)
 
 		warm = get_stats_for_bank(self.bank_name)
@@ -588,13 +589,13 @@ class TestApplicantAndPendingCounters(unittest.TestCase):
 		self.assertEqual(warm, _compute_from_db(self.bank_name))
 
 	def test_pending_status_literal_exists(self):
-		"""The archetype the pending counter filters on must be a real option."""
-		options = {
-			opt.strip()
-			for opt in (frappe.get_meta("A2C Loan Application").get_field("status").options or "").split("\n")
-			if opt.strip()
-		}
-		self.assertIn(_PENDING_APPLICATION_STATUS, options)
+		"""The archetypes the pending counter filters on must be real workflow states."""
+		wf_name = frappe.db.get_value(
+			"Workflow", {"document_type": "A2C Loan Application", "is_active": 1}, "name"
+		)
+		self.assertIsNotNone(wf_name)
+		states = set(frappe.get_all("Workflow Document State", filters={"parent": wf_name}, pluck="state"))
+		self.assertTrue(set(pending_states()) <= states)
 
 
 class TestCrossBankApplicantCount(unittest.TestCase):

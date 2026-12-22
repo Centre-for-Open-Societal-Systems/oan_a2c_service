@@ -447,7 +447,11 @@ class TestInviteTeamMember(unittest.TestCase):
 
 		self._assert_refused_as_in_use(res, self.other_bank_admin)
 		self.assertEqual(
-			frappe.get_all("User Permission", filters={"user": self.other_bank_admin}, pluck="for_value"),
+			frappe.get_all(
+				"User Permission",
+				filters={"user": self.other_bank_admin, "allow": "A2C Participating Bank"},
+				pluck="for_value",
+			),
 			[self.other_bank],
 		)
 
@@ -468,7 +472,11 @@ class TestInviteTeamMember(unittest.TestCase):
 		)
 
 		self._assert_refused_as_in_use(res, self.unlinked_admin)
-		self.assertFalse(frappe.db.exists("User Permission", {"user": self.unlinked_admin}))
+		self.assertFalse(
+			frappe.db.exists(
+				"User Permission", {"user": self.unlinked_admin, "allow": "A2C Participating Bank"}
+			)
+		)
 
 	def test_reinviting_a_member_of_this_bank_is_not_an_error(self):
 		invitee = self._invitee("rejoin")

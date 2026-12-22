@@ -234,7 +234,7 @@ If you must expose a permanent URL, commit to a **hostname you control** (`https
 
 **Correct today**
 
-- Private files (`A2C Loan Application` attachments, bank KYC PDFs, consent receipts, farmer certification photos) are stored with `is_private=1` and reachable only through permission-checked endpoints — `download_supporting_document` and `download_kyc_document`.
+- Private files (`A2C Loan Application` attachments, bank KYC PDFs, consent receipts) are stored with `is_private=1` and reachable only through permission-checked endpoints — `download_supporting_document` and `download_kyc_document`.
 - Those two endpoints are the _only_ places the application reads file bytes. That single seam is what makes a future storage migration a small change rather than a sweep.
 - Public image upload (`POST /v1/images`) stores an opaque 32-character key, so public assets are no longer enumerable.
 - Upload validation checks magic bytes and constrains extensions, so the stored-XSS vector is closed on that path.

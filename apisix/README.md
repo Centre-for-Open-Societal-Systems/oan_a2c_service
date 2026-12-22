@@ -42,6 +42,7 @@ environment:
 | ---------------------------------- | ------------------------------------------------------------------------------------------- |
 | `A2C_FRAPPE_SERVICE_AUTHORIZATION` | `token <api_key>:<api_secret>` of the login-disabled Frappe service user for partner routes |
 | `A2C_OPENG2P_CONSENT_WEBHOOK_KEY`  | Partner API key                                                                             |
+| `A2C_BANK_LOAN_STATUS_WEBHOOK_KEY` | Bank loan status webhook API key                                                            |
 | `OAN_IVR_VENDOR_KEY`               | Telco IVR vendor API key, shared with grievance                                             |
 | `A2C_OAN_DASHBOARDS_KEY`           | OAN dashboards API key                                                                      |
 

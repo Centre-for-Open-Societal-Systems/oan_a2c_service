@@ -9,7 +9,6 @@ from oan_auth_service.api.v1.notifications import notify_users
 from pydantic import ValidationError
 
 from oan_a2c.a2c_marketplace.doctype_schemas import SingleProductSchema
-from oan_a2c.a2c_marketplace.lookups import refresh_product_lookups
 from oan_a2c.a2c_marketplace.permissions import get_bank_members
 from oan_a2c.api.utils import FieldValidationError
 
@@ -138,8 +137,6 @@ class A2CLoanProduct(Document):
 				self.slug = candidate_slug
 
 	def on_update(self):
-		refresh_product_lookups(self)
-
 		before = self.get_doc_before_save()
 		if before:
 			status_changed = before.status != self.status

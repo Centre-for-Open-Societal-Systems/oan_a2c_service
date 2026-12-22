@@ -3,7 +3,7 @@ import unittest
 import frappe
 
 from oan_a2c.a2c_marketplace.roles import FARMER_ROLE
-from oan_a2c.api.auth import access_token_claims, on_user_profile
+from oan_a2c.api.auth import on_user_profile
 from oan_a2c.tests.request_context import RequestContextMixin
 
 
@@ -31,25 +31,15 @@ class TestUserProfileHook(RequestContextMixin, unittest.TestCase):
 			frappe.delete_doc("User", "profile_hook_farmer@oan.test", ignore_permissions=True, force=True)
 		super().tearDown()
 
-	def test_farmer_profile_has_user_type_and_no_bank(self):
+	def test_farmer_profile_has_permissions_and_no_bank_or_user_type(self):
 		user_doc = self._make_farmer_user()
 
 		namespace, data = on_user_profile(user_doc, [FARMER_ROLE])
 
 		self.assertEqual(namespace, "a2c")
-		self.assertEqual(data["user_type"], "farmer")
+		self.assertIsInstance(data["permissions"], list)
+		self.assertNotIn("user_type", data)
 		self.assertNotIn("bank_id", data)
 
 	def test_hook_is_registered(self):
 		self.assertIn("oan_a2c.api.auth.on_user_profile", frappe.get_hooks("on_user_profile"))
-
-	def test_access_token_carries_user_type(self):
-		import jwt
-
-		from oan_a2c.tests.request_context import sign_access_token
-
-		user_doc = self._make_farmer_user()
-		token = sign_access_token(user_doc.name, [FARMER_ROLE])
-
-		self.assertEqual(jwt.decode(token, options={"verify_signature": False})["user_type"], "farmer")
-		self.assertEqual(access_token_claims(user_doc.name, [FARMER_ROLE]), {"user_type": "farmer"})

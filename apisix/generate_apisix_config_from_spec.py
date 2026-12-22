@@ -245,6 +245,7 @@ TIER_OVERRIDES = {
 	("DELETE", "/v1/notifications/{notification_id}"): "authenticated-core",
 	# Domain 10: Inbound Webhooks
 	("POST", "/v1/webhooks/leads"): "webhooks-inbound",
+	("POST", "/v1/webhooks/loan-applications/status"): "webhooks-inbound",
 	# Programme Dashboards (public)
 	("GET", "/v1/charts/{chart_id}"): "public-dashboards",
 }
@@ -256,7 +257,10 @@ KEY_AUTH_SCHEMES = {"PartnerApiKeyAuth": "partner-key"}
 # Keys are secret references resolved by APISIX from its own
 # environment, never literals in this repo. In Kubernetes each key comes from the
 # Secret named after the consumer instead (see gateway_apisix.to_crd_consumer).
-PARTNER_CONSUMERS = {"a2c-openg2p-consent-webhook": "A2C_OPENG2P_CONSENT_WEBHOOK_KEY"}
+PARTNER_CONSUMERS = {
+	"a2c-openg2p-consent-webhook": "A2C_OPENG2P_CONSENT_WEBHOOK_KEY",
+	"a2c-bank-loan-status-webhook": "A2C_BANK_LOAN_STATUS_WEBHOOK_KEY",
+}
 # The telco IVR vendor also calls grievance with the same key, so its consumer is shared
 # (gateway_apisix.SHARED_CONSUMERS) and not created by this app's chart.
 PARTNER_SHARED_CONSUMERS = [gw.IVR_VENDOR_CONSUMER]
@@ -266,6 +270,7 @@ PARTNER_SHARED_CONSUMERS = [gw.IVR_VENDOR_CONSUMER]
 PARTNER_ENDPOINTS = {
 	"/v1/webhooks/consent-data": "a2c-openg2p-consent-webhook",
 	"/v1/webhooks/leads": gw.IVR_VENDOR_CONSUMER,
+	"/v1/webhooks/loan-applications/status": "a2c-bank-loan-status-webhook",
 }
 
 # Partner routes reach Frappe as a dedicated, login-disabled service user: the gateway

@@ -73,10 +73,11 @@
    "in_standard_filter": 1
   },
   {
+   "description": "Mirrors the A2C Lead Workflow state, which has one Loan <state> per loan workflow state.",
    "fieldname": "status",
-   "fieldtype": "Select",
+   "fieldtype": "Link",
    "label": "Lead Status",
-   "options": "Active\nVerified\nProcessed\nGranted\nRejected\nDormant",
+   "options": "Workflow State",
    "default": "Active",
    "reqd": 1,
    "in_list_view": 1,
@@ -133,7 +134,7 @@
  "index_web_pages_for_search": 0,
  "is_submittable": 0,
  "links": [],
- "modified": "2026-05-19 00:00:00.000000",
+ "modified": "2026-12-19 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "OpenAgriNet Access to Credit",
  "name": "A2C Lead",
@@ -149,6 +150,42 @@
    "read": 1,
    "report": 0,
    "role": "A2C Development Agent",
+   "share": 0,
+   "write": 0
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 0,
+   "role": "A2C Bank Agent",
+   "share": 0,
+   "write": 0
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 0,
+   "role": "A2C Bank Helpdesk",
+   "share": 0,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 0,
+   "role": "A2C ATI Helpdesk",
    "share": 0,
    "write": 1
   },
@@ -175,6 +212,18 @@
    "role": "A2C Administrator",
    "share": 1,
    "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 0,
+   "role": "A2C Bank Admin",
+   "share": 0,
+   "write": 0
   }
  ],
  "sort_field": "modified",

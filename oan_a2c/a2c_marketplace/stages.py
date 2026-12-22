@@ -2,23 +2,19 @@ import frappe
 from frappe import _
 from oan_auth_service.api.utils import parse_multi_value
 
-# The archetype states, in lifecycle order. Platform constants: a bank names the
-# stages *inside* `In Transition`, it never renames these. Anything reporting on
-# loan state should bucket by these rather than by a stage label, which is
-# tenant-defined free text and differs between banks.
-#
-# `Rejected` is a first-class archetype, deliberately separate from `Completed`:
-# the workflow carries In Transition -> Rejected transitions for both Bank Agent
-# and Bank Admin, and the legacy-status backfill maps a declined loan to
-# `Rejected` rather than folding it into `Completed`. Keep them apart -- a
-# disbursed loan and a declined one are not the same outcome, and collapsing them
-# is one-way: nothing downstream can recover the distinction afterwards.
-#
-# `Cancelled` has no transition into it yet; the state exists so the vocabulary is
-# complete, but nothing can currently reach it.
-ARCHETYPE_STATES = ("Active", "In Transition", "Completed", "Rejected", "Cancelled")
-TERMINAL_ARCHETYPES = ("Completed", "Rejected", "Cancelled")
-SUCCESSFUL_ARCHETYPES = ("Completed",)
+from oan_a2c.a2c_marketplace.loan_workflow import (
+	draft_state,
+	entry_state,
+	loan_states,
+	successful_states,
+	terminal_states,
+)
+
+# A bank names the stages *inside* the loan workflow's states: each stage is tied to one
+# state after the draft (its `archetype_state`), and a state may hold several stages. The
+# states come from the A2C Loan Application Workflow (loan_workflow.py), so reporting that
+# must agree across banks buckets by state, never by a stage label, which is
+# tenant-defined free text.
 
 _STAGE_MAP_CACHE_KEY = "a2c_stage_map"
 # Belt-and-braces against a missed invalidation. on_update/on_trash clear the key
@@ -73,22 +69,6 @@ def invalidate_stage_map_cache(bank: str | None = None) -> None:
 		cache.delete_keys(_STAGE_MAP_CACHE_KEY)
 
 
-def _entry_stage_label(stage_map: dict | None) -> str | None:
-	"""The label of the bank's first `In Transition` stage, or None if it has none.
-
-	The read-path twin of get_initial_pipeline_stage, which picks the same stage by
-	the same ordering off a fresh query -- stage_map is already sorted by
-	`sequence asc, creation asc`, so iteration order matches. Keep the two in step.
-
-	No invented default: a bank with no In Transition stage has no name for this and
-	saying "Submitted" would just be guessing that it kept the seeded pipeline.
-	"""
-	for stage in (stage_map or {}).values():
-		if stage.get("archetype_state") == "In Transition" and stage.get("label"):
-			return stage["label"]
-	return None
-
-
 def _row_field(row, fieldname: str):
 	"""Reads `fieldname` off a dict row or a Document alike."""
 	if isinstance(row, dict):
@@ -97,7 +77,7 @@ def _row_field(row, fieldname: str):
 
 
 def status_payload(row, stage_map: dict | None = None) -> dict:
-	"""The consumer-facing status block. Never contains an archetype name.
+	"""The consumer-facing status block: the bank's stage label, else the workflow state.
 
 	{"status", "stage_id", "sequence", "is_terminal", "is_successful"}
 	"""
@@ -106,9 +86,10 @@ def status_payload(row, stage_map: dict | None = None) -> dict:
 	stage_id = _row_field(row, "stage_id")
 	bank = _row_field(row, "bank")
 
-	if raw_status == "Active":
+	draft = draft_state()
+	if raw_status == draft:
 		return {
-			"status": "Active",
+			"status": draft,
 			"stage_id": None,
 			"sequence": None,
 			"is_terminal": False,
@@ -124,30 +105,11 @@ def status_payload(row, stage_map: dict | None = None) -> dict:
 		resolved_label = stage_map[stage_id].get("label")
 		sequence = stage_map[stage_id].get("sequence")
 
-	status = resolved_label or stage_label or raw_status
-	if status == "In Transition":
-		# A row that reached In Transition without a stage stamped on it -- legacy
-		# data from before the pipeline existed; submit_application sets both fields
-		# now. Name it after the bank's entry stage so no consumer ever sees the
-		# archetype, but leave `sequence` null: the row is not actually parked on
-		# that stage, and reporting its position would be a lie the client can't
-		# distinguish from a real one.
-		#
-		# Entry stage means lowest-sequence *In Transition* stage, not lowest overall
-		# -- `sequence` defaults to 1 and isn't required, so a Completed or Rejected
-		# stage can sort first and would otherwise label a freshly submitted loan
-		# "Disbursed".
-		#
-		# Temporary fallback for older legacy/test records where the bank has no In Transition
-		# stage configured so status is never null; will be removed later.
-		status = _entry_stage_label(stage_map) or "Submitted"
+	# A row with no stage (or a bank with none for its state) is named by its state.
+	status = resolved_label or stage_label or raw_status or draft
 
-	# Fallback for older legacy records where status is null; will be removed later.
-	if not status:
-		status = "Active"
-
-	is_terminal = raw_status in TERMINAL_ARCHETYPES
-	is_successful = raw_status in SUCCESSFUL_ARCHETYPES
+	is_terminal = raw_status in terminal_states()
+	is_successful = raw_status in successful_states()
 
 	return {
 		"status": status,
@@ -171,7 +133,7 @@ def build_status_payloads(rows: list) -> list:
 	for r in rows:
 		payload = status_payload(r, stage_maps.get(_row_field(r, "bank")))
 		# frappe.get_list rows are _dict. Anything else would silently keep its raw
-		# archetype status, which is exactly what this function exists to prevent.
+		# status instead of the bank's stage label.
 		if not isinstance(r, dict):
 			frappe.throw(_("build_status_payloads expects dict rows, got {0}").format(type(r).__name__))
 		r.update(payload)
@@ -181,13 +143,13 @@ def build_status_payloads(rows: list) -> list:
 
 def resolve_status_filter(value, user: str | None = None) -> dict:
 	"""Turn a multi-value filter of stage labels / stage_ids / external_codes
-	(plus the literal 'Active') into a `filters` dict for frappe.get_list.
+	(plus the draft state's name) into a `filters` dict for frappe.get_list.
 
-	Every branch resolves to plain AND filters -- `Active` and pipeline stages are
+	Every branch resolves to plain AND filters -- the draft and pipeline stages are
 	mutually exclusive (they live on different columns and are rejected together
 	above), so nothing here ever needs or_filters.
 	"""
-	from oan_a2c.a2c_marketplace.permissions import get_user_bank, is_bank_unbound, is_farmer
+	from oan_a2c.a2c_marketplace.permissions import get_user_bank
 
 	if not user:
 		user = frappe.session.user
@@ -198,10 +160,9 @@ def resolve_status_filter(value, user: str | None = None) -> dict:
 
 	# Check for bank scoping
 	stage_filters = {}
-	if not is_bank_unbound(user) and not is_farmer(user):
-		user_bank = get_user_bank(user)
-		if user_bank:
-			stage_filters["bank"] = user_bank
+	user_bank = get_user_bank(user)
+	if user_bank:
+		stage_filters["bank"] = user_bank
 
 	all_stages = frappe.get_all(  # bank-scope-exempt: filter resolution lookup across stages
 		"A2C Loan Status Stage",
@@ -223,14 +184,15 @@ def resolve_status_filter(value, user: str | None = None) -> dict:
 			val_to_ids.setdefault(s.external_code, set()).add(s.stage_id)
 			valid_names.add(s.external_code)
 
-	valid_names.add("Active")
+	draft = draft_state()
+	valid_names.add(draft)
 
-	has_active = False
+	has_draft = False
 	matched_stage_ids: set[str] = set()
 
 	for token in tokens:
-		if token == "Active":
-			has_active = True
+		if token == draft:
+			has_draft = True
 		elif token in val_to_ids:
 			matched_stage_ids.update(val_to_ids[token])
 		else:
@@ -240,14 +202,16 @@ def resolve_status_filter(value, user: str | None = None) -> dict:
 				frappe.ValidationError,
 			)
 
-	if has_active and matched_stage_ids:
+	if has_draft and matched_stage_ids:
 		frappe.throw(
-			_("Filtering by both 'Active' and bank pipeline stages simultaneously is not supported."),
+			_("Filtering by both '{0}' and bank pipeline stages simultaneously is not supported.").format(
+				draft
+			),
 			frappe.ValidationError,
 		)
 
-	if has_active:
-		return {"status": "Active"}
+	if has_draft:
+		return {"status": draft}
 
 	if matched_stage_ids:
 		return {"stage_id": ["in", sorted(matched_stage_ids)]}
@@ -257,21 +221,34 @@ def resolve_status_filter(value, user: str | None = None) -> dict:
 
 def resolve_bank_stage(bank, status_or_stage):
 	"""
-	Given a string that might be an archetype state or a bank stage (by id, external code, or label),
-	return a dict with 'archetype_state' and 'stage_id' (if resolved to a specific stage).
-	"""
-	# Direct match for archetype states
-	if status_or_stage in ARCHETYPE_STATES:
-		return {"archetype_state": status_or_stage, "stage_id": None, "stage_label": status_or_stage}
+	Given a string that is a loan workflow state or a bank stage (by id, external code, or label),
+	return a dict with 'archetype_state' (the workflow state) and 'stage_id' / 'stage_label'.
 
-	# Otherwise try to match a bank stage
-	stage = frappe.get_all(  # bank-scope-exempt: bank explicitly filtered
-		"A2C Loan Status Stage",
-		filters={"bank": bank},
-		or_filters={"stage_id": status_or_stage, "external_code": status_or_stage, "label": status_or_stage},
-		fields=["stage_id", "label", "archetype_state"],
-		limit=1,
-	)
+	A state resolves to the bank's first stage tied to it, or to the bare state when the
+	bank has none.
+	"""
+	if status_or_stage in loan_states():
+		stage = frappe.get_all(  # bank-scope-exempt: bank explicitly filtered
+			"A2C Loan Status Stage",
+			filters={"bank": bank, "archetype_state": status_or_stage},
+			fields=["stage_id", "label", "archetype_state"],
+			order_by="sequence asc, creation asc",
+			limit=1,
+		)
+		if not stage:
+			return {"archetype_state": status_or_stage, "stage_id": None, "stage_label": status_or_stage}
+	else:
+		stage = frappe.get_all(  # bank-scope-exempt: bank explicitly filtered
+			"A2C Loan Status Stage",
+			filters={"bank": bank},
+			or_filters={
+				"stage_id": status_or_stage,
+				"external_code": status_or_stage,
+				"label": status_or_stage,
+			},
+			fields=["stage_id", "label", "archetype_state"],
+			limit=1,
+		)
 
 	if stage:
 		return {
@@ -287,10 +264,10 @@ def resolve_bank_stage(bank, status_or_stage):
 
 
 def get_initial_pipeline_stage(bank):
-	"""Returns the first stage for 'In Transition' for the given bank, or None."""
+	"""Returns the bank's first stage of the state a submitted draft enters, or None."""
 	stage = frappe.get_all(  # bank-scope-exempt: bank explicitly filtered
 		"A2C Loan Status Stage",
-		filters={"bank": bank, "archetype_state": "In Transition"},
+		filters={"bank": bank, "archetype_state": entry_state()},
 		fields=["stage_id", "label", "archetype_state"],
 		order_by="sequence asc, creation asc",
 		limit=1,
@@ -310,25 +287,15 @@ def get_visible_stages(user: str | None = None) -> list[dict]:
 	sequence` is nondeterministic on MariaDB and an outright error on MySQL, because
 	`sequence` isn't in the projection.
 	"""
-	from oan_a2c.a2c_marketplace.permissions import (
-		get_user_bank,
-		is_bank_unbound,
-		is_farmer,
-	)
+	from oan_a2c.a2c_marketplace.permissions import get_user_bank
 
 	if not user:
 		user = frappe.session.user
 
 	fields = ["label", "stage_id", "sequence", "archetype_state"]
-	filters = None
-
-	if is_bank_unbound(user) or is_farmer(user):
-		filters = None
-	else:
-		user_bank = get_user_bank(user)
-		if not user_bank:
-			return []
-		filters = {"bank": user_bank}
+	# A bank user sees their bank's stages; everyone with no bank sees all.
+	user_bank = get_user_bank(user)
+	filters = {"bank": user_bank} if user_bank else None
 
 	stages = frappe.get_all(  # bank-scope-exempt: scoped by the branch above
 		"A2C Loan Status Stage",

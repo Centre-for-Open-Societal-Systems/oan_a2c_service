@@ -3275,7 +3275,7 @@ paths:
               $ref: '#/components/schemas/CreateLoanApplicationRequest'
     get:
       summary: List loan applications
-      description: Each row's `fayda_id` and `id_number` are masked (`••••••••1234`) for a Development
+      description: Each row's `fayda_id` is masked (`••••••••1234`) for a Development
         Agent; bank users get the full value.
       tags:
       - Loan Underwriting
@@ -4861,6 +4861,48 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/LeadInboundRequest'
+  /v1/webhooks/loan-applications/status:
+    post:
+      summary: Receive loan application status updates
+      tags:
+      - Inbound Webhooks
+      operationId: post_v1_webhooks_loan-applications_status
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/StandardSuccessResponse'
+                - type: object
+                  properties:
+                    data:
+                      oneOf:
+                      - $ref: '#/components/schemas/LoanStatusUpdateResult'
+                      - type: array
+                        items:
+                          $ref: '#/components/schemas/LoanStatusUpdateResult'
+        '400':
+          $ref: '#/components/responses/400ValidationError'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '429':
+          $ref: '#/components/responses/429RateLimited'
+        '500':
+          $ref: '#/components/responses/500InternalError'
+      security:
+      - PartnerApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoanStatusUpdateRequest'
   /v1/charts/{chart_id}:
     get:
       summary: Get aggregate data for a dashboard chart
@@ -7980,6 +8022,102 @@ components:
       required:
       - message
       - lead_id
+    LoanStatusDetails:
+      type: object
+      properties:
+        amount:
+          type: number
+          exclusiveMinimum: 0
+        tenure:
+          type: integer
+          nullable: true
+          minimum: 1
+          description: In months.
+        interest:
+          type: number
+          nullable: true
+          minimum: 0
+          maximum: 100
+          description: Yearly rate, in percent.
+        purpose:
+          type: string
+          nullable: true
+          maxLength: 1000
+      required:
+      - amount
+    LoanStatusUpdate:
+      type: object
+      properties:
+        loan_application_id:
+          type: string
+          minLength: 1
+          maxLength: 140
+          description: The bank's own id.
+        farmer_id:
+          type: string
+          minLength: 1
+          maxLength: 140
+        lead_id:
+          type: string
+          nullable: true
+          maxLength: 140
+          description: Defaults to the farmer's latest lead, found by farmer_id.
+        bank:
+          type: string
+          nullable: true
+          maxLength: 140
+          description: Defaults to the caller's bank.
+        loan_details:
+          $ref: '#/components/schemas/LoanStatusDetails'
+        status:
+          type: string
+          minLength: 1
+          maxLength: 140
+          description: A loan workflow state, as a code or by name, or one of the bank's stages by id,
+            external code or label.
+      required:
+      - loan_application_id
+      - farmer_id
+      - loan_details
+      - status
+    LoanStatusUpdateRequest:
+      oneOf:
+      - $ref: '#/components/schemas/LoanStatusUpdate'
+      - type: object
+        properties:
+          applications:
+            type: array
+            minItems: 1
+            maxItems: 100
+            items:
+              $ref: '#/components/schemas/LoanStatusUpdate'
+        required:
+        - applications
+    LoanStatusUpdateResult:
+      type: object
+      properties:
+        status:
+          type: string
+        outcome:
+          type: string
+        external_id:
+          type: string
+        loan_application:
+          type: string
+        lead_id:
+          type: string
+          nullable: true
+        application_status:
+          type: string
+        lead_status:
+          type: string
+          nullable: true
+        lead_status_updated:
+          type: boolean
+        message:
+          type: string
+      required:
+      - external_id
     ConsentReasonListData:
       type: object
       properties:

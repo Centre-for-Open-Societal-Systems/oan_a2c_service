@@ -246,7 +246,7 @@ Fetches current identity, active platform roles, and associated bank context.
     "roles": ["A2C Bank Admin"],
     "profiles": {
       "a2c": {
-        "user_type": "bank_admin",
+        "permissions": ["A2C Loan Product:read"],
         "bank": "Example Bank",
         "bank_id": "A2C-BANK-0001",
         "bank_code": "BNK001",
@@ -1593,7 +1593,7 @@ Fetches a paginated list of loan applications scoped to the caller's bank.
 
 **GET** `/v1/loan-applications/{id}/full-profile`
 
-Returns the complete underwriting record for one application: applicant identity, household composition, landholding, soil and moisture characteristics, certification, and current pipeline position. This is the endpoint a bank uses to review an applicant — it is keyed on the **application**, not the lead.
+Returns the complete underwriting record for one application: applicant identity and current pipeline position. This is the endpoint a bank uses to review an applicant — it is keyed on the **application**, not the lead.
 
 > **Note:** `get_basic_profile` is keyed on `lead_id` and requires DocPerm on `A2C Lead`, which bank roles do not hold. Use `get_full_profile` instead.
 
@@ -1621,8 +1621,7 @@ The response is a **flat object** — there are no nested `personal` / `farm_det
     "kebele": "Kebele 01",
     "language": "en",
     "phone_number": "+251911223344",
-    "id_type": "Fayda",
-    "id_number": "1234567890",
+    "fayda_id": "1234567890",
     "farmer_id": "FRM-2026-0001",
     "consent_id": "CNS-2026-0001",
     "loan_type": "Crop Loan",
@@ -1638,25 +1637,9 @@ The response is a **flat object** — there are no nested `personal` / `farm_det
     "current_step": 2,
     "loan_officer": "agent@bank.com",
     "creation": "2026-08-28T10:30:00+03:00",
-    "date_of_birth": "1985-04-12",
     "gender": "Male",
     "marital_status": "Married",
-    "size_of_family": 6,
-    "number_of_children": 4,
-    "no_of_females_family": 3,
-    "no_of_males_family": 3,
-    "source_of_income": "Farming",
-    "education_level": "Primary",
-    "family_member_owns_land_independently": false,
-    "total_farmland_size_as_landowner": 2.5,
-    "total_farmland_size_as_crop_sharing": 0.5,
-    "total_farmland_size_as_rented": 0.5,
-    "farmland_size_hectares": 3.5,
-    "land_ownership_status": "Owner",
-    "soil_fertility_minerals": "Clay Loam",
-    "moisture_levels": "Medium",
-    "certification_id": "CERT-0099",
-    "certification_photo_url": "/private/files/cert_0099.jpg"
+    "education_level": "Primary"
   }
 }
 ```
@@ -3215,20 +3198,22 @@ Automated lead intake from external telco systems (IVR, missed-call gateways) wi
 ```json
 {
   "phone_number": "{{phone_number}}",
-  "lead_source": "{{lead_source}}",
-  "external_ref_id": "{{external_ref_id}}",
+  "source": "{{source}}",
+  "external_id": "{{external_id}}",
   "timestamp": "{{timestamp}}"
 }
 ```
 
 #### Variables
 
-| Variable              | Type   | Required | Description                                          | Example                |
-| :-------------------- | :----- | :------- | :--------------------------------------------------- | :--------------------- |
-| `{{phone_number}}`    | string | Yes      | Caller phone number                                  | `+251911000000`        |
-| `{{lead_source}}`     | string | No       | `Missed Call`, `IVR`, `SMS` (default: `Missed Call`) | `Missed Call`          |
-| `{{external_ref_id}}` | string | No       | External telco transaction reference ID              | `TELCO-778899`         |
-| `{{timestamp}}`       | string | No       | Caller-reported ISO timestamp                        | `2026-09-14T09:00:00Z` |
+| Variable           | Type   | Required | Description                                          | Example                |
+| :----------------- | :----- | :------- | :--------------------------------------------------- | :--------------------- |
+| `{{phone_number}}` | string | Yes      | Caller phone number                                  | `+251911000000`        |
+| `{{source}}`       | string | No       | `Missed Call`, `IVR`, `SMS` (default: `Missed Call`) | `Missed Call`          |
+| `{{external_id}}`  | string | No       | The lead's id in the sending system (leads-api)      | `leads-778899`         |
+| `{{timestamp}}`    | string | No       | Caller-reported ISO timestamp                        | `2026-09-14T09:00:00Z` |
+
+**Voice note.** An IVR call can bring the caller's recording: send `multipart/form-data` with the fields above and one file, MP3 or WAV, up to 10 MB. The file is checked by its contents, kept privately on the lead, and linked from that call's line in the lead's call history (`voice_note`). A bad file refuses the whole call.
 
 #### Success Response
 
@@ -3692,8 +3677,7 @@ Retrieves the full borrower profile, farm data, and live underwriting pipeline s
     "kebele": "Gudina",
     "language": "om",
     "phone_number": "+251911000000",
-    "id_type": "National ID",
-    "id_number": "NID-992811",
+    "fayda_id": "NID-992811",
     "farmer_id": "FAYDA-ETH-001",
     "consent_id": "CONREQ-2026-0001",
     "loan_type": "Crop Loan",
@@ -3710,16 +3694,8 @@ Retrieves the full borrower profile, farm data, and live underwriting pipeline s
     "current_step": 1,
     "loan_officer": null,
     "creation": "2026-08-20T10:30:00+03:00",
-    "date_of_birth": "1988-04-12",
     "gender": "Male",
-    "marital_status": "Married",
-    "size_of_family": 5,
-    "farmland_size_hectares": "3.0",
-    "land_ownership_status": "Owner",
-    "soil_fertility_minerals": "High",
-    "moisture_levels": "Optimal",
-    "certification_id": "CERT-2026-01",
-    "certification_photo_url": "/private/files/cert.png"
+    "marital_status": "Married"
   }
 }
 ```
@@ -3817,10 +3793,7 @@ Fetches farmer identity summary and recent loan applications for rendering the b
       "farmer_id": "FAYDA-ETH-001",
       "region": "Oromia",
       "woreda": "East Hararge",
-      "kebele": "Gudina",
-      "farmland_size_hectares": "3.0",
-      "land_ownership_status": "Owner",
-      "source_of_income": "Farming"
+      "kebele": "Gudina"
     },
     "recent_applications": [
       {

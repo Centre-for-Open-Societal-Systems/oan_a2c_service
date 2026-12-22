@@ -7,11 +7,8 @@ from frappe.model.document import Document
 from frappe.utils import get_first_day, now_datetime
 from oan_auth_service.api.v1.notifications import notify_users
 
+from oan_a2c.a2c_marketplace.loan_workflow import draft_state
 from oan_a2c.a2c_marketplace.permissions import get_bank_members
-from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
-	CONSENT_WITH_DATA,
-	has_farmer_data,
-)
 
 
 class A2CLoanApplication(Document):
@@ -25,70 +22,12 @@ class A2CLoanApplication(Document):
 		self.creation_month = get_first_day(self.creation or now_datetime())
 
 	def before_save(self):
-		if not self.is_new():
-			db_status = self.get_db_value("status")
-			if self.status == "In Transition" and db_status != "In Transition":
-				self._enforce_submission_prerequisites()
-
-	def _enforce_submission_prerequisites(self):
-		"""
-		A loan application may only transition to 'In Transition' (submitted to a bank)
-		if an approved consent request, with the farmer's data fetched under it, exists
-		and is linked.
-		"""
-		consent_name = self.consent_id
-		if consent_name:
-			if has_farmer_data(consent_name):
-				return
-			frappe.throw(
-				_("Loan Application cannot be submitted because the linked consent request is not approved."),
-				frappe.ValidationError,
+		# The application's place is its farmer's; the region, woreda and kebele names are
+		# read from the area (or the profile), not kept here.
+		if not self.administrative_area and self.farmer_profile:
+			self.administrative_area = frappe.db.get_value(
+				"A2C Farmer Profile", self.farmer_profile, "administrative_area"
 			)
-
-		if self.farmer_profile:
-			profile_consent = frappe.db.get_value("A2C Farmer Profile", self.farmer_profile, "consent_id")
-			if profile_consent:
-				if has_farmer_data(profile_consent):
-					self.consent_id = profile_consent
-					return
-				frappe.throw(
-					_(
-						"Loan Application cannot be submitted because the linked consent request is not approved."
-					),
-					frappe.ValidationError,
-				)
-
-			# If no consent is explicitly linked on the profile, check for an approved consent owned by the profile's user
-			profile_user = frappe.db.get_value("A2C Farmer Profile", self.farmer_profile, "user")
-			if profile_user:
-				owned = frappe.db.get_value(
-					"A2C Consent Request",
-					{"owner": profile_user, **CONSENT_WITH_DATA},
-					"name",
-					order_by="creation desc",
-				)
-				if owned:
-					self.consent_id = owned
-					return
-
-		if self.lead_id:
-			lead_consent = frappe.db.get_value("A2C Lead", self.lead_id, "consent_id")
-			if has_farmer_data(lead_consent):
-				self.consent_id = lead_consent
-				return
-			approved_by_lead_ref = frappe.db.get_value(
-				"A2C Consent Request",
-				{"reference_doctype": "A2C Lead", "reference_name": self.lead_id, **CONSENT_WITH_DATA},
-				"name",
-			)
-			if approved_by_lead_ref:
-				self.consent_id = approved_by_lead_ref
-				return
-
-		frappe.throw(
-			_("Loan Application cannot be submitted without an approved consent request."),
-			frappe.ValidationError,
-		)
 
 	def _agent_recipients(self):
 		"""The Development Agent behind this application: the lead's assignee, or whoever filed it."""
@@ -121,7 +60,7 @@ class A2CLoanApplication(Document):
 		Called by the API functions that move the application: a stage or status written with
 		`db_set` never reaches `on_update` as a changed value, so the hook alone misses them.
 		"""
-		if self.status == "Active" or self.flags.status_notified:
+		if self.status == draft_state() or self.flags.status_notified:
 			return
 		self.flags.status_notified = True
 		stage_name = self.stage_label or self.status
@@ -138,7 +77,7 @@ class A2CLoanApplication(Document):
 
 	def after_insert(self):
 		"""Notify the bank's team when an application is created already submitted."""
-		if self.status == "Active":
+		if self.status == draft_state():
 			return
 		self.notify_submitted()
 
@@ -152,20 +91,14 @@ class A2CLoanApplication(Document):
 		):
 			return
 
-		if self.get_value_before_save("status") == "Active" and self.status != "Active":
+		draft = draft_state()
+		if self.get_value_before_save("status") == draft and self.status != draft:
 			self.notify_submitted()
 			return
 
 		self.notify_status_changed()
 
 	def validate(self):
-		if self.is_new() and self.lead_id:
-			lead_status, lead_source = frappe.db.get_value(
-				"A2C Lead", self.lead_id, ["status", "lead_source"]
-			)
-			if lead_status not in ["Verified", "Processed"] and lead_source != "Self Service":
-				frappe.throw(_("A Loan Application can only be created for a Verified or Processed Lead."))
-
 		if self.requested_amount and self.requested_amount < 0:
 			frappe.throw(_("Requested Amount cannot be negative"))
 		if self.phone_number and not self.phone_number.isdigit() and not self.phone_number.startswith("+"):
@@ -220,7 +153,7 @@ class A2CLoanApplication(Document):
 		"""A2C-605: the pipeline stage only moves forward, or to a Rejected stage.
 
 		Forward means a higher `sequence` in the bank's stages as they are ordered now.
-		Completed and Rejected applications are submitted, and the stage fields are not
+		Applications at a terminal state are submitted, and the stage fields are not
 		allow_on_submit, so Frappe already refuses any change to those.
 		"""
 		if self.is_new() or not self.has_value_changed("stage_id"):
@@ -229,18 +162,19 @@ class A2CLoanApplication(Document):
 		if not before or not before.stage_id:
 			return  # entering the pipeline
 
-		from oan_a2c.a2c_marketplace.stages import TERMINAL_ARCHETYPES, get_stage_map
+		from oan_a2c.a2c_marketplace.loan_workflow import rejected_states, terminal_states
+		from oan_a2c.a2c_marketplace.stages import get_stage_map
 
 		if self.stage_id:
 			stage_map = get_stage_map(self.bank)
 			old, new = stage_map.get(before.stage_id), stage_map.get(self.stage_id)
-			if not old or not new or new["archetype_state"] == "Rejected":
+			if not old or not new or new["archetype_state"] in rejected_states():
 				return
 			if (new["sequence"] or 0) > (old["sequence"] or 0):
 				return
-		elif self.stage_label in TERMINAL_ARCHETYPES:
-			# A bare archetype name ('Completed', 'Rejected') sent instead of a stage: final,
-			# so ahead of any stage. 'In Transition' or 'Active' would drop the stage instead.
+		elif self.stage_label in terminal_states():
+			# A bare terminal state ('Disbursed', 'Rejected') sent instead of a stage: final,
+			# so ahead of any stage.
 			return
 
 		frappe.throw(
@@ -253,10 +187,9 @@ class A2CLoanApplication(Document):
 	def _sync_bank_from_product(self):
 		"""Keep the denormalized `bank` snapshot authoritative to the loan product.
 
-		`bank` and `loan_product` are Data snapshots (no FK), so nothing at the DB
-		layer stops a typo'd or drifted `bank` -- and a wrong `bank` silently
-		mis-scopes bank tenant isolation (bank_scope_query / bank_filters compare
-		this value). The participating bank is always the loan product's bank, so
+		`bank` is a Link (so a bank user's User Permission applies to it) but is a
+		snapshot of the product's bank, so a drifted `bank` would mis-scope bank tenant
+		isolation (the User Permission and bank_filters both read it). The participating bank is always the loan product's bank, so
 		stamp it from the source on write.
 
 		Non-throwing by design: an unresolvable loan_product is logged, not fatal,

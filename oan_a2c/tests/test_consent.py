@@ -313,7 +313,7 @@ class TestConsentAPI(unittest.TestCase):
 	def test_request_otp_rejected_once_lead_verified(self, MockClient):
 		"""A2C-561: a verified (or later) lead takes no new consent request. Rejected
 		has its own message (A2C-571), see test_request_otp_refused_on_rejected_lead."""
-		for status in ("Verified", "Processed", "Granted"):
+		for status in ("Verified", "Loan In Review", "Loan Approved", "Loan Disbursed"):
 			with self.subTest(status=status):
 				frappe.db.set_value("A2C Lead", "TEST-LEAD-CONSENT", "status", status, update_modified=False)
 				try:
@@ -748,8 +748,7 @@ class TestConsentParsingAndRegistryView(unittest.TestCase):
 		self.assertEqual(fields["first_name"], "Abebe")
 		self.assertEqual(fields["last_name"], "Bekele")
 		self.assertEqual(fields["phone_number"], "+251911223344")
-		self.assertEqual(fields["id_number"], "123456")
-		self.assertEqual(fields["farmland_size_hectares"], 2.5)
+		self.assertEqual(fields["fayda_id"], "123456")
 
 		# Missing UIN still raises
 		msg_no_uin = {

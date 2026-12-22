@@ -147,7 +147,7 @@ class TestLoansV1API(ApiTestCase):
 				"requested_amount": 5000,
 				"bank": "Test Bank",
 				"loan_type": "Input Loan",
-				"status": "Active",
+				"status": "Draft",
 				"region": "Addis Ababa",
 				"woreda": "Gulele",
 				"lead_id": "TEST_LEAD_999",
@@ -192,17 +192,17 @@ class TestLoansV1API(ApiTestCase):
 
 		self.assertNotIn("by_status", data)
 		self.assertIn("stages", data)
-		self.assertIn("Active", data["stages"])
+		self.assertIn("Draft", data["stages"])
 		for stage, count in data["stages"].items():
 			self.assertIsInstance(count, int, f"{stage} is not a count")
 
 		self.assertEqual(sum(data["stages"].values()), data["total"])
 
 	def test_1b_workflow_helpers(self):
-		self.assertEqual(get_workflow_initial_state("A2C Loan Application"), "Active")
+		self.assertEqual(get_workflow_initial_state("A2C Loan Application"), "Draft")
 
 	def test_2_get_all_loans(self):
-		res = get_all_loans(status="Active", page_size=10)
+		res = get_all_loans(status="Draft", page_size=10)
 		self.assertEqual(res["status"], "success")
 		self.assertTrue(len(res["data"]) > 0)
 		self.assertIn("pagination", res)
@@ -318,7 +318,7 @@ class TestLoansV1API(ApiTestCase):
 		frappe.db.set_value(
 			"A2C Loan Application",
 			self.app_id,
-			{"farmer_id": "FRM-TEST-001", "id_type": "uid", "id_number": "FAYDA-TEST-999"},
+			{"farmer_id": "FRM-TEST-001", "fayda_id": "FAYDA-TEST-999"},
 		)
 
 		res_farmer = get_all_loans(farmer_id="FRM-TEST")
@@ -350,8 +350,8 @@ class TestLoansV1API(ApiTestCase):
 		self.assertFalse(any(r["application_id"] == self.app_id for r in res_miss["data"]))
 
 	def test_2e_get_all_loans_status_filters_the_bank_stage(self):
-		"""`status` filters by stage label, stage_id, external_code or 'Active'."""
-		res_active = get_all_loans(status="Active")
+		"""`status` filters by stage label, stage_id, external_code or 'Draft'."""
+		res_active = get_all_loans(status="Draft")
 		self.assertEqual(res_active["status"], "success")
 		self.assertTrue(any(r["application_id"] == self.app_id for r in res_active["data"]))
 
@@ -471,26 +471,35 @@ class TestLoansV1API(ApiTestCase):
 		frappe.delete_doc("A2C Lead", lead_name, ignore_permissions=True, force=True)
 
 	def test_3b_update_basic_profile(self):
+		existing_area = frappe.db.get_value("A2C Administrative Area", {"is_active": 1}, "name")
+		if not existing_area:
+			existing_area = (
+				frappe.get_doc(
+					{
+						"doctype": "A2C Administrative Area",
+						"code": f"TEST-BP-{frappe.generate_hash(length=6)}",
+						"area_name": "Sidama",
+						"level_name": "Region",
+						"is_active": 1,
+					}
+				)
+				.insert(ignore_permissions=True)
+				.name
+			)
 		res = update_basic_profile(
 			lead_id="TEST_LEAD_999",
 			email="updated_farmer@example.com",
-			region="Sidama",
-			woreda="Hawassa",
-			kebele="01",
+			administrative_area=existing_area,
 		)
 		self.assertEqual(res["status"], "success")
 		self.assertEqual(res["data"]["email"], "updated_farmer@example.com")
-		self.assertEqual(res["data"]["region"], "Sidama")
-		self.assertEqual(res["data"]["woreda"], "Hawassa")
-		self.assertEqual(res["data"]["kebele"], "01")
+		self.assertEqual(res["data"]["administrative_area"], existing_area)
 
 		# Verify database documents got updated
 		lead_doc = frappe.get_doc("A2C Lead", "TEST_LEAD_999")
 		farmer_doc = frappe.get_doc("A2C Farmer Profile", lead_doc.farmer_profile)
 		self.assertEqual(farmer_doc.email, "updated_farmer@example.com")
-		self.assertEqual(farmer_doc.region, "Sidama")
-		self.assertEqual(farmer_doc.woreda, "Hawassa")
-		self.assertEqual(farmer_doc.kebele, "01")
+		self.assertEqual(farmer_doc.administrative_area, existing_area)
 		self.assertEqual(lead_doc.email, "updated_farmer@example.com")
 
 	def test_4_get_full_profile(self):
@@ -498,7 +507,7 @@ class TestLoansV1API(ApiTestCase):
 		self.assertEqual(res["status"], "success")
 		self.assertEqual(res["data"]["first_name"], "API_TEST_FARMER")
 		self.assertEqual(res["data"]["loan_amount"], 5000.0)
-		self.assertEqual(res["data"]["status"], "Active")
+		self.assertEqual(res["data"]["status"], "Draft")
 
 	def test_5_supporting_documents(self):
 		# Create a File document programmatically
@@ -600,7 +609,7 @@ class TestLoansV1API(ApiTestCase):
 		# Clean up any pre-existing audit events for this application
 		frappe.db.delete("A2C Loan Application Audit Event", {"loan_application": self.app_id})
 
-		res = update_loan_status(application_id=self.app_id, status="In Transition")
+		res = update_loan_status(application_id=self.app_id, status="Submitted")
 		self.assertEqual(res["status"], "success")
 		res = update_loan_status(
 			application_id=self.app_id,
@@ -623,19 +632,19 @@ class TestLoansV1API(ApiTestCase):
 		)
 		self.assertEqual(len(audit_events), 2)
 
-		# First event: Active -> In Transition
+		# First event: Draft -> Submitted
 		self.assertEqual(audit_events[0]["event_type"], "Status Changed")
 		self.assertEqual(audit_events[0]["event_title"], "Status Updated")
-		self.assertIn("In Transition", audit_events[0]["event_description"])
+		self.assertIn("Submitted", audit_events[0]["event_description"])
 		self.assertIn("Administrator", audit_events[0]["event_description"])
 
-		# Second event: In Transition -> Completed/Rejected (with reason)
+		# Second event: Submitted -> Rejected (with reason)
 		self.assertIn("Rejected", audit_events[1]["event_description"])
 		self.assertIn("Insufficient collateral provided.", audit_events[1]["event_description"])
 		self.assertIn("Administrator", audit_events[1]["event_description"])
 
 		# A further transition is illegal from a terminal state and rejected.
-		res = update_loan_status(application_id=self.app_id, status="Active")
+		res = update_loan_status(application_id=self.app_id, status="Draft")
 		self.assertEqual(res["status"], "error")
 
 		# No additional audit event should be created for the failed transition
@@ -657,41 +666,43 @@ class TestLoansV1API(ApiTestCase):
 		)
 
 	def test_7c_completed_loan_grants_lead(self):
-		# The lead starts Verified, so the sync walks Verified -> Processed -> Granted.
-		update_loan_status(application_id=self.app_id, status="In Transition")
-		res = update_loan_status(application_id=self.app_id, status="Completed")
+		# The lead starts Verified, so the sync moves it to Loan Disbursed on Disbursed.
+		update_loan_status(application_id=self.app_id, status="Submitted")
+		res = update_loan_status(application_id=self.app_id, status="Disbursed")
 		self.assertEqual(res["status"], "success")
 
-		self.assertEqual(self._lead_state(), ("Granted", "Granted"))
+		self.assertEqual(self._lead_state(), ("Loan Disbursed", "Loan Disbursed"))
 		events = self._lead_sync_events()
-		self.assertEqual(len(events), 1)
-		self.assertIn("Changed to Granted", events[0])
+		self.assertEqual(len(events), 2)
+		self.assertTrue(any("Changed to Loan Disbursed" in e for e in events))
 
 	def test_7d_rejected_loan_rejects_lead(self):
-		update_loan_status(application_id=self.app_id, status="In Transition")
+		update_loan_status(application_id=self.app_id, status="Submitted")
 		res = update_loan_status(application_id=self.app_id, status="Rejected", reason="Low score.")
 		self.assertEqual(res["status"], "success")
 
-		self.assertEqual(self._lead_state(), ("Rejected", "Rejected"))
-		self.assertIn("Changed to Rejected", self._lead_sync_events()[0])
+		self.assertEqual(self._lead_state(), ("Loan Rejected", "Loan Rejected"))
+		self.assertIn("Changed to Loan Rejected", self._lead_sync_events()[0])
 
 	def test_7e_processed_lead_is_granted(self):
-		# Processed is a locked status for plain saves; the workflow Grant must still land.
+		# Loan In Review is a locked status for plain saves; the workflow transition must still land.
 		frappe.db.set_value(
-			"A2C Lead", "TEST_LEAD_999", {"status": "Processed", "workflow_state": "Processed"}
+			"A2C Lead",
+			"TEST_LEAD_999",
+			{"status": "Loan In Review", "workflow_state": "Loan In Review"},
 		)
-		update_loan_status(application_id=self.app_id, status="In Transition")
-		update_loan_status(application_id=self.app_id, status="Completed")
+		update_loan_status(application_id=self.app_id, status="Submitted")
+		update_loan_status(application_id=self.app_id, status="Disbursed")
 
-		self.assertEqual(self._lead_state(), ("Granted", "Granted"))
+		self.assertEqual(self._lead_state(), ("Loan Disbursed", "Loan Disbursed"))
 
 	def test_7f_dormant_lead_is_left_alone(self):
 		frappe.db.set_value("A2C Lead", "TEST_LEAD_999", {"status": "Dormant", "workflow_state": "Dormant"})
-		update_loan_status(application_id=self.app_id, status="In Transition")
-		res = update_loan_status(application_id=self.app_id, status="Completed")
+		update_loan_status(application_id=self.app_id, status="Submitted")
+		res = update_loan_status(application_id=self.app_id, status="Disbursed")
 
 		self.assertEqual(res["status"], "success")
-		self.assertEqual(frappe.db.get_value("A2C Loan Application", self.app_id, "status"), "Completed")
+		self.assertEqual(frappe.db.get_value("A2C Loan Application", self.app_id, "status"), "Disbursed")
 		self.assertEqual(self._lead_state(), ("Dormant", "Dormant"))
 		self.assertEqual(self._lead_sync_events(), [])
 
@@ -733,34 +744,32 @@ class TestLoansV1API(ApiTestCase):
 
 	def test_7g_forward_move_and_skip_succeed(self):
 		self._setUp_stage_hierarchy()
-		for label in ("Submitted", "Processed", "Approved"):  # Processed -> Approved skips Verified
+		for label in ("Submitted", "Approved"):  # Submitted -> Approved skips In Review
 			res = self._move(label)
 			self.assertEqual(res["status"], "success", res)
 			self.assertEqual(frappe.db.get_value("A2C Loan Application", self.app_id, "stage_label"), label)
 
 		res = self._move("Disbursed")
 		self.assertEqual(res["status"], "success", res)
-		self.assertEqual(self._stage_and_audit_count(), (("Completed", "Disbursed"), 4))
+		self.assertEqual(self._stage_and_audit_count(), (("Disbursed", "Disbursed"), 3))
 
 	def test_7h_backward_and_same_stage_moves_refused(self):
 		self._setUp_stage_hierarchy()
 		self._move("Submitted")
 		self._move("Approved")
 		before = self._stage_and_audit_count()
-		self.assertEqual(before, (("In Transition", "Approved"), 2))
+		self.assertEqual(before, (("Approved", "Approved"), 2))
 
-		self._assert_refused(
-			self._move("Processed"), "Status cannot be moved back from 'Approved' to 'Processed'."
-		)
+		self._assert_refused(self._move("In Review"), "Cannot change status from 'Approved' to 'In Review'.")
 		self._assert_refused(self._move("Approved"), "The application is already at 'Approved'.")
 		# A bare archetype name is not a way round the order either.
 		self._assert_refused(
-			update_loan_status(application_id=self.app_id, status="In Transition"),
-			"Status cannot be moved back from 'Approved' to 'In Transition'.",
+			update_loan_status(application_id=self.app_id, status="In Review"),
+			"Cannot change status from 'Approved' to 'In Review'.",
 		)
 		self._assert_refused(
-			update_loan_status(application_id=self.app_id, status="Active"),
-			"Cannot change status from 'In Transition' to 'Active'.",
+			update_loan_status(application_id=self.app_id, status="Draft"),
+			"Cannot change status from 'Approved' to 'Draft'.",
 		)
 
 		self.assertEqual(self._stage_and_audit_count(), before)
@@ -768,21 +777,20 @@ class TestLoansV1API(ApiTestCase):
 	def test_7i_reject_from_a_middle_stage_succeeds(self):
 		self._setUp_stage_hierarchy()
 		self._move("Submitted")
-		self._move("Verified")
 
 		res = self._move("Rejected")
 		self.assertEqual(res["status"], "success", res)
-		self.assertEqual(self._stage_and_audit_count(), (("Rejected", "Rejected"), 3))
+		self.assertEqual(self._stage_and_audit_count(), (("Rejected", "Rejected"), 2))
 
 	def _with_second_completed_stage(self):
-		"""A second Completed stage, so a final application can be pointed at another
+		"""A second Disbursed stage, so a final application can be pointed at another
 		stage of its own archetype -- the one change the workflow itself would allow."""
 		frappe.get_doc(
 			{
 				"doctype": "A2C Loan Status Stage",
 				"bank": "Test Bank",
 				"label": "Closed",
-				"archetype_state": "Completed",
+				"archetype_state": "Disbursed",
 				"sequence": 7,
 			}
 		).insert(ignore_permissions=True)
@@ -810,16 +818,14 @@ class TestLoansV1API(ApiTestCase):
 		self._move("Submitted")
 		self._move("Disbursed")
 		before = self._stage_and_audit_count()
-		self.assertEqual(before, (("Completed", "Disbursed"), 2))
+		self.assertEqual(before, (("Disbursed", "Disbursed"), 2))
 
 		self._assert_refused(self._move("Disbursed"), "The application is already at 'Disbursed'.")
-		self._assert_refused(
-			self._move("Approved"), "Cannot change status from 'Completed' to 'In Transition'."
-		)
-		self._assert_refused(self._move("Rejected"), "Cannot change status from 'Completed' to 'Rejected'.")
+		self._assert_refused(self._move("Approved"), "Cannot change status from 'Disbursed' to 'Approved'.")
+		self._assert_refused(self._move("Rejected"), "Cannot change status from 'Disbursed' to 'Rejected'.")
 		self._assert_refused(
 			update_loan_status(application_id=self.app_id, status="Rejected"),
-			"Cannot change status from 'Completed' to 'Rejected'.",
+			"Cannot change status from 'Disbursed' to 'Rejected'.",
 		)
 		self._assert_refused_after_submission(self._move("Closed"))
 		self.assertEqual(self._stage_and_audit_count(), before)
@@ -831,26 +837,23 @@ class TestLoansV1API(ApiTestCase):
 		before = self._stage_and_audit_count()
 
 		self._assert_refused(self._move("Rejected"), "The application is already at 'Rejected'.")
-		self._assert_refused(self._move("Disbursed"), "Cannot change status from 'Rejected' to 'Completed'.")
+		self._assert_refused(self._move("Disbursed"), "Cannot change status from 'Rejected' to 'Disbursed'.")
+		self._assert_refused(self._move("Approved"), "Cannot change status from 'Rejected' to 'Approved'.")
 		self._assert_refused(
-			self._move("Approved"), "Cannot change status from 'Rejected' to 'In Transition'."
-		)
-		# The bare archetype name drops the stage id but keeps the archetype, so the workflow has
-		# nothing to refuse: Frappe's submitted-document guard does.
-		self._assert_refused_after_submission(
-			update_loan_status(application_id=self.app_id, status="Rejected")
+			update_loan_status(application_id=self.app_id, status="Rejected"),
+			"The application is already at 'Rejected'.",
 		)
 		self.assertEqual(self._stage_and_audit_count(), before)
 
 	def test_7l_workflow_refusal_writes_nothing(self):
-		# Active -> Completed has no workflow transition; it is refused before the stage save.
+		# Draft -> Disbursed has no workflow transition; it is refused before the stage save.
 		self._setUp_stage_hierarchy()
-		self._assert_refused(self._move("Disbursed"), "Cannot change status from 'Active' to 'Completed'.")
+		self._assert_refused(self._move("Disbursed"), "Cannot change status from 'Draft' to 'Disbursed'.")
 
 		row = frappe.db.get_value(
 			"A2C Loan Application", self.app_id, ["status", "stage_id", "stage_label"], as_dict=True
 		)
-		self.assertEqual((row.status, row.stage_id, row.stage_label), ("Active", None, None))
+		self.assertEqual((row.status, row.stage_id, row.stage_label), ("Draft", None, None))
 		self.assertEqual(
 			frappe.db.count("A2C Loan Application Audit Event", {"loan_application": self.app_id}), 0
 		)
@@ -866,7 +869,7 @@ class TestLoansV1API(ApiTestCase):
 		row = frappe.db.get_value(
 			"A2C Loan Application", self.app_id, ["status", "stage_id", "stage_label"], as_dict=True
 		)
-		self.assertEqual((row.status, row.stage_id, row.stage_label), ("Active", None, None))
+		self.assertEqual((row.status, row.stage_id, row.stage_label), ("Draft", None, None))
 		self.assertEqual(
 			frappe.db.count("A2C Loan Application Audit Event", {"loan_application": self.app_id}), 0
 		)
@@ -903,7 +906,6 @@ class TestLoansV1API(ApiTestCase):
 		farmer.gender = "Male"
 		farmer.marital_status = "Married"
 		farmer.education_level = "Degree and above"
-		farmer.total_farmland_size_as_landowner = 15.5
 		farmer.save(ignore_permissions=True)
 
 		# 3. Ensure a test bank + loan product exist so create_loan_application can resolve the bank
@@ -932,16 +934,15 @@ class TestLoansV1API(ApiTestCase):
 		app_id = res["data"]["application_id"]
 
 		# Loan creation does NOT change the lead status (that is driven via the Lead Workflow
-		# by the frontend through update_lead_status). The new loan starts in Active.
+		# by the frontend through update_lead_status). The new loan starts in Draft.
 		loan_status = frappe.db.get_value("A2C Loan Application", app_id, "status")
-		self.assertEqual(loan_status, "Active")
+		self.assertEqual(loan_status, "Draft")
 
 		# 5. Fetch the newly created loan application and assert fields were copied
 		loan_app = frappe.get_doc("A2C Loan Application", app_id)
 		self.assertEqual(loan_app.gender, "Male")
 		self.assertEqual(loan_app.marital_status, "Married")
 		self.assertEqual(loan_app.education_level, "Degree and above")
-		self.assertEqual(float(loan_app.total_farmland_size_as_landowner), 15.5)
 		self.assertEqual(float(loan_app.loan_amount), 12000.0)
 		self.assertEqual(loan_app.loan_reason, "Test loan purpose")
 
@@ -952,7 +953,6 @@ class TestLoansV1API(ApiTestCase):
 			"gender",
 			"marital_status",
 			"education_level",
-			"total_farmland_size_as_landowner",
 		):
 			self.assertNotIn(removed_field, profile_res["data"])
 
@@ -1098,6 +1098,21 @@ class TestLoanStatusReadPath(ApiTestCase):
 				fields=["name", "stage_id", "label", "sequence", "archetype_state"],
 			)
 		}
+		for bank_name, stage_map in (
+			(cls.bank_1.name, cls.stages_bank_1),
+			(cls.bank_2.name, cls.stages_bank_2),
+		):
+			if "Verified" not in stage_map:
+				doc = frappe.get_doc(
+					{
+						"doctype": "A2C Loan Status Stage",
+						"bank": bank_name,
+						"label": "Verified",
+						"archetype_state": "In Review",
+						"sequence": max(s.sequence for s in stage_map.values()) + 1,
+					}
+				).insert(ignore_permissions=True)
+				stage_map["Verified"] = doc
 
 		# Create products
 		cls.prod_1 = frappe.get_doc(
@@ -1210,7 +1225,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 		"""1. Farmer list + detail return Submitted (not In Transition) for a submitted application, and Active before submission."""
 		from oan_a2c.api.v1.farmer.applications import get_application, list_applications, submit_application
 
-		# Create Active application
+		# Create Draft application
 		app = frappe.get_doc(
 			{
 				"doctype": "A2C Loan Application",
@@ -1221,7 +1236,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 				"requested_amount": 1000,
 				"loan_amount": 1000,
 				"consent_id": self.consent.name,
-				"status": "Active",
+				"status": "Draft",
 				"current_step": 1,
 				"first_name": "RPFarmer",
 				"last_name": "Test",
@@ -1232,9 +1247,9 @@ class TestLoanStatusReadPath(ApiTestCase):
 
 		frappe.set_user(self.farmer_user)
 
-		# Check Active state in list and detail
+		# Check Draft state in list and detail
 		detail_res = get_application(application_id=app.name)
-		self.assertEqual(detail_res["data"]["status"], "Active")
+		self.assertEqual(detail_res["data"]["status"], "Draft")
 		self.assertIsNone(detail_res["data"]["submitted_at"])
 		self.assertIsNone(detail_res["data"]["stage_id"])
 		self.assertIsNone(detail_res["data"]["sequence"])
@@ -1243,7 +1258,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 
 		list_res = list_applications()
 		app_row = next(r for r in list_res["data"] if r["application_id"] == app.name)
-		self.assertEqual(app_row["status"], "Active")
+		self.assertEqual(app_row["status"], "Draft")
 
 		# Submit application. `idempotent` reads frappe.request, which is unbound outside a
 		# web request unless an earlier test left a stub behind; pin a non-mutating stub so
@@ -1429,31 +1444,31 @@ class TestLoanStatusReadPath(ApiTestCase):
 			{
 				"stage_id": self.stages_bank_1["Submitted"].stage_id,
 				"label": "Submitted",
-				"archetype_state": "In Transition",
+				"archetype_state": "Submitted",
 				"sequence": 1,
 			},
 			{
-				"stage_id": self.stages_bank_1["Processed"].stage_id,
-				"label": "Processed",
-				"archetype_state": "In Transition",
+				"stage_id": self.stages_bank_1["In Review"].stage_id,
+				"label": "In Review",
+				"archetype_state": "In Review",
 				"sequence": 2,
 			},
 			{
 				"stage_id": self.stages_bank_1["Verified"].stage_id,
 				"label": "Field Check",
-				"archetype_state": "In Transition",
+				"archetype_state": "In Review",
 				"sequence": 3,
 			},
 			{
 				"stage_id": self.stages_bank_1["Approved"].stage_id,
 				"label": "Approved",
-				"archetype_state": "In Transition",
+				"archetype_state": "Approved",
 				"sequence": 4,
 			},
 			{
 				"stage_id": self.stages_bank_1["Disbursed"].stage_id,
 				"label": "Disbursed",
-				"archetype_state": "Completed",
+				"archetype_state": "Disbursed",
 				"sequence": 5,
 			},
 			{
@@ -1587,20 +1602,20 @@ class TestLoanStatusReadPath(ApiTestCase):
 		frappe.set_user(self.bank_admin_user)
 		bank_meta = get_loan_metadata()
 		bank_statuses = [s["status"] for s in bank_meta["data"]["statuses"]]
-		self.assertNotIn("Active", bank_statuses)
+		self.assertNotIn("Draft", bank_statuses)
 		self.assertIn("Submitted", bank_statuses)
 
 		# Farmer caller
 		frappe.set_user(self.farmer_user)
 		farmer_meta = get_loan_metadata()
 		farmer_statuses = [s["status"] for s in farmer_meta["data"]["statuses"]]
-		self.assertIn("Active", farmer_statuses)
+		self.assertIn("Draft", farmer_statuses)
 
 		# Dev Agent caller (bank-unbound)
 		frappe.set_user(self.dev_agent_user)
 		dev_meta = get_loan_metadata()
 		dev_statuses = [s["status"] for s in dev_meta["data"]["statuses"]]
-		self.assertIn("Active", dev_statuses)
+		self.assertIn("Draft", dev_statuses)
 
 	def test_get_full_profile_hides_current_step_for_bank_caller(self):
 		"""Bank callers do not see current_step in get_full_profile; unbound and farmer callers do."""
@@ -1733,7 +1748,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 			},
 			"farmer": {"id": 12345, "name": "Dynamic TestFarmer"},
 			# selected_data is the composite's farmer-profile message; anything else it carries
-			# is kept verbatim in farmer_data_json.
+			# is kept verbatim in the consent request's raw_consent_data.
 			"selected_data": composite_message(
 				f"FAYDA-{self.h}",
 				"Dynamic",
@@ -1755,17 +1770,15 @@ class TestLoanStatusReadPath(ApiTestCase):
 		self.assertEqual(updated_consent.status, "Approved")
 		self.assertIsNotNone(updated_consent.raw_consent_data)
 
-		# Verify Farmer Profile stored both core columns and farmer_data_json
+		# Verify Farmer Profile stored the core columns
 		profile_name = frappe.db.get_value("A2C Farmer Profile", {"user": self.farmer_user}, "name")
 		profile_doc = frappe.get_doc("A2C Farmer Profile", profile_name)
 		self.assertEqual(profile_doc.first_name, "Dynamic")
 		self.assertEqual(profile_doc.last_name, "TestFarmer")
-		self.assertEqual(profile_doc.kebele, "Ambo Kebele")
-		self.assertIsNotNone(profile_doc.farmer_data_json)
 
 		# Verify get_basic_profile returns standard fields AND dynamic farmer_data
 		frappe.set_user(self.farmer_user)
-		basic_res = get_basic_profile()
+		basic_res = get_basic_profile(include_consent_data=1)
 		self.assertEqual(basic_res["status"], "success")
 		self.assertEqual(basic_res["data"]["first_name"], "Dynamic")
 		self.assertIn("farmer_data", basic_res["data"])
@@ -1791,7 +1804,6 @@ class TestLoanStatusReadPath(ApiTestCase):
 				"last_name": profile_doc.last_name,
 				"phone_number": profile_doc.phone_number,
 				"region": profile_doc.region,
-				"farmer_data_json": profile_doc.farmer_data_json,
 				"owner": self.farmer_user,
 			}
 		).insert(ignore_permissions=True)
@@ -1811,6 +1823,6 @@ class TestLoanStatusReadPath(ApiTestCase):
 		frappe.db.set_value(
 			"A2C Farmer Profile",
 			profile_name,
-			{**profile_snapshot, "farmer_data_json": None},
+			profile_snapshot,
 		)
 		frappe.delete_doc("A2C Consent Request", consent_req.name, force=True)

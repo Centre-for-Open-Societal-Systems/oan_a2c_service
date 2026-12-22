@@ -11,10 +11,7 @@
   "visit_date",
   "visit_time",
   "meeting_location",
-  "region",
-  "zone",
-  "woreda",
-  "kebele",
+  "administrative_area",
   "notes",
   "status",
   "scheduled_by"
@@ -49,28 +46,11 @@
    "label": "Meeting Location"
   },
   {
-   "fieldname": "region",
-   "fieldtype": "Data",
-   "label": "Region",
-   "reqd": 1,
-   "in_list_view": 1
-  },
-  {
-   "fieldname": "zone",
-   "fieldtype": "Data",
-   "label": "Zone",
-   "reqd": 1
-  },
-  {
-   "fieldname": "woreda",
-   "fieldtype": "Data",
-   "label": "Woreda",
-   "reqd": 1
-  },
-  {
-   "fieldname": "kebele",
-   "fieldtype": "Data",
-   "label": "Kebele",
+   "fieldname": "administrative_area",
+   "fieldtype": "Link",
+   "label": "Administrative Area",
+   "options": "A2C Administrative Area",
+   "in_list_view": 1,
    "reqd": 1
   },
   {
@@ -140,6 +120,54 @@
    "report": 1,
    "role": "A2C Administrator",
    "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 0,
+   "role": "A2C Bank Agent",
+   "share": 0,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 0,
+   "role": "A2C Bank Helpdesk",
+   "share": 0,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 0,
+   "role": "A2C ATI Helpdesk",
+   "share": 0,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 1,
+   "report": 0,
+   "role": "A2C Bank Admin",
+   "share": 0,
    "write": 1
   }
  ],

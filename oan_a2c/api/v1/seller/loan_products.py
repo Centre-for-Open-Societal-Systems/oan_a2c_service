@@ -21,7 +21,6 @@ from oan_a2c.a2c_marketplace.permissions import (
 	assert_bank_active,
 	bank_scoped,
 	get_user_bank,
-	is_bank_unbound,
 )
 from oan_a2c.api.auth import _SYNTHETIC_USER_DOMAIN, resolve_user_emails
 from oan_a2c.api.v1.seller.taxonomy import LOAN_TYPE_REQUIRED, add_product_terms, assert_terms_exist
@@ -183,7 +182,7 @@ def update_product(**kwargs):
 	if not frappe.has_permission("A2C Loan Product", "write", product_id):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
-	if not is_bank_unbound():
+	if get_user_bank():
 		assert_bank_active(get_user_bank())
 
 	doc = frappe.get_doc("A2C Loan Product", product_id)
@@ -238,7 +237,7 @@ def set_product_status(**kwargs):
 		action = "activate" if status == "Active" else status.lower()
 		frappe.throw(_("Only a Bank Admin can {0} a product.").format(action), frappe.PermissionError)
 
-	if not is_bank_unbound():
+	if get_user_bank():
 		assert_bank_active(get_user_bank())
 
 	doc = frappe.get_doc("A2C Loan Product", product_id)
@@ -381,7 +380,7 @@ def list_products(
 	)
 	total_records = count_res[0].get("count") if count_res else 0
 
-	# get_list (not get_all) enforces DocPerm AND runs the bank_scope_query hook,
+	# get_list (not get_all) enforces DocPerm AND applies the bank User Permission,
 	# so callers without read permission (e.g. Development Agent, which has no
 	# DocPerm on the seller catalog) get zero rows, and bank isolation is applied
 	# automatically -- no manual bank_filters() to forget.

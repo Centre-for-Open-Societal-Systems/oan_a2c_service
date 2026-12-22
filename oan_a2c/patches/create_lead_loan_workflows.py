@@ -81,11 +81,11 @@ def _cleanup_legacy_property_setters():
 
 def _seed_default_stages():
 	default_stages = [
-		{"label": "Submitted", "archetype_state": "In Transition", "sequence": 1},
-		{"label": "Processed", "archetype_state": "In Transition", "sequence": 2},
-		{"label": "Verified", "archetype_state": "In Transition", "sequence": 3},
-		{"label": "Approved", "archetype_state": "In Transition", "sequence": 4},
-		{"label": "Disbursed", "archetype_state": "Completed", "sequence": 5},
+		{"label": "Submitted", "archetype_state": "Submitted", "sequence": 1},
+		{"label": "Processed", "archetype_state": "In Review", "sequence": 2},
+		{"label": "Verified", "archetype_state": "In Review", "sequence": 3},
+		{"label": "Approved", "archetype_state": "Approved", "sequence": 4},
+		{"label": "Disbursed", "archetype_state": "Disbursed", "sequence": 5},
 		{"label": "Rejected", "archetype_state": "Rejected", "sequence": 6},
 	]
 	# For each bank in the system, ensure default stages exist
