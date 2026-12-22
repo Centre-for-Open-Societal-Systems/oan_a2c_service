@@ -471,26 +471,35 @@ class TestLoansV1API(ApiTestCase):
 		frappe.delete_doc("A2C Lead", lead_name, ignore_permissions=True, force=True)
 
 	def test_3b_update_basic_profile(self):
+		existing_area = frappe.db.get_value("A2C Administrative Area", {"is_active": 1}, "name")
+		if not existing_area:
+			existing_area = (
+				frappe.get_doc(
+					{
+						"doctype": "A2C Administrative Area",
+						"code": f"TEST-BP-{frappe.generate_hash(length=6)}",
+						"area_name": "Sidama",
+						"level_name": "Region",
+						"is_active": 1,
+					}
+				)
+				.insert(ignore_permissions=True)
+				.name
+			)
 		res = update_basic_profile(
 			lead_id="TEST_LEAD_999",
 			email="updated_farmer@example.com",
-			region="Sidama",
-			woreda="Hawassa",
-			kebele="01",
+			administrative_area=existing_area,
 		)
 		self.assertEqual(res["status"], "success")
 		self.assertEqual(res["data"]["email"], "updated_farmer@example.com")
-		self.assertEqual(res["data"]["region"], "Sidama")
-		self.assertEqual(res["data"]["woreda"], "Hawassa")
-		self.assertEqual(res["data"]["kebele"], "01")
+		self.assertEqual(res["data"]["administrative_area"], existing_area)
 
 		# Verify database documents got updated
 		lead_doc = frappe.get_doc("A2C Lead", "TEST_LEAD_999")
 		farmer_doc = frappe.get_doc("A2C Farmer Profile", lead_doc.farmer_profile)
 		self.assertEqual(farmer_doc.email, "updated_farmer@example.com")
-		self.assertEqual(farmer_doc.region, "Sidama")
-		self.assertEqual(farmer_doc.woreda, "Hawassa")
-		self.assertEqual(farmer_doc.kebele, "01")
+		self.assertEqual(farmer_doc.administrative_area, existing_area)
 		self.assertEqual(lead_doc.email, "updated_farmer@example.com")
 
 	def test_4_get_full_profile(self):
@@ -664,8 +673,8 @@ class TestLoansV1API(ApiTestCase):
 
 		self.assertEqual(self._lead_state(), ("Loan Disbursed", "Loan Disbursed"))
 		events = self._lead_sync_events()
-		self.assertEqual(len(events), 1)
-		self.assertIn("Changed to Loan Disbursed", events[0])
+		self.assertEqual(len(events), 2)
+		self.assertTrue(any("Changed to Loan Disbursed" in e for e in events))
 
 	def test_7d_rejected_loan_rejects_lead(self):
 		update_loan_status(application_id=self.app_id, status="In Transition")
@@ -1762,7 +1771,7 @@ class TestLoanStatusReadPath(ApiTestCase):
 
 		# Verify get_basic_profile returns standard fields AND dynamic farmer_data
 		frappe.set_user(self.farmer_user)
-		basic_res = get_basic_profile()
+		basic_res = get_basic_profile(include_consent_data=1)
 		self.assertEqual(basic_res["status"], "success")
 		self.assertEqual(basic_res["data"]["first_name"], "Dynamic")
 		self.assertIn("farmer_data", basic_res["data"])

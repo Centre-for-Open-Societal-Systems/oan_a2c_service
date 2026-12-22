@@ -476,13 +476,17 @@ def is_marketplace_product(doc) -> bool:
 def loan_product_scope_query(user=None):
 	"""permission_query_conditions for A2C Loan Product.
 
-	Users bound to a bank (via User Permission on A2C Participating Bank) see
-	all products belonging to their bank across all statuses. Everyone else
-	(farmers, DAs, helpdesk, admins without a bank binding) sees only Active
-	products of Active banks across the marketplace.
+	Platform admins see all products across all banks and statuses (needed for
+	product approvals and Desk). Users bound to a bank (via User Permission on
+	A2C Participating Bank) see all products belonging to their bank across all
+	statuses. Everyone else without a bank binding (farmers, DAs, helpdesk)
+	sees only Active products of Active banks across the marketplace.
 	"""
 	if not user:
 		user = frappe.session.user
+
+	if is_platform_admin(user):
+		return ""
 
 	if get_user_bank(user):
 		return bank_scope_query(user)

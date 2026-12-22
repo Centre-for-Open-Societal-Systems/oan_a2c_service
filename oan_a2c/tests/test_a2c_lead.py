@@ -867,10 +867,7 @@ class TestVisitScheduleAPI(unittest.TestCase):
 			lead_id=self.lead_id,
 			visit_date="2026-06-10",
 			visit_time="10:00:00",
-			region="Oromia",
-			zone="East Shewa",
-			woreda="Ada'ama",
-			kebele="01",
+			administrative_area=_ensure_test_admin_area(),
 		)
 		schedule_id_2 = res2["data"]["schedule_id"]
 
