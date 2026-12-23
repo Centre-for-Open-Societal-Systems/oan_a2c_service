@@ -5,7 +5,8 @@ of the site on every install and upgrade, the way the OpenG2P IAM seeds its logi
 its values. Nothing goes into site_config.json.
 
 The Secret holds both after tpl, so hosts follow global.baseDomain. The partner credentials come from
-the Secret openg2pPartnerSecret names; each key is optional, and a missing one keeps the DB value.
+the Secret openg2pPartnerSecret names, and the staff-realm service account from the Secret
+openg2pStaffSecret names; each key is optional, and a missing one keeps the DB value.
 The Job waits until create-site has installed oan_a2c, then runs oan_a2c.setup.site_settings.sync. The
 site-config job migrates at the same time, so a failed run is retried: a field added in this release
 exists only once that migrate is done.
@@ -17,6 +18,7 @@ The Job reuses the image, service account, security context and sites volume of 
 {{- $fullname := include "frappe.fullname" $frappe }}
 {{- $job := .Values.siteSettingsJob }}
 {{- $partner := .Values.openg2pPartnerSecret }}
+{{- $staff := .Values.openg2pStaffSecret }}
 {{- $messagingSecret := .Values.messagingSecret }}
 apiVersion: v1
 kind: Secret
@@ -102,6 +104,16 @@ spec:
           valueFrom:
             secretKeyRef:
               name: {{ $partner.name }}
+              key: {{ $key }}
+              optional: true
+        {{- end }}
+        {{- end }}
+        {{- if $staff.name }}
+        {{- range $env, $key := dict "OAN_OPENG2P_STAFF_CLIENT_ID" "client_id" "OAN_OPENG2P_STAFF_CLIENT_SECRET" "client_secret" }}
+        - name: {{ $env }}
+          valueFrom:
+            secretKeyRef:
+              name: {{ $staff.name }}
               key: {{ $key }}
               optional: true
         {{- end }}

@@ -25,6 +25,7 @@ from oan_auth_service.api.utils import (
 )
 from pydantic import BaseModel, Field, model_validator
 
+from oan_a2c.a2c_marketplace import registry_agents
 from oan_a2c.a2c_marketplace.administrative_area import LOCATION_LEVELS, location_names
 from oan_a2c.a2c_marketplace.farmer_identity import (
 	find_profiles_by_fayda_id,
@@ -142,9 +143,20 @@ class GetAssignableUsersSchema(BaseModel):
 	page_length: int | None = Field(None, ge=1, le=100)
 
 
+class GetAssignableAgentsSchema(BaseModel):
+	lead_id: str = Field(..., min_length=1, max_length=140)
+	source: Literal["da", "bank_agent"] | None = None
+	search_query: str | None = Field(None, max_length=140)
+	start: int | None = Field(None, ge=0)
+	page_length: int | None = Field(None, ge=1, le=100)
+
+
 class AssignLeadSchema(BaseModel):
 	lead_id: str = Field(..., min_length=1, max_length=140)
 	assigned_to: str = Field(..., min_length=1, max_length=140)
+	# A registry agent: `assigned_to` is their email (bank agent) or registry ID (DA).
+	agent_kind: Literal["da", "bank_agent"] | None = None
+	agent_id: str | None = Field(None, max_length=140)
 
 
 class AddLeadCommentSchema(BaseModel):
@@ -943,6 +955,56 @@ def get_assignable_users(**kwargs):
 	)
 
 
+@route("/v1/leads/assignable-agents", methods=("GET",), summary="List registry agents for a lead")
+@validate_request(GetAssignableAgentsSchema)
+@handle_api_errors
+@api_doc(summary="List registry agents a lead can be assigned to", tags=["CRM - Leads & Field Ops"])
+def get_assignable_agents(**kwargs):
+	"""
+	Lists the agents of the DA registry (narrowed to the lead's kebele) and, for a bank
+	login, of the Participant Registry's Staff register (the caller's bank, the lead's woreda).
+	`sources` tells the client which of the two the caller may pick from.
+	"""
+	lead_id = kwargs["lead_id"]
+	frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+
+	sources = registry_agents.caller_sources()
+	source = kwargs.get("source") or sources[0]
+	start_idx = kwargs.get("start") or 0
+	page_len = kwargs.get("page_length") or 20
+
+	woreda, kebele = _lead_place(lead_id)
+	agents = registry_agents.list_agents(
+		source,
+		bank=get_user_bank(frappe.session.user),
+		woreda=woreda,
+		kebele=kebele,
+		search=kwargs.get("search_query") or "",
+		start=start_idx,
+		page_length=page_len,
+	)
+	return success_response(
+		data=agents,
+		message="Assignable agents retrieved successfully",
+		pagination={
+			"start": start_idx,
+			"page_length": page_len,
+			"total_count": len(agents),
+			"has_next": len(agents) == page_len,
+		},
+		meta={"sources": sources, "source": source},
+	)
+
+
+def _lead_place(lead_id: str) -> tuple[str | None, str | None]:
+	"""The woreda and kebele of the lead's farmer."""
+	profile = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
+	if not profile:
+		return None, None
+	woreda, kebele = frappe.db.get_value("A2C Farmer Profile", profile, ["woreda", "kebele"]) or (None, None)
+	return woreda, kebele
+
+
 @route("/v1/leads/<lead_id>/assignment", methods=("PATCH",), summary="Assign a lead to an agent")
 @validate_request(AssignLeadSchema)
 @handle_api_errors
@@ -965,24 +1027,43 @@ def assign_lead(**kwargs):
 	if not frappe.db.exists("A2C Lead", lead_id):
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
 
-	# Verify assignee is a valid enabled User (accept login email or User docname)
-	assignee_user = user_by_email(assigned_to) or assigned_to
-	if not frappe.db.exists("User", {"name": assignee_user, "enabled": 1}):
-		frappe.throw(
-			_("User '{0}' is not a valid active agent").format(assigned_to), frappe.DoesNotExistError
-		)
+	agent_kind = kwargs.get("agent_kind")
+	if agent_kind:
+		agent_id = kwargs.get("agent_id") or assigned_to
+		assignee_user = registry_agents.user_for_agent(agent_kind, agent_id, assigned_to)
+		if not assignee_user:
+			return _hold_for_first_sign_in(lead_id, agent_kind, agent_id, assigned_to)
+	else:
+		# Verify assignee is a valid enabled User (accept login email or User docname)
+		assignee_user = user_by_email(assigned_to) or assigned_to
+		if not frappe.db.exists("User", {"name": assignee_user, "enabled": 1}):
+			frappe.throw(
+				_("User '{0}' is not a valid active agent").format(assigned_to), frappe.DoesNotExistError
+			)
 
-	# Retrieve user's full name for timeline logging
-	assignee_name = frappe.db.get_value("User", assignee_user, "full_name") or assigned_to
+	now_date = _apply_assignment(lead_id, assignee_user)
 
+	return success_response(
+		data={
+			"lead_id": lead_id,
+			"assigned_to": user_display_email(assignee_user) or assignee_user,
+			"assigned_date": now_date,
+		},
+		message="Lead assigned successfully.",
+	)
+
+
+def _apply_assignment(lead_id: str, assignee_user: str, *, ignore_permissions: bool = False) -> str:
+	"""Make the lead `assignee_user`'s, move a verified lead to its assigned status and log it."""
 	from frappe.utils import today
 
+	assignee_name = frappe.db.get_value("User", assignee_user, "full_name") or assignee_user
 	now_date = today()
 
 	lead_doc = frappe.get_doc("A2C Lead", lead_id)
 	lead_doc.assigned_to = assignee_user
 	lead_doc.assigned_date = now_date
-	lead_doc.save(ignore_permissions=False)
+	lead_doc.save(ignore_permissions=ignore_permissions)
 	# A verified lead takes the assigned status; the workflow allows the helpdesk roles to
 	# make that move. An Active lead keeps its status until verification moves it on, and a
 	# lead on a loan keeps its own.
@@ -996,15 +1077,68 @@ def assign_lead(**kwargs):
 	audit_event.event_title = "Assigned to Owner"
 	audit_event.event_description = _("Assigned to {0}").format(assignee_name)
 	audit_event.insert(ignore_permissions=True)
+	return now_date
 
-	return success_response(
-		data={
-			"lead_id": lead_id,
-			"assigned_to": user_display_email(assignee_user) or assignee_user,
-			"assigned_date": now_date,
-		},
-		message="Lead assigned successfully.",
+
+def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
+	"""A registry agent with no A2C account yet: keep the hand-over until they first sign in.
+
+	The lead stays unassigned and shows nothing meanwhile. Only an agent the registry
+	lists for this lead may be held for, so the caller cannot name anyone else.
+	"""
+	woreda, kebele = _lead_place(lead_id)
+	listed = registry_agents.list_agents(
+		kind,
+		bank=get_user_bank(frappe.session.user),
+		woreda=woreda,
+		kebele=kebele,
+		search=agent_id if kind == registry_agents.DA else email,
+		page_length=20,
 	)
+	if not any(a["agent_id"] == agent_id for a in listed):
+		frappe.throw(_("Agent '{0}' is not listed for this lead.").format(agent_id), frappe.DoesNotExistError)
+
+	frappe.db.delete("A2C Pending Lead Assignment", {"lead": lead_id})
+	frappe.get_doc(
+		{
+			"doctype": "A2C Pending Lead Assignment",
+			"lead": lead_id,
+			"kind": kind,
+			"agent_id": agent_id,
+			"agent_email": email if kind == registry_agents.BANK_AGENT else None,
+		}
+	).insert(ignore_permissions=True)
+	return success_response(
+		data={"lead_id": lead_id, "assigned_to": None, "pending": True},
+		message="The agent has not signed in to A2C yet; the lead is theirs from their first sign-in.",
+	)
+
+
+def apply_pending_assignments(user: str) -> None:
+	"""On `user`'s sign-in, hand them the leads held for their registry ID or email."""
+	row = frappe.db.get_value("User", user, ["da_registry_id", "email", "oan_login_email"], as_dict=True)
+	if not row:
+		return
+	emails = {e.strip().lower() for e in (row.email, row.oan_login_email) if e}
+	pending = []
+	if row.da_registry_id:
+		pending += frappe.get_all(
+			"A2C Pending Lead Assignment",
+			filters={"kind": "da", "agent_id": row.da_registry_id},
+			pluck="name",
+			ignore_permissions=True,
+		)
+	if emails:
+		pending += frappe.get_all(
+			"A2C Pending Lead Assignment",
+			filters={"kind": "bank_agent", "agent_email": ["in", list(emails)]},
+			pluck="name",
+			ignore_permissions=True,
+		)
+	for name in set(pending):
+		lead_id = frappe.db.get_value("A2C Pending Lead Assignment", name, "lead")
+		_apply_assignment(lead_id, user, ignore_permissions=True)
+		frappe.delete_doc("A2C Pending Lead Assignment", name, ignore_permissions=True)
 
 
 @route("/v1/leads/<lead_id>/comments", methods=("POST",), summary="Add a comment to a lead")

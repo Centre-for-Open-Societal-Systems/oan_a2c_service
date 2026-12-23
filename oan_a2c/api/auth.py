@@ -133,7 +133,21 @@ FARMER_LOGIN_OPTION = "beneficiary"
 
 
 def on_delegated_login(user: str, principal: dict, login_option: str) -> bool:
-	"""`oan_auth_on_delegated_login` hook: bind a delegated login to what scopes it.
+	"""`oan_auth_on_delegated_login` hook: bind the login, then hand the user the leads held for them."""
+	from oan_a2c.api.v1.leads import apply_pending_assignments
+
+	changed = _bind_delegated_login(user, principal, login_option)
+	if login_option != FARMER_LOGIN_OPTION:
+		# A held lead never blocks a sign-in; it is tried again at the next one.
+		try:
+			apply_pending_assignments(user)
+		except Exception:
+			frappe.log_error(frappe.get_traceback(), f"Pending lead assignments for {user}")
+	return changed
+
+
+def _bind_delegated_login(user: str, principal: dict, login_option: str) -> bool:
+	"""Bind a delegated login to what scopes it.
 
 	A farmer (the `beneficiary` option) gets their profile, and so their User Permission.
 	A partner-realm user is bound to their bank via `partner_id`, as follows.

@@ -25,6 +25,12 @@ OPENG2P_PARTNER_ENV = {
 	"partner_username": "OAN_OPENG2P_PARTNER_USERNAME",
 	"partner_password": "OAN_OPENG2P_PARTNER_PASSWORD",
 }
+# The staff-realm service account that lists agents in the registries, read from the Secret the
+# chart's openg2pStaffSecret names.
+OPENG2P_STAFF_ENV = {
+	"staff_client_id": "OAN_OPENG2P_STAFF_CLIENT_ID",
+	"staff_client_secret": "OAN_OPENG2P_STAFF_CLIENT_SECRET",
+}
 
 
 def sync():
@@ -69,7 +75,7 @@ def sync_iam_services():
 
 def sync_openg2p_settings():
 	"""Set the `A2C OpenG2P Settings` fields given in $OAN_OPENG2P_SETTINGS (a JSON map) and the partner
-	credentials in $OAN_OPENG2P_PARTNER_*.
+	credentials in $OAN_OPENG2P_PARTNER_* and $OAN_OPENG2P_STAFF_*.
 
 	Empty values are skipped, so a field left out or a credential missing from the Secret keeps what
 	the DB has. Password fields are stored encrypted with the site's encryption_key.
@@ -79,7 +85,7 @@ def sync_openg2p_settings():
 		for fieldname, value in json.loads(os.environ.get(OPENG2P_SETTINGS_ENV) or "{}").items()
 		if value not in (None, "")
 	}
-	for fieldname, env in OPENG2P_PARTNER_ENV.items():
+	for fieldname, env in {**OPENG2P_PARTNER_ENV, **OPENG2P_STAFF_ENV}.items():
 		if os.environ.get(env):
 			values[fieldname] = os.environ[env]
 	if not values:

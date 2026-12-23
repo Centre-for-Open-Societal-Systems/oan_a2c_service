@@ -16,6 +16,13 @@
     "farmer_register_id",
     "da_registry_api_url",
     "da_register_id",
+    "registry_agents_section",
+    "participant_registry_api_url",
+    "staff_register_id",
+    "column_break_registry_agents",
+    "staff_realm",
+    "staff_client_id",
+    "staff_client_secret",
     "location_levels",
     "verify_ssl",
     "partner_section",
@@ -270,6 +277,46 @@
       "fieldname": "national_id_format_hint",
       "fieldtype": "Data",
       "label": "National ID Format Hint"
+    },
+    {
+      "fieldname": "registry_agents_section",
+      "fieldtype": "Section Break",
+      "label": "Registry Agents"
+    },
+    {
+      "description": "Participant Registry staff API base URL. Lists the Bank Agents of a woreda when a lead is assigned (POST /register-data/search_in_a_register).",
+      "fieldname": "participant_registry_api_url",
+      "fieldtype": "Data",
+      "options": "URL",
+      "label": "Participant Registry Staff API URL"
+    },
+    {
+      "default": "9c4f5a1b-7d0e-4f6a-8b5c-1e8d4b0f6c10",
+      "description": "Id of the Staff register in the Participant Registry.",
+      "fieldname": "staff_register_id",
+      "fieldtype": "Data",
+      "label": "Staff Register ID"
+    },
+    {
+      "fieldname": "column_break_registry_agents",
+      "fieldtype": "Column Break"
+    },
+    {
+      "default": "staff",
+      "description": "Keycloak realm of the one service-account client A2C uses to list agents in both registries.",
+      "fieldname": "staff_realm",
+      "fieldtype": "Data",
+      "label": "Staff Realm"
+    },
+    {
+      "fieldname": "staff_client_id",
+      "fieldtype": "Data",
+      "label": "Staff Client ID"
+    },
+    {
+      "fieldname": "staff_client_secret",
+      "fieldtype": "Password",
+      "label": "Staff Client Secret"
     }
   ],
   "issingle": 1,
