@@ -25,6 +25,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	mask_fayda_id,
 	redact_fayda_ids,
 )
+from oan_a2c.a2c_marketplace.lead_label import assigned_status_label
 from oan_a2c.a2c_marketplace.loan_workflow import draft_state, successful_states, terminal_states
 from oan_a2c.a2c_marketplace.permissions import get_user_bank, get_user_farmer_profile, holds
 from oan_a2c.a2c_marketplace.stages import (
@@ -426,6 +427,11 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 			}
 		)
 		consent_id = profile.consent_id or consent_id
+
+	if lead_id:
+		data["status_label"] = assigned_status_label(
+			lead_doc, profile.woreda if profile else None, profile.kebele if profile else None
+		)
 
 	consent_fayda_id = None
 	if consent_id:
