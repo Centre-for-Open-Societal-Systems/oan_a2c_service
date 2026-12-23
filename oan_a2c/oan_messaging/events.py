@@ -16,6 +16,9 @@ application_completed   same, to a terminal Success state under any other label:
                         notice, because a bank may close before paying out
 visit_scheduled         A2C Visit Schedule inserted with status Scheduled
 visit_cancelled         A2C Visit Schedule status changed to Cancelled
+lead_assigned           A2C Lead's ``assigned_to`` set, with no upcoming visit; to the agent
+lead_assigned_visit     same with an upcoming visit, or a visit scheduled on an assigned lead;
+                        to the agent. A visit on an unassigned lead sends the agent nothing
 ======================  ===================================================================
 
 The wording is a core Notification per event, seeded by ``setup/notifications.py`` and

@@ -195,6 +195,11 @@ doc_events = {
 		"after_insert": "oan_a2c.oan_messaging.notify.on_visit_insert",
 		"on_update": "oan_a2c.oan_messaging.notify.on_visit_update",
 	},
+	# The assigned agent's SMS, with the next visit if there is one.
+	"A2C Lead": {
+		"after_insert": "oan_a2c.oan_messaging.notify.on_lead_insert",
+		"on_update": "oan_a2c.oan_messaging.notify.on_lead_update",
+	},
 	"A2C Credit Information": {
 		"after_insert": "oan_a2c.openagrinet_access_to_credit.doctype.a2c_credit_information.a2c_credit_information.sync_lead_loan_amount",
 		"on_update": "oan_a2c.openagrinet_access_to_credit.doctype.a2c_credit_information.a2c_credit_information.sync_lead_loan_amount",

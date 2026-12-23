@@ -1,4 +1,4 @@
-"""Seed the farmer SMS wording as core Notification records.
+"""Seed the SMS wording as core Notification records.
 
 One Notification per event on core's "Method" trigger: ``oan_messaging/notify.py`` fires
 them explicitly from the code that changes an application or visit, finds them by event
@@ -18,6 +18,7 @@ import frappe
 
 LOAN_APPLICATION = "A2C Loan Application"
 VISIT_SCHEDULE = "A2C Visit Schedule"
+LEAD = "A2C Lead"
 
 #: (event code, title, document type, English text, Jinja arguments)
 NOTIFICATION_EVENTS = (
@@ -76,6 +77,21 @@ NOTIFICATION_EVENTS = (
 		VISIT_SCHEDULE,
 		"OAN Credit: agent visit {0} on {1} is cancelled. Your agent will contact you to book a new time.",
 		("visit", "date"),
+	),
+	# These two go to the agent a lead is assigned to, not to the farmer.
+	(
+		"lead_assigned",
+		"Lead Assigned",
+		LEAD,
+		"OAN Credit: lead {0} has been assigned to you. Open the app to see the details.",
+		("lead",),
+	),
+	(
+		"lead_assigned_visit",
+		"Lead Assigned With Visit",
+		LEAD,
+		"OAN Credit: lead {0} has been assigned to you, with a visit on {1} at {2}, at {3}.",
+		("lead", "date", "time", "place"),
 	),
 )
 
