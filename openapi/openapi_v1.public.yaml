@@ -929,51 +929,6 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/UpdateTeamMemberRequest'
-  /v1/banks/me/team/{email}/password-reset:
-    post:
-      summary: Reset a team member's password
-      tags:
-      - Bank Onboarding & Administration
-      operationId: post_v1_banks_me_team_userId_password-reset
-      parameters:
-      - name: email
-        in: path
-        required: true
-        schema:
-          type: string
-        description: Team member's email address
-      responses:
-        '200':
-          description: Successful operation.
-          content:
-            application/json:
-              schema:
-                allOf:
-                - $ref: '#/components/schemas/StandardSuccessResponse'
-                - type: object
-                  properties:
-                    data:
-                      $ref: '#/components/schemas/MessageData'
-        '400':
-          $ref: '#/components/responses/400ValidationError'
-        '401':
-          $ref: '#/components/responses/401Unauthorized'
-        '403':
-          $ref: '#/components/responses/403Forbidden'
-        '404':
-          $ref: '#/components/responses/404NotFound'
-        '429':
-          $ref: '#/components/responses/429RateLimited'
-        '500':
-          $ref: '#/components/responses/500InternalError'
-      security:
-      - BearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ResetMemberPasswordRequest'
   /v1/banks/me/dashboard/stats:
     get:
       summary: Get the bank's dashboard metrics
@@ -5537,11 +5492,6 @@ components:
           minLength: 2
           title: Role
           type: string
-        password:
-          maxLength: 64
-          minLength: 8
-          title: Password
-          type: string
         phone_number:
           type: string
           description: Mobile number with dial code, e.g. +251911000000 (A2C-565). Must not belong to
@@ -5559,10 +5509,21 @@ components:
         language:
           type: string
           description: Language code (e.g. en, am), native name or English name, as on the profile update.
+        middle_name:
+          type: string
+          description: Father's name.
+        last_name:
+          type: string
+          description: Grandfather's name.
+        woreda:
+          type: string
+          maxLength: 140
+          description: A2C Administrative Area name. Required for a Bank Agent.
       required:
       - email
       - full_name
-      - password
+      - middle_name
+      - last_name
       - phone_number
       - gender
       - language
@@ -5583,16 +5544,6 @@ components:
         enabled:
           type: boolean
           nullable: true
-    ResetMemberPasswordRequest:
-      type: object
-      properties:
-        password:
-          maxLength: 64
-          minLength: 8
-          title: Password
-          type: string
-      required:
-      - password
     CreateProductRequest:
       type: object
       properties:

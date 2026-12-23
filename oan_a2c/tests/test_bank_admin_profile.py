@@ -6,9 +6,9 @@
 - PATCH /v1/me/profile refuses every user with 403 PERMISSION_DENIED and saves
   nothing (review of PR #215: bank staff are the only local users, and Farmer and
   Development Agent profiles do not come from oan_a2c).
-- Team list, invite, member update / password reset and create_user_account find
-  an account by its real address too (`user_by_email`), so an account
-  oan_auth_service created is neither listed under its synthetic id nor duplicated.
+- Team list, member update and create_user_account match an account by its real
+  address too (`user_by_email`), so an account oan_auth_service created is neither
+  listed under its synthetic id nor duplicated.
 """
 
 import unittest
@@ -26,13 +26,11 @@ from oan_a2c.a2c_marketplace.roles import (
 from oan_a2c.api.auth import get_user_profile, update_profile, user_by_email
 from oan_a2c.api.v1.auth import create_user_account
 from oan_a2c.api.v1.seller.onboarding import (
-	invite_team_member,
 	list_users,
-	reset_member_password,
 	update_user,
 )
 from oan_a2c.tests.test_bank_registration_contact import _bank_doc, _random_phone
-from oan_a2c.tests.test_users_api import _agent_details, _ensure_genders
+from oan_a2c.tests.test_users_api import _ensure_genders, _mock_registry
 
 SYNTHETIC_DOMAIN = "@id.openagrinet.internal"
 NOT_EDITABLE_MESSAGE = "Profile cannot be edited."
@@ -59,6 +57,10 @@ def _account(role: str, email: str | None, *, bank: str | None = None, name: str
 			{"doctype": "User Permission", "user": user, "allow": "A2C Participating Bank", "for_value": bank}
 		).insert(ignore_permissions=True)
 	return user
+
+
+def user_email(user: str) -> str:
+	return frappe.db.get_value("User", user, "oan_login_email")
 
 
 def _new_email(prefix: str) -> str:
@@ -193,11 +195,11 @@ class TestMyProfile(unittest.TestCase):
 
 
 class TestAccountEmailLookups(unittest.TestCase):
-	"""Team list, invite, member update / reset and create_user_account, for an account
+	"""Team list, member update and create_user_account, for an account
 	oan_auth_service created (synthetic docname, real address in oan_login_email).
 
-	Fixtures are committed and removed afterwards: invite_team_member rolls the
-	transaction back on its failure paths."""
+	Fixtures are committed and removed afterwards: the API rolls the transaction
+	back on its failure paths."""
 
 	def setUp(self):
 		frappe.set_user("Administrator")
@@ -215,7 +217,7 @@ class TestAccountEmailLookups(unittest.TestCase):
 			_account(BANK_AGENT_ROLE, self.member_email, bank=self.bank, name="Synthetic Member")
 		)
 		self.phone_only = self._track(_account(BANK_AGENT_ROLE, None, bank=self.bank, name="Phone Member"))
-		# Committed so invite_team_member's rollback on a failure path keeps them; _cleanup removes them.
+		# Committed so a rollback on a failure path keeps them; _cleanup removes them.
 		frappe.db.commit()  # nosemgrep
 
 	def _track(self, user: str) -> str:
@@ -224,7 +226,6 @@ class TestAccountEmailLookups(unittest.TestCase):
 
 	def _cleanup(self):
 		frappe.set_user("Administrator")
-		frappe.cache().delete_value(f"rl:reset_member_pwd:{self.admin}")
 		# A background job may still be updating a new user's Contact; MariaDB then
 		# refuses the delete ("Record has changed since last read"). Start over.
 		for attempt in range(3):
@@ -255,75 +256,28 @@ class TestAccountEmailLookups(unittest.TestCase):
 		self.assertIsNone(user_by_email(""))
 		self.assertIsNone(user_by_email(None))
 
-	def test_team_list_shows_real_addresses(self):
+	def test_team_list_leaves_out_the_caller_by_their_real_address(self):
+		registry = _mock_registry(self)
+		registry.list_members.return_value = [
+			{"registry_id": i, "email": e, "full_name": i, "enabled": 1, "role": BANK_AGENT_ROLE}
+			for i, e in (("STF-1", self.member_email), ("STF-2", user_email(self.admin)))
+		]
 		frappe.set_user(self.admin)
 
 		res = list_users()
 
 		self.assertEqual(res.get("status"), "success", res)
-		emails = {u["name"]: u["email"] for u in res["data"]["users"]}
-		self.assertEqual(emails[self.member], self.member_email)
-		# No address at all: the account name, so the client still has a key and an id.
-		self.assertEqual(emails[self.phone_only], self.phone_only)
-		self.assertNotIn("oan_login_email", res["data"]["users"][0])
+		self.assertEqual([u["email"] for u in res["data"]["users"]], [self.member_email])
 
-	def test_update_and_reset_accept_the_real_address(self):
+	def test_disable_by_the_real_address_closes_the_local_account(self):
+		registry = _mock_registry(self)
+		registry.find_member.return_value = {"registry_id": "STF-1", "email": self.member_email}
 		frappe.set_user(self.admin)
 
 		res = update_user(email=self.member_email, enabled=False)
+
 		self.assertEqual(res.get("status"), "success", res)
 		self.assertEqual(frappe.db.get_value("User", self.member, "enabled"), 0)
-
-		res = reset_member_password(email=self.member_email, password="ReIssued99")
-		self.assertEqual(res.get("status"), "success", res)
-		self.assertEqual(frappe.db.get_value("User", self.member, "oan_must_change_password"), 1)
-
-	def test_invite_with_the_address_of_an_auth_service_account_is_refused(self):
-		# Signed up through oan_auth_service, not in any bank.
-		email = _new_email("signed-up")
-		outsider = self._track(_account(DEVELOPMENT_AGENT_ROLE, email))
-		# Committed like the setUp fixtures: the refusal below rolls the transaction back.
-		frappe.db.commit()  # nosemgrep
-		# Creating users leaves "set up an outgoing email account" notices behind, which
-		# the error response would otherwise join into its message.
-		frappe.local.message_log = []
-		frappe.set_user(self.admin)
-
-		with patch("frappe.sendmail") as sendmail:
-			res = invite_team_member(
-				email=email, full_name="Dup Agent", password="TempIssued1", **_agent_details()
-			)
-
-		self.assertEqual(frappe.local.response.get("http_status_code"), 400)
-		self.assertEqual(res.get("message"), "Email already in use", res)
-		self.assertFalse(frappe.db.exists("User", email))
-		self.assertNotIn(BANK_AGENT_ROLE, frappe.get_roles(outsider))
-		sendmail.assert_not_called()
-
-	def test_invite_with_the_address_of_a_member_says_already_joined(self):
-		frappe.set_user(self.admin)
-
-		with patch("frappe.sendmail"):
-			res = invite_team_member(
-				email=self.member_email, full_name="Again", password="TempIssued1", **_agent_details()
-			)
-
-		self.assertEqual(res.get("status"), "success", res)
-		self.assertEqual(res["data"]["message"], "Team member has already joined.")
-		self.assertFalse(frappe.db.exists("User", self.member_email))
-
-	def test_invited_account_gets_the_login_email(self):
-		email = _new_email("invited")
-		self._track(email)
-		frappe.set_user(self.admin)
-
-		with patch("frappe.sendmail"):
-			res = invite_team_member(
-				email=email, full_name="New Agent", password="TempIssued1", **_agent_details()
-			)
-
-		self.assertEqual(res.get("status"), "success", res)
-		self.assertEqual(frappe.db.get_value("User", email, "oan_login_email"), email)
 
 	def test_create_user_account_returns_the_existing_account(self):
 		user = create_user_account(

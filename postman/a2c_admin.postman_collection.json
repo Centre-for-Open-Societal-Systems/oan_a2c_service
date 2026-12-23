@@ -1261,7 +1261,7 @@
             "description": "Provisions a new Bank Agent / Loan Officer in the caller's bank with a temporary password. Assigns the `A2C Bank Agent` role, sets `oan_must_change_password=1`, and creates bank `User Permission`.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{agent_email}}\",\n  \"full_name\": \"{{agent_name}}\",\n  \"role\": \"A2C Bank Agent\",\n  \"password\": \"TempPassword#2026\"\n}"
+              "raw": "{\n  \"email\": \"{{agent_email}}\",\n  \"full_name\": \"{{agent_name}}\",\n  \"middle_name\": \"Bekele\",\n  \"last_name\": \"Alemu\",\n  \"phone_number\": \"+251911000000\",\n  \"gender\": \"Male\",\n  \"language\": \"am\",\n  \"role\": \"A2C Bank Agent\",\n  \"woreda\": \"<A2C Administrative Area name>\"\n}"
             }
           },
           "response": []
@@ -1352,56 +1352,7 @@
           "response": []
         },
         {
-          "name": "5. Reissue Team Member Temporary Password",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test(\"Status code is 2xx\", function () {",
-                  "    pm.response.to.be.success;",
-                  "});",
-                  "pm.test(\"Response contains success status\", function () {",
-                  "    var res = pm.response.json();",
-                  "    pm.expect(res.status).to.eql('success');",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/v1/banks/me/team/{{agent_email}}/password-reset",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "v1",
-                "banks",
-                "me",
-                "team",
-                "{{agent_email}}",
-                "password-reset"
-              ]
-            },
-            "description": "Reissues a temporary password to an agent (forgotten password path). Terminates active sessions and requires password rotation at next sign-in.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"password\": \"NewTempPass#2026\"\n}"
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "6. Deactivate Team Member",
+          "name": "5. Deactivate Team Member",
           "event": [
             {
               "listen": "test",
