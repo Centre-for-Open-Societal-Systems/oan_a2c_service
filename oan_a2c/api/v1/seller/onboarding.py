@@ -17,6 +17,7 @@ from oan_auth_service.api.utils import (
 )
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from oan_a2c.a2c_marketplace import registry_staff
 from oan_a2c.a2c_marketplace.bank_profile import (
 	ENTITY_TYPE,
 	LEGAL_ENTITY_NAME,
@@ -32,6 +33,7 @@ from oan_a2c.a2c_marketplace.bank_registry_sync import REGISTRY_OWNED_FIELDS, is
 from oan_a2c.a2c_marketplace.permissions import (
 	assert_bank_active,
 	bank_staff_roles,
+	get_user_bank,
 	grants_of,
 	holds,
 	is_platform_admin,
@@ -223,12 +225,18 @@ class InviteTeamMemberSchema(BaseModel):
 	# Bank Admins may only create Bank Agents. The field stays in the contract so
 	# an explicit role is validated and rejected rather than silently ignored.
 	role: str = Field(default=BANK_AGENT_ROLE, min_length=2, max_length=140)
-	password: str = Field(..., min_length=8, max_length=64)
+	# A bank the registry knows has its people there: the registry wants the father's and
+	# grandfather's names, and a Bank Agent's woreda (an A2C Administrative Area name).
+	# The person sets their own password from the registry's mail, so none is sent.
+	middle_name: PersonName | None = None
+	last_name: PersonName | None = None
+	woreda: str | None = Field(None, max_length=140)
+	password: str | None = Field(None, min_length=8, max_length=64)
 
 	@field_validator("password")
 	@classmethod
-	def validate_pwd(cls, v: str) -> str:
-		return _validate_temp_password(v)
+	def validate_pwd(cls, v: str | None) -> str | None:
+		return _validate_temp_password(v) if v is not None else v
 
 	@field_validator("gender", "language", mode="before")
 	@classmethod
@@ -787,11 +795,14 @@ def update_bank_status(**kwargs):
 def invite_team_member(
 	email: str,
 	full_name: str,
-	password: str,
 	phone_number: str | None = None,
 	gender: str | None = None,
 	language: str | None = None,
 	role: str = BANK_AGENT_ROLE,
+	middle_name: str | None = None,
+	last_name: str | None = None,
+	woreda: str | None = None,
+	password: str | None = None,
 ):
 	"""Add a Bank Agent to the caller's bank with a temporary password.
 
@@ -829,6 +840,23 @@ def invite_team_member(
 	gender = _resolve_gender(gender)
 	# A code ("am"), native name or English name.
 	language = _resolve_language(language)
+
+	if registry_staff.uses_registry(bank):
+		return _invite_through_registry(
+			bank,
+			email=email,
+			first_name=full_name,
+			middle_name=middle_name,
+			last_name=last_name,
+			gender=gender,
+			language=language,
+			phone=phone_number,
+			role=role,
+			woreda=woreda,
+		)
+
+	if not password:
+		raise FieldValidationError(_("Password is required."), "password")
 
 	# By docname or by oan_login_email: an account oan_auth_service created is named
 	# `<hash>@id.openagrinet.internal` and keeps the address in oan_login_email.
@@ -920,6 +948,38 @@ def invite_team_member(
 	return success_response(data={"message": _("Team member invited successfully.")})
 
 
+def _invite_through_registry(
+	bank, *, email, first_name, middle_name, last_name, gender, language, phone, role, woreda
+):
+	"""Add the person in the registry; it mails them a link to set their own password."""
+	if role not in registry_staff.REGISTRY_ROLE:
+		frappe.throw(
+			_("A Bank Admin can invite a Bank Agent or a Bank Helpdesk only."), frappe.ValidationError
+		)
+	if not middle_name:
+		raise FieldValidationError(_("Father's name is required."), "middle_name")
+	if not last_name:
+		raise FieldValidationError(_("Grandfather's name is required."), "last_name")
+	if role == BANK_AGENT_ROLE and not woreda:
+		raise FieldValidationError(_("Woreda is required for a Bank Agent."), "woreda")
+
+	registry_staff.add_member(
+		bank=bank,
+		first_name=first_name,
+		middle_name=middle_name,
+		last_name=last_name,
+		gender=gender,
+		language=language,
+		email=email,
+		phone=phone,
+		role=role,
+		woreda=woreda,
+	)
+	return success_response(
+		data={"message": _("Invitation sent. {0} will get an email to set a password.").format(first_name)}
+	)
+
+
 # -----------------
 # 6. list_users
 # -----------------
@@ -935,6 +995,24 @@ def list_users():
 
 	if not bank:
 		frappe.throw(_("No bank associated with the current user."))
+
+	if registry_staff.uses_registry(bank):
+		mine = account_email(frappe.get_doc("User", user).as_dict()) or user
+		members = [
+			{
+				"name": m["registry_id"],
+				"email": m["email"],
+				"first_name": m["full_name"],
+				"enabled": m["enabled"],
+				"role": m["role"],
+				"last_active": None,
+				"must_change_password": False,
+				"registry_managed": True,
+			}
+			for m in registry_staff.list_members(bank)
+			if m["email"] and m["email"].casefold() != str(mine).casefold()
+		]
+		return success_response(data={"users": members})
 
 	# Find all users that have a User Permission for this bank
 	permissions = frappe.get_all(
@@ -985,7 +1063,11 @@ def list_users():
 class UpdateUserSchema(BaseModel):
 	email: RequiredEmail
 	full_name: PersonName | None = None
+	# A name change in the registry carries all three names.
+	middle_name: PersonName | None = None
+	last_name: PersonName | None = None
 	role: str | None = Field(None, max_length=140)
+	woreda: str | None = Field(None, max_length=140)
 	enabled: bool | None = None
 
 
@@ -1041,13 +1123,84 @@ def _assert_can_manage_member(email: str) -> tuple[bool, bool]:
 	return platform_admin, bank_admin
 
 
+def _update_through_registry(bank, email, *, full_name, middle_name, last_name, role, woreda, enabled):
+	"""Change a person in the registry: one change request per section, each applied before the next."""
+	if not holds(frappe.session.user, "A2C Participating Bank", "write"):
+		frappe.throw(_("You do not have permission to manage users."), frappe.PermissionError)
+	member = registry_staff.find_member(bank, email)
+	if member["email"].casefold() == (
+		account_email(frappe.get_doc("User", frappe.session.user).as_dict()) or ""
+	):
+		frappe.throw(_("You cannot modify your own account through this endpoint."), frappe.ValidationError)
+	rid = member["registry_id"]
+
+	if full_name is not None or middle_name is not None or last_name is not None:
+		if not (full_name and middle_name and last_name):
+			frappe.throw(_("Give the first, father's and grandfather's names."), frappe.ValidationError)
+		registry_staff.change_member(
+			rid,
+			registry_staff.IDENTITY,
+			{"first_name": full_name, "middle_name": middle_name, "last_name": last_name},
+		)
+
+	if role is not None:
+		assert_can_assign(role)
+		if role not in registry_staff.REGISTRY_ROLE:
+			frappe.throw(_("A Bank Admin can set Bank Agent or Bank Helpdesk only."), frappe.ValidationError)
+		fields = {"role": registry_staff.REGISTRY_ROLE[role]}
+		if woreda:
+			fields["geo_lowest_level_value_id"] = woreda
+			fields["geo_code_hierarchy_json"] = registry_staff.geo_hierarchy(woreda)
+		registry_staff.change_member(rid, registry_staff.BANK, fields)
+
+	if enabled is not None:
+		registry_staff.change_member(
+			rid,
+			registry_staff.RECORD,
+			{"record_status": "ACTIVE"}
+			if enabled
+			else {"record_status": "INACTIVE", "record_status_reason": "Disabled by the bank admin"},
+		)
+		# Keycloak closes the account at the registry worker's next run (up to 10 minutes);
+		# a person who has already signed in to A2C loses access here at once.
+		local = user_by_email(email)
+		if local and local != frappe.session.user:
+			frappe.db.set_value("User", local, "enabled", 1 if enabled else 0)
+
+	frappe.logger("oan_a2c").info(f"registry staff changed by={frappe.session.user} email={email}")
+	return success_response(message=_("User updated successfully."))
+
+
 @bank_route("/me/team/<email>", methods=("PATCH",), summary="Update team member")
 @validate_request(UpdateUserSchema)
 @handle_api_errors
 @api_doc(summary="Update a team member", tags=["Bank Onboarding & Administration"])
 def update_user(
-	email: str, full_name: str | None = None, role: str | None = None, enabled: bool | None = None
+	email: str,
+	full_name: str | None = None,
+	role: str | None = None,
+	enabled: bool | None = None,
+	middle_name: str | None = None,
+	last_name: str | None = None,
+	woreda: str | None = None,
 ):
+	caller_bank = get_user_bank(frappe.session.user)
+	if (
+		caller_bank
+		and not is_platform_admin(frappe.session.user)
+		and registry_staff.uses_registry(caller_bank)
+	):
+		return _update_through_registry(
+			caller_bank,
+			email,
+			full_name=full_name,
+			middle_name=middle_name,
+			last_name=last_name,
+			role=role,
+			woreda=woreda,
+			enabled=enabled,
+		)
+
 	# The team list returns a member's real address; find the account it belongs to.
 	email = user_by_email(email) or email
 	_assert_can_manage_member(email)
@@ -1100,6 +1253,15 @@ def reset_member_password(email: str, password: str):
 	That is deliberate — when the reason for the reset is a suspected compromise,
 	"issue a new password" has to also mean "cut off the current session".
 	"""
+	if registry_staff.uses_registry(get_user_bank(frappe.session.user)):
+		frappe.throw(
+			_(
+				"A password is set by the member, from the link the registry emailed them. "
+				"They can also use Forgot password on the sign-in page."
+			),
+			frappe.ValidationError,
+		)
+
 	# The team list returns a member's real address; find the account it belongs to.
 	email = user_by_email(email) or email
 	_assert_can_manage_member(email)
