@@ -5,14 +5,15 @@ website, logo, registered address, work email and phone, GRO and ops contacts, a
 document. A2C copies them from the registry's full record and refuses its own edits of them
 (`is_registry_managed`). A2C keeps only what the registry has no field for.
 
-The status follows the registry in one direction only: an inactive organisation is
-suspended. An active one changes nothing, so a suspension A2C made for its own reasons is
-never lifted by the sync; reactivating a bank stays A2C's decision. A bank new to A2C
-starts In Review, since A2C's own activation checks still apply to it.
+The status follows the registry both ways: an active organisation is Active here, an
+inactive one Suspended. The KYC and contact checks A2C makes before activating a bank it
+onboarded itself do not apply: the registry onboarded this one.
 
 Runs every 15 minutes (`hooks.scheduler_events`) and when a partner login names a bank A2C
 does not have yet (`sync_if_stale`).
 """
+
+import re
 
 import frappe
 import requests
@@ -52,6 +53,20 @@ FIELD_MAP = {
 	"ops_name": "ops_name",
 	"ops_mobile": "ops_mobile",
 }
+# The registry takes an Ethiopian number as typed locally (0911234567); A2C stores it in international form.
+PHONE_FIELDS = ("registered_phone", "gro_mobile", "ops_mobile")
+
+
+def _international(number: str) -> str:
+	"""`0911234567` or `251911234567` as `+251911234567`; anything else is left for A2C to validate."""
+	digits = number.replace(" ", "").replace("-", "")
+	if re.fullmatch(r"0[79]\d{8}", digits):
+		return "+251" + digits[1:]
+	if re.fullmatch(r"251[79]\d{8}", digits):
+		return "+" + digits
+	return number
+
+
 # The registry's own files: the logo is the record's image, the KYC document sits in this section.
 FILE_FIELDS = ("logo", "kyc_document")
 KYC_SECTION_ID = "org_documents_section_04"
@@ -164,15 +179,21 @@ def _apply(hit: dict, record_status: str) -> str:
 	approved_at = hit.get("last_approved_at")
 	seen_key = f"bank_registry_seen:{partner_id}"
 	if name and approved_at and frappe.cache().get_value(seen_key) == approved_at:
-		return _suspend_if_inactive(name, record_status)
+		return _follow_status(name, record_status)
 
 	record = _record(internal_record_id)
 	values = {field: (str(record.get(source) or "").strip()) for field, source in FIELD_MAP.items()}
+	for field in PHONE_FIELDS:
+		values[field] = _international(values[field])
 	if not (values["bank_name"] and values["bank_code"]):
 		return "skipped"
 
 	if not name:
-		doc = frappe.get_doc({"doctype": DOCTYPE, "entity_type": "Bank", **values})
+		# The registry has no country for an organisation (its `country_code` is empty) and A2C
+		# requires one; the marketplace serves Ethiopia.
+		doc = frappe.get_doc(
+			{"doctype": DOCTYPE, "entity_type": "Bank", "registered_country": "Ethiopia", **values}
+		)
 		doc.insert(ignore_permissions=True)
 		result = "created"
 	else:
@@ -184,8 +205,8 @@ def _apply(hit: dict, record_status: str) -> str:
 
 	if _attach_files(doc, record):
 		result = "updated" if result == "skipped" else result
-	if record_status == INACTIVE and doc.status != "Suspended":
-		doc.status = "Suspended"
+	if doc.status != _status_for(record_status):
+		doc.status = _status_for(record_status)
 		result = "updated" if result == "skipped" else result
 	if result != "skipped" or doc.has_value_changed("status"):
 		doc.save(ignore_permissions=True)
@@ -194,11 +215,18 @@ def _apply(hit: dict, record_status: str) -> str:
 	return result
 
 
-def _suspend_if_inactive(name: str, record_status: str) -> str:
-	if record_status != INACTIVE or frappe.db.get_value(DOCTYPE, name, "status") == "Suspended":
+def _status_for(record_status: str) -> str:
+	"""A2C's status for a registry organisation: Active while it is, Suspended once it is not."""
+	return "Active" if record_status == ACTIVE else "Suspended"
+
+
+def _follow_status(name: str, record_status: str) -> str:
+	"""Bring a bank whose record the registry has not touched since the last pass to its status."""
+	target = _status_for(record_status)
+	if frappe.db.get_value(DOCTYPE, name, "status") == target:
 		return "skipped"
 	doc = frappe.get_doc(DOCTYPE, name)
-	doc.status = "Suspended"
+	doc.status = target
 	doc.save(ignore_permissions=True)
 	return "updated"
 
