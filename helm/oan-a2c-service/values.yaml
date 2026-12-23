@@ -60,8 +60,9 @@ iamServices:
   label: Partner
   enabled: 1
   sort_order: 25
-  base_url: "https://partner-iam.{{ .Values.global.baseDomain }}"
-  provider_id: 1
+  # Partner logins go through the same IAM host as staff; provider 13 is the `partner` realm on it.
+  base_url: "https://staff-iam.{{ .Values.global.baseDomain }}"
+  provider_id: 13
   issuer: "https://keycloak.{{ .Values.global.baseDomain }}/realms/partner"
   client_id: partner-portal
   application: oan-client
