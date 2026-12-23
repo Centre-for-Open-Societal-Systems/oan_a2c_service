@@ -201,12 +201,22 @@ def _never_block_assignee(lead: Any, visit: Any | None = None) -> None:
 		)
 
 
+def _never_block_visit_assignee(visit: Any) -> None:
+	"""Tell the lead's agent about a new visit; a lead nobody holds sends nothing."""
+	try:
+		lead = visit.get("lead")
+		if lead and frappe.db.get_value("A2C Lead", lead, "assigned_to"):
+			notify_assignee(frappe.get_doc("A2C Lead", lead), visit)
+	except Exception as exc:
+		frappe.log_error(
+			f"A2C SMS not queued for {visit.name}/assignee: {type(exc).__name__}", "OAN Messaging"
+		)
+
+
 def on_visit_insert(doc: Any, method: str | None = None) -> None:
 	if (doc.get("status") or "Scheduled") == "Scheduled":
 		_never_block("visit_scheduled", doc)
-		lead = doc.get("lead")
-		if lead and frappe.db.get_value("A2C Lead", lead, "assigned_to"):
-			_never_block_assignee(frappe.get_doc("A2C Lead", lead), doc)
+		_never_block_visit_assignee(doc)
 
 
 def on_visit_update(doc: Any, method: str | None = None) -> None:
