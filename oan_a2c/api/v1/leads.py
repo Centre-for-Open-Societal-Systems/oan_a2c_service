@@ -380,6 +380,21 @@ def get_leads(**kwargs):
 		order_by=order_by,
 	)
 
+	# An assigned lead carries only the User link; show that user's name, not their login id.
+	assigned_users = {lead["assigned_to"] for lead in leads if lead.get("assigned_to")}
+	if assigned_users:
+		user_names = dict(
+			frappe.get_all(  # bank-scope-exempt: User is not a bank-scoped doctype
+				"User",
+				filters={"name": ["in", list(assigned_users)]},
+				fields=["name", "full_name"],
+				as_list=True,
+			)
+		)
+		for lead in leads:
+			if lead.get("assigned_to") and not lead.get("assignee_name"):
+				lead["assignee_name"] = user_names.get(lead["assigned_to"]) or None
+
 	# Fetch linked loan_type and loan_amount from Credit Information for each lead in a single query (resolving N+1 query issue)
 	if leads:
 		lead_names = [lead["name"] for lead in leads]
