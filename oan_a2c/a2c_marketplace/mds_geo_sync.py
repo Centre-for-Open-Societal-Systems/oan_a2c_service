@@ -45,7 +45,7 @@ class SyncInProgress(frappe.ValidationError):
 	http_status_code = 409
 
 
-def enqueue_sync(force: bool = False, after_commit: bool = False) -> str | None:
+def enqueue_sync(after_commit: bool = False) -> str | None:
 	"""Queue an MDS geography sync on the `long` background queue and return the job ID."""
 	settings = frappe.get_cached_doc(SETTINGS_DOCTYPE)
 	if not (settings.mds_base_url or "").strip():
@@ -57,7 +57,6 @@ def enqueue_sync(force: bool = False, after_commit: bool = False) -> str | None:
 		job_id="a2c_mds_geo_sync",
 		deduplicate=True,
 		enqueue_after_commit=after_commit,
-		force=force,
 	)
 	if after_commit:
 		return None
@@ -72,13 +71,18 @@ def enqueue_scheduled_sync() -> str | None:
 	if not cint(settings.mds_geo_sync_enabled) or not (settings.mds_base_url or "").strip():
 		return None
 	try:
-		return enqueue_sync(force=False)
+		return enqueue_sync()
 	except SyncInProgress:
 		return None
 
 
-def sync_from_mds(force: bool = False) -> dict:
-	"""Fetch the latest published geography from MDS and upsert A2C Administrative Area."""
+def sync_from_mds() -> dict:
+	"""Fetch the latest published geography from MDS and upsert A2C Administrative Area.
+
+	MDS is the source of truth, so every run applies it: a matching version number is not a
+	reason to skip, since the local tree can differ from that version (a seed, an edit, a
+	failed earlier run). Only rows that differ are written.
+	"""
 	settings = frappe.get_doc(SETTINGS_DOCTYPE)
 	base_url = (settings.mds_base_url or "").strip().rstrip("/")
 	if not base_url:
@@ -86,8 +90,6 @@ def sync_from_mds(force: bool = False) -> dict:
 
 	meta = _get_json(f"{base_url}/public/geography")
 	remote_version = cint(meta.get("version") or 0)
-	if not force and remote_version and cint(settings.mds_geo_version) == remote_version:
-		return {"skipped": True, "version": remote_version}
 
 	level_order = _level_order(meta.get("levels") or [])
 	units = _fetch_all_units(base_url, version=remote_version or None)
