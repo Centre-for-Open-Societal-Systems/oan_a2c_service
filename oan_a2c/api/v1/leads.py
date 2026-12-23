@@ -676,7 +676,7 @@ def add_lead_credit_info(**kwargs):
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
 	if lead_status in terminal_lead_statuses():
 		frappe.throw(
-			_("Visit cannot be scheduled because the lead is already {0}.").format(_(lead_status)),
+			_("Credit information cannot be added because the lead is already {0}.").format(_(lead_status)),
 			frappe.ValidationError,
 		)
 
@@ -768,7 +768,7 @@ def update_lead_credit_info(**kwargs):
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
 	if lead_status in terminal_lead_statuses():
 		frappe.throw(
-			_("Visit cannot be scheduled because the lead is already {0}.").format(_(lead_status)),
+			_("Credit information cannot be edited because the lead is already {0}.").format(_(lead_status)),
 			frappe.ValidationError,
 		)
 	if frappe.db.get_value("A2C Credit Information", credit_info_id, "lead") != lead_id:
@@ -841,7 +841,7 @@ def update_lead_status(**kwargs):
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
 	if lead_status in terminal_lead_statuses():
 		frappe.throw(
-			_("Visit cannot be scheduled because the lead is already {0}.").format(_(lead_status)),
+			_("Lead status cannot be changed because the lead is already {0}.").format(_(lead_status)),
 			frappe.ValidationError,
 		)
 
@@ -1053,7 +1053,7 @@ def assign_lead(**kwargs):
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
 	if lead_status in terminal_lead_statuses():
 		frappe.throw(
-			_("Visit cannot be scheduled because the lead is already {0}.").format(_(lead_status)),
+			_("Lead cannot be assigned because the lead is already {0}.").format(_(lead_status)),
 			frappe.ValidationError,
 		)
 

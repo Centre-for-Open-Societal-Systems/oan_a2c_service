@@ -311,36 +311,40 @@ class TestConsentAPI(unittest.TestCase):
 		)
 
 	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
-	def test_request_otp_rejected_once_lead_verified(self, MockClient):
-		"""A2C-561: an assigned (or later) lead takes no new consent request; a Verified one still
-		does, until it is assigned. Rejected has its own message (A2C-571), see
-		test_request_otp_refused_on_rejected_lead."""
-		for status in (
-			ASSIGNED_BANK_AGENT,
-			ASSIGNED_DEVELOPMENT_AGENT,
-			"Loan In Review",
-			"Loan Approved",
-			"Loan Disbursed",
-		):
+	def test_request_otp_allowed_until_lead_is_terminal(self, MockClient):
+		"""An assigned lead, or one on a loan still in progress, can be asked for consent again."""
+		for status in (ASSIGNED_BANK_AGENT, ASSIGNED_DEVELOPMENT_AGENT, "Loan In Review", "Loan Approved"):
 			with self.subTest(status=status):
-				frappe.db.set_value("A2C Lead", "TEST-LEAD-CONSENT", "status", status, update_modified=False)
+				self._set_lead_status(status)
 				try:
 					response = self._setup_request_otp(MockClient.return_value)
 				finally:
-					frappe.db.set_value(
-						"A2C Lead", "TEST-LEAD-CONSENT", "status", "Active", update_modified=False
-					)
+					self._set_lead_status("Active")
+
+				self.assertEqual(response.get("status"), "success")
+				frappe.delete_doc(
+					"A2C Consent Request",
+					response["data"]["consent_request"],
+					ignore_permissions=True,
+					force=True,
+				)
+
+	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
+	def test_request_otp_refused_on_terminal_loan(self, MockClient):
+		"""A disbursed or rejected loan settles the lead: no new consent request. A rejected
+		lead has its own message, see test_request_otp_refused_on_rejected_lead."""
+		for status in ("Loan Disbursed", "Loan Rejected"):
+			with self.subTest(status=status):
+				self._set_lead_status(status)
+				try:
+					response = self._setup_request_otp(MockClient.return_value)
+				finally:
+					self._set_lead_status("Active")
 
 				self.assertEqual(response.get("status"), "error")
 				self.assertEqual(response.get("code"), "VALIDATION_ERROR")
 				self.assertIn(f"already {status}", response.get("message", ""))
 		MockClient.return_value.create_otp_request.assert_not_called()
-		self.assertFalse(
-			frappe.db.exists(
-				"A2C Consent Request",
-				{"reference_doctype": "A2C Lead", "reference_name": "TEST-LEAD-CONSENT"},
-			)
-		)
 
 	def _set_lead_status(self, status):
 		frappe.db.set_value("A2C Lead", "TEST-LEAD-CONSENT", "status", status, update_modified=False)

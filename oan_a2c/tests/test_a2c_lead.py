@@ -1327,6 +1327,8 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 		from oan_a2c.api.v1.leads import schedule_visit
 
 		payload = "<a href='javascript:alert(1)'>Click me</a>Visit Notes"
+		# The class shares one lead, which the status reason test leaves Rejected.
+		frappe.db.set_value("A2C Lead", self.lead_id, "status", "Active", update_modified=False)
 		res = schedule_visit(
 			lead_id=self.lead_id,
 			visit_date="2026-06-20",

@@ -346,7 +346,7 @@ def _result(doc, outcome: str) -> dict:
 		# The lead follows only once verified; one still in the funnel stays where it is.
 		result["lead_status_updated"] = lead_status == lead_status_for_loan(doc.status)
 
-		sibling_apps = frappe.get_all(
+		sibling_apps = frappe.get_list(
 			"A2C Loan Application",
 			filters={"lead_id": doc.lead_id},
 			fields=["name", "external_id"],
