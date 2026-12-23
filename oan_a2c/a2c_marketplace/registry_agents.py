@@ -116,6 +116,11 @@ def _search(base_url, register_id, token, search_text, filter_by, start, page_le
 	return (body.get("response_body") or {}).get("response_payload") or []
 
 
+def _email(hit) -> str | None:
+	"""A hit's email: the registry sends it among the display fields, not as a top-level key."""
+	return hit.get("email") or _display_value(hit, "email")
+
+
 def _same(a, b) -> bool:
 	return str(a or "").strip().casefold() == str(b or "").strip().casefold() != ""
 
@@ -148,12 +153,12 @@ def list_agents(source, *, bank, woreda, kebele, search="", start=0, page_length
 			page_length,
 		)
 		return [
-			_agent(BANK_AGENT, h, h.get("email"), woreda)
+			_agent(BANK_AGENT, h, _email(h), woreda)
 			for h in hits
 			if _same(_display_value(h, "organisation_id"), partner_id)
 			and _same(_display_value(h, "role"), BANK_AGENT_ROLE)
 			and _same(_display_value(h, "woreda_name"), woreda)
-			and h.get("email")
+			and _email(h)
 		]
 
 	if not (s.da_registry_api_url and s.da_register_id and kebele):
@@ -168,7 +173,7 @@ def list_agents(source, *, bank, woreda, kebele, search="", start=0, page_length
 		page_length,
 	)
 	return [
-		_agent(DA, h, h.get("email"), _display_value(h, "woreda_name"))
+		_agent(DA, h, _email(h), _display_value(h, "woreda_name"))
 		for h in hits
 		if _same(_display_value(h, "kebele_name"), kebele) and h.get("functional_record_id")
 	]
