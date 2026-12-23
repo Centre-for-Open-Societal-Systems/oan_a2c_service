@@ -121,18 +121,18 @@
   "doctype": "Workflow State",
   "icon": "",
   "modified": "2026-06-29 13:03:15.924890",
-  "name": "Assigned - to Bank Agent",
+  "name": "Assigned to Bank Agent",
   "style": "Info",
-  "workflow_state_name": "Assigned - to Bank Agent"
+  "workflow_state_name": "Assigned to Bank Agent"
  },
  {
   "docstatus": 0,
   "doctype": "Workflow State",
   "icon": "",
   "modified": "2026-06-29 13:03:15.924890",
-  "name": "Assigned - to Development Agent",
+  "name": "Assigned to Development Agent",
   "style": "Info",
-  "workflow_state_name": "Assigned - to Development Agent"
+  "workflow_state_name": "Assigned to Development Agent"
  },
  {
   "docstatus": 0,
