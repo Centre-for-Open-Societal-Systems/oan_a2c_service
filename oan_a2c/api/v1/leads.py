@@ -33,6 +33,8 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 )
 from oan_a2c.a2c_marketplace.lead_status import (
 	ACTIVE,
+	ASSIGNED_BANK_AGENT,
+	ASSIGNED_STATUSES,
 	REJECTED,
 	VERIFIED_STATUSES,
 	lead_statuses,
@@ -191,6 +193,40 @@ class GetVisitSchedulesSchema(BaseModel):
 class UpdateVisitScheduleStatusSchema(BaseModel):
 	schedule_id: str = Field(..., min_length=1)
 	status: Literal["Scheduled", "Completed", "Cancelled", "Missed"]
+
+
+def _assigned_status_labels(leads: list[dict], profile_map: dict) -> dict[str, str]:
+	"""How an assigned lead's status reads: who holds it and where, per lead name.
+
+	The stored status stays the workflow state; this is only its label. A bank agent's lead
+	reads "(Assigned) to <bank>, <woreda>", a Development Agent's "(Assigned) to <name>,
+	Extension Dept, <kebele>", the place being the farmer's. A part with no value is left out.
+	"""
+	assignees = {l["assigned_to"] for l in leads if l.get("assigned_to") and l["status"] in ASSIGNED_STATUSES}
+	if not assignees:
+		return {}
+	full_names = dict(
+		frappe.get_all(
+			"User", filters={"name": ["in", list(assignees)]}, fields=["name", "full_name"], as_list=True
+		)
+	)
+	bank_names = {}
+	for user in assignees:
+		bank = get_user_bank(user)
+		bank_names[user] = frappe.db.get_value("A2C Participating Bank", bank, "bank_name") if bank else None
+
+	labels = {}
+	for lead in leads:
+		user = lead.get("assigned_to")
+		if not user or lead["status"] not in ASSIGNED_STATUSES:
+			continue
+		profile = profile_map.get(lead.get("farmer_profile")) or {}
+		if lead["status"] == ASSIGNED_BANK_AGENT:
+			parts = [bank_names.get(user), profile.get("woreda")]
+		else:
+			parts = [full_names.get(user) or user, "Extension Dept", profile.get("kebele")]
+		labels[lead["name"]] = _("(Assigned) to {0}").format(", ".join(p for p in parts if p))
+	return labels
 
 
 @route("/v1/leads", methods=("GET",), summary="List and search leads")
@@ -457,6 +493,10 @@ def get_leads(**kwargs):
 			lead["region"] = profile.get("region") if profile else None
 			lead["woreda"] = profile.get("woreda") if profile else None
 			lead["kebele"] = profile.get("kebele") if profile else None
+
+		lead_labels = _assigned_status_labels(leads, profile_map)
+		for lead in leads:
+			lead["status_label"] = lead_labels.get(lead["name"])
 
 	total_pages = -(-total_count // page_length)
 	has_next = start + page_length < total_count
