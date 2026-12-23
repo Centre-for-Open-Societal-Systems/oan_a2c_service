@@ -95,6 +95,13 @@ openg2pSettings:
   # search). Empty turns the warning off.
   da_registry_api_url: "https://da-registry.{{ .Values.global.baseDomain }}"
   da_register_id: "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90"
+  # The Participant Registry staff API, read for the Bank Agents of a woreda when a lead is assigned.
+  # Empty turns the Bank agents list off.
+  participant_registry_api_url: "https://participant-registry.{{ .Values.global.baseDomain }}"
+  # Id of the Staff register in the Participant Registry.
+  staff_register_id: "9c4f5a1b-7d0e-4f6a-8b5c-1e8d4b0f6c10"
+  # Realm of the one service account (openg2pStaffSecret) that lists agents in the DA and Participant registries.
+  staff_realm: "staff"
   # Admin levels compared for that warning, broadest first; each is a display_fields name that both the
   # farmer and DA registers return in a search hit. Differs per country.
   location_levels: "woreda_name,kebele_name"
@@ -107,6 +114,13 @@ openg2pSettings:
 # value. Empty name: no credentials from Kubernetes.
 openg2pPartnerSecret:
   name: oan-a2c-openg2p-partner
+
+# Secret with the credentials of the A2C service account in the `staff` Keycloak realm, created by a
+# Keycloak admin once per environment. It needs read access to the DA register and the Staff register.
+# Keys, each optional: client_id, client_secret. A missing key or Secret keeps the DB value. Empty name:
+# no credentials from Kubernetes.
+openg2pStaffSecret:
+  name: oan-a2c-openg2p-staff
 
 # Master Data Service (Geography) fields of `A2C OpenG2P Settings`, written by the same Job on
 # every install and upgrade. Empty: left as set on the desk.
