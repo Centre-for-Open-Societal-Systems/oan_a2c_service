@@ -56,6 +56,7 @@ from oan_a2c.api.auth import (
 	user_display_email,
 )
 from oan_a2c.api.utils import apply_status_transition
+from oan_a2c.api.v1 import da_services_client
 
 route = prefixed("/api")
 
@@ -1394,6 +1395,58 @@ def get_lead_call_logs(**kwargs):
 	)
 
 
+class RescheduleVisitSchema(BaseModel):
+	schedule_id: str = Field(..., min_length=1)
+	visit_date: str = Field(..., min_length=1, max_length=50)
+	visit_time: str = Field(..., min_length=1, max_length=50)
+	# DA Services' reschedule reasons; its field takes nothing else.
+	reason: (
+		Literal[
+			"Farmer unavailable",
+			"Weather or road access",
+			"Agent schedule conflict",
+			"Inputs not yet delivered",
+			"Other",
+		]
+		| None
+	) = None
+
+
+def _plan_da_visit(schedule) -> str | None:
+	"""Mirror a new visit to DA Services when a helpdesk handed the lead to a Development Agent.
+
+	Returns None for any other lead, including one a DA created and so holds: that visit stays in A2C.
+	"""
+	lead = frappe.db.get_value(
+		"A2C Lead", schedule.lead, ["owner", "assigned_to", "farmer_profile"], as_dict=True
+	)
+	da_user, profile = lead.assigned_to, lead.farmer_profile
+	if not da_user or da_user == lead.owner or "A2C Development Agent" not in frappe.get_roles(da_user):
+		return None
+
+	farmer = (
+		frappe.db.get_value(
+			"A2C Farmer Profile", profile, ["farmer_id", "first_name", "last_name"], as_dict=True
+		)
+		if profile
+		else None
+	)
+	if not farmer or not farmer.farmer_id:
+		frappe.throw(_("This lead has no Farmer ID, so a visit cannot be scheduled."), frappe.ValidationError)
+
+	return da_services_client.plan(
+		{
+			"user": da_user,
+			"farmer_id": farmer.farmer_id,
+			"farmer_name": " ".join(filter(None, [farmer.first_name, farmer.last_name])) or farmer.farmer_id,
+			"scheduled_at": f"{schedule.visit_date} {schedule.visit_time}",
+			"purpose": (schedule.meeting_location or "")[:140] or None,
+			# A2C sends the farmer's SMS itself (oan_messaging/notify.py).
+			"notify_farmer_sms": False,
+		}
+	)
+
+
 @route("/v1/visit-schedules", methods=("POST",), summary="Schedule a field visit")
 @validate_request(ScheduleVisitSchema)
 @handle_api_errors
@@ -1438,6 +1491,10 @@ def schedule_visit(**kwargs):
 	schedule.scheduled_by = frappe.session.user
 	schedule.status = "Scheduled"
 	schedule.insert(ignore_permissions=False)
+
+	# After the insert, so A2C's own checks run first; a refusal here rolls the insert back.
+	if da_services_client.enabled():
+		schedule.db_set("da_visit_id", _plan_da_visit(schedule))
 
 	# Insert Audit Event
 	audit_event = frappe.new_doc("A2C Lead Audit Event")
@@ -1570,11 +1627,65 @@ def update_visit_schedule_status(**kwargs):
 		frappe.throw(_("A2C Visit Schedule {0} not found").format(schedule_id), frappe.DoesNotExistError)
 
 	schedule = frappe.get_doc("A2C Visit Schedule", schedule_id)
+	previous = schedule.status
+	# DA Services cannot reopen a cancelled visit.
+	if schedule.da_visit_id and previous == "Cancelled" and status != previous:
+		frappe.throw(_("Cannot update status of a {0} visit.").format(previous), frappe.ValidationError)
 
 	schedule.status = status
 	schedule.save(ignore_permissions=False)
+
+	if status == "Cancelled" and previous != status and schedule.da_visit_id:
+		if da_services_client.enabled():
+			da_services_client.cancel(schedule.da_visit_id)
 
 	return success_response(
 		data={"schedule_id": schedule_id, "new_status": status},
 		message="Visit schedule status updated successfully.",
 	)
+
+
+@route(
+	"/v1/visit-schedules/<schedule_id>/reschedule", methods=("POST",), summary="Move a visit to a new time"
+)
+@validate_request(RescheduleVisitSchema)
+@handle_api_errors
+@api_doc(summary="Move a visit to a new time", tags=["CRM - Leads & Field Ops"])
+def reschedule_visit(**kwargs):
+	"""Move a Scheduled visit to a new date and time. The schedule id stays the same."""
+	schedule_id = kwargs.get("schedule_id")
+
+	lead = frappe.db.get_value("A2C Visit Schedule", schedule_id, "lead")
+	frappe.has_permission("A2C Lead", "read", doc=lead, throw=True)
+	if not lead:
+		frappe.throw(_("A2C Visit Schedule {0} not found").format(schedule_id), frappe.DoesNotExistError)
+
+	schedule = frappe.get_doc("A2C Visit Schedule", schedule_id)
+	schedule.check_permission("write")
+	if schedule.status != "Scheduled":
+		frappe.throw(_("Only a Scheduled visit can be rescheduled."), frappe.ValidationError)
+
+	schedule.visit_date = kwargs.get("visit_date")
+	schedule.visit_time = kwargs.get("visit_time")
+	schedule.save()
+
+	if schedule.da_visit_id and da_services_client.enabled():
+		schedule.db_set(
+			"da_visit_id",
+			da_services_client.reschedule(
+				schedule.da_visit_id,
+				scheduled_at=f"{schedule.visit_date} {schedule.visit_time}",
+				reason=kwargs.get("reason"),
+			),
+		)
+
+	audit_event = frappe.new_doc("A2C Lead Audit Event")
+	audit_event.lead = lead
+	audit_event.event_type = "Visit Rescheduled"
+	audit_event.event_title = "Visit Rescheduled"
+	audit_event.event_description = _("Visit moved to {0} at {1}.").format(
+		schedule.visit_date, schedule.visit_time
+	)
+	audit_event.insert()
+
+	return success_response(data={"schedule_id": schedule.name}, message="Visit rescheduled successfully.")

@@ -592,6 +592,7 @@ services:
     - /v1/leads/:lead_id/credit-info
     - /v1/loan-applications
     - /v1/visit-schedules
+    - /v1/visit-schedules/:schedule_id/reschedule
     methods:
     - POST
     plugins:

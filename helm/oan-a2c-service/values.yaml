@@ -105,6 +105,9 @@ openg2pSettings:
   organisation_register_id: "8b3e4f0a-6c9d-4e5f-9f4b-0d7c3a9e5b10"
   # Realm of the one service account (openg2pStaffSecret) that lists agents in the DA and Participant registries.
   staff_realm: "staff"
+  # DA Services site that field visits are mirrored to, with the openg2pStaffSecret service account.
+  # Empty keeps visits in A2C only.
+  da_services_url: ""
   # Admin levels compared for that warning, broadest first; each is a display_fields name that both the
   # farmer and DA registers return in a search hit. Differs per country.
   location_levels: "woreda_name,kebele_name"

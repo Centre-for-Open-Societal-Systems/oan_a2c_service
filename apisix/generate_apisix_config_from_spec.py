@@ -204,6 +204,7 @@ TIER_OVERRIDES = {
 	("GET", "/v1/visit-schedules"): "crm-internal",
 	("POST", "/v1/visit-schedules"): "crm-internal",
 	("PATCH", "/v1/visit-schedules/{schedule_id}/status"): "crm-internal",
+	("POST", "/v1/visit-schedules/{schedule_id}/reschedule"): "crm-internal",
 	# Domain 07: Loan Underwriting
 	("POST", "/v1/loan-applications"): "crm-internal",
 	("GET", "/v1/loan-applications"): "bank-partner-standard",

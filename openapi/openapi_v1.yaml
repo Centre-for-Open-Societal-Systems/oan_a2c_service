@@ -2877,6 +2877,46 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/UpdateVisitStatusRequest'
+  /v1/visit-schedules/{schedule_id}/reschedule:
+    post:
+      summary: Move a visit to a new time
+      tags:
+      - CRM - Leads & Field Ops
+      operationId: post_v1_visit-schedules_id_reschedule
+      x-legacy-rpc-method: oan_a2c.api.v1.leads.reschedule_visit
+      parameters:
+      - name: schedule_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Visit schedule document id
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/StandardSuccessResponse'
+                - type: object
+                  properties:
+                    data:
+                      $ref: '#/components/schemas/MessageData'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '429': *id005
+        '500': *id006
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RescheduleVisitRequest'
   /v1/loan-applications:
     post:
       summary: Convert a lead into a loan application
@@ -5514,6 +5554,29 @@ components:
       - zone
       - woreda
       - kebele
+    RescheduleVisitRequest:
+      type: object
+      properties:
+        visit_date:
+          type: string
+          minLength: 1
+          maxLength: 50
+        visit_time:
+          type: string
+          minLength: 1
+          maxLength: 50
+        reason:
+          enum:
+          - Farmer unavailable
+          - Weather or road access
+          - Agent schedule conflict
+          - Inputs not yet delivered
+          - Other
+          type: string
+          nullable: true
+      required:
+      - visit_date
+      - visit_time
     UpdateVisitStatusRequest:
       type: object
       properties:

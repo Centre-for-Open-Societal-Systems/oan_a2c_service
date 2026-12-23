@@ -16,6 +16,7 @@
     "farmer_register_id",
     "da_registry_api_url",
     "da_register_id",
+    "da_services_url",
     "registry_agents_section",
     "participant_registry_api_url",
     "staff_register_id",
@@ -124,6 +125,13 @@
       "fieldname": "da_register_id",
       "fieldtype": "Data",
       "label": "DA Register ID"
+    },
+    {
+      "description": "DA Services site, e.g. https://da-services.development.oanstaging.com. Field visits are mirrored there. Empty keeps them in A2C only.",
+      "fieldname": "da_services_url",
+      "fieldtype": "Data",
+      "label": "DA Services URL",
+      "options": "URL"
     },
     {
       "default": "woreda_name,kebele_name",
@@ -329,7 +337,7 @@
   ],
   "issingle": 1,
   "links": [],
-  "modified": "2026-12-14 18:30:00.000000",
+  "modified": "2026-12-23 18:00:00.000000",
   "modified_by": "Administrator",
   "module": "A2C Marketplace",
   "name": "A2C OpenG2P Settings",
