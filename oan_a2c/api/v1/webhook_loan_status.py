@@ -79,7 +79,7 @@ class LoanStatusUpdateRequest(BaseModel):
 @route(
 	"/v1/webhooks/loan-applications/status",
 	methods=("POST",),
-	auth="api_key",
+	auth=("jwt", "api_key"),
 	summary="Receive loan application status updates",
 )
 @validate_request(LoanStatusUpdateRequest)
@@ -92,9 +92,9 @@ def receive_loan_status(applications: list[dict], single: bool = False):
 	Webhook a bank calls to report the status of loan applications from its own system, one
 	or in bulk (up to 100 under `applications`).
 
-	Authentication is the same two hops as the lead webhook: the bank's gateway credential
-	is swapped for a Frappe API key/secret of its service user, which needs create and
-	write on A2C Loan Application. A service user bound to a bank reports for that bank only.
+	Authentication accepts a Bearer JWT (Keycloak/IAM) or, during transition, the bank
+	service user's Frappe API key/secret (`auth=("jwt", "api_key")`). The caller needs
+	create and write on A2C Loan Application. A user bound to a bank reports for that bank only.
 
 	`status` is resolved against the A2C Loan Application Workflow and the bank's stages, so
 	a state added to the workflow, or a stage the bank adds, is accepted with no change here.
@@ -345,4 +345,18 @@ def _result(doc, outcome: str) -> dict:
 		result["lead_status"] = lead_status
 		# The lead follows only once verified; one still in the funnel stays where it is.
 		result["lead_status_updated"] = lead_status == lead_status_for_loan(doc.status)
+
+		sibling_apps = frappe.get_all(
+			"A2C Loan Application",
+			filters={"lead_id": doc.lead_id},
+			fields=["name", "external_id"],
+		)
+		distinct_names = sorted({a["name"] for a in sibling_apps if a.get("name")})
+		distinct_external_ids = sorted({a["external_id"] for a in sibling_apps if a.get("external_id")})
+		has_mismatch = len(distinct_names) > 1 or len(distinct_external_ids) > 1
+		result["application_id_mismatch"] = has_mismatch
+		if has_mismatch:
+			result["conflicting_application_ids"] = sorted(
+				{a["external_id"] or a["name"] for a in sibling_apps if a["name"] != doc.name}
+			)
 	return result

@@ -38,6 +38,7 @@ from oan_a2c.a2c_marketplace.lead_status import (
 	REJECTED,
 	VERIFIED_STATUSES,
 	lead_statuses,
+	terminal_lead_statuses,
 )
 from oan_a2c.a2c_marketplace.lead_workflow import log_lead_status_change
 from oan_a2c.a2c_marketplace.permissions import (
@@ -670,8 +671,14 @@ def add_lead_credit_info(**kwargs):
 	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 	frappe.has_permission("A2C Credit Information", "create", throw=True)
 
-	if not frappe.db.exists("A2C Lead", lead_id):
+	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
+	if not lead_status:
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
+	if lead_status in terminal_lead_statuses():
+		frappe.throw(
+			_("Visit cannot be scheduled because the lead is already {0}.").format(_(lead_status)),
+			frappe.ValidationError,
+		)
 
 	# The controller checks the one-entry rule, the lead status and the product (its
 	# status, its bank's status and the amount range), and derives the loan type from
@@ -756,8 +763,14 @@ def update_lead_credit_info(**kwargs):
 	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 	frappe.has_permission("A2C Credit Information", "write", doc=credit_info_id, throw=True)
 
-	if not frappe.db.exists("A2C Lead", lead_id):
+	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
+	if not lead_status:
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
+	if lead_status in terminal_lead_statuses():
+		frappe.throw(
+			_("Visit cannot be scheduled because the lead is already {0}.").format(_(lead_status)),
+			frappe.ValidationError,
+		)
 	if frappe.db.get_value("A2C Credit Information", credit_info_id, "lead") != lead_id:
 		frappe.throw(
 			_("Credit Information {0} not found for lead {1}").format(credit_info_id, lead_id),
@@ -823,8 +836,14 @@ def update_lead_status(**kwargs):
 	# Enforce permissions before the existence check to prevent pre-auth resource enumeration
 	frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
 
-	if not frappe.db.exists("A2C Lead", lead_id):
+	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
+	if not lead_status:
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
+	if lead_status in terminal_lead_statuses():
+		frappe.throw(
+			_("Visit cannot be scheduled because the lead is already {0}.").format(_(lead_status)),
+			frappe.ValidationError,
+		)
 
 	# The workflow gates this: only a lead not yet on a loan can be rejected, and only by a
 	# helpdesk or platform admin. A move it has no transition for is refused.
@@ -1029,8 +1048,14 @@ def assign_lead(**kwargs):
 	# Enforce write permissions first to prevent pre-auth resource enumeration
 	frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
 
-	if not frappe.db.exists("A2C Lead", lead_id):
+	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
+	if not lead_status:
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
+	if lead_status in terminal_lead_statuses():
+		frappe.throw(
+			_("Visit cannot be scheduled because the lead is already {0}.").format(_(lead_status)),
+			frappe.ValidationError,
+		)
 
 	agent_kind = kwargs.get("agent_kind")
 	if agent_kind:
@@ -1257,12 +1282,16 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	apps = frappe.get_list(
 		"A2C Loan Application",
 		filters={"lead_id": lead_id},
-		fields=["name", "bank", "status", "stage_label"],
+		fields=["name", "external_id", "bank", "status", "stage_label"],
 	)
 	if not apps:
 		return []
 
 	app_by_name = {a["name"]: a for a in apps}
+	distinct_app_ids = sorted({a["name"] for a in apps if a.get("name")})
+	distinct_external_ids = sorted({a["external_id"] for a in apps if a.get("external_id")})
+	has_mismatch = len(distinct_app_ids) > 1 or len(distinct_external_ids) > 1
+
 	events = frappe.get_list(
 		"A2C Loan Application Audit Event",
 		filters={"loan_application": ["in", list(app_by_name.keys())]},
@@ -1299,6 +1328,10 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 		event["bank"] = bank_id
 		event["bank_code"] = bank_info.get("bank_code") or bank_id
 		event["bank_name"] = bank_info.get("bank_name") or bank_id
+		event["external_id"] = app_row.get("external_id")
+		event["application_id_mismatch"] = has_mismatch
+		event["lead_application_ids"] = distinct_app_ids
+		event["lead_external_ids"] = distinct_external_ids
 		event["application_status"] = app_row.get("stage_label") or app_row.get("status")
 		event["status_label"] = _extract_loan_audit_status(
 			event.get("event_type"), event.get("event_title"), event.get("event_description")
@@ -1386,8 +1419,14 @@ def schedule_visit(**kwargs):
 	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 	frappe.has_permission("A2C Visit Schedule", "create", throw=True)
 
-	if not frappe.db.exists("A2C Lead", lead_id):
+	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
+	if not lead_status:
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
+	if lead_status in terminal_lead_statuses():
+		frappe.throw(
+			_("Visit cannot be scheduled because the lead is already {0}.").format(_(lead_status)),
+			frappe.ValidationError,
+		)
 
 	schedule = frappe.new_doc("A2C Visit Schedule")
 	schedule.lead = lead_id

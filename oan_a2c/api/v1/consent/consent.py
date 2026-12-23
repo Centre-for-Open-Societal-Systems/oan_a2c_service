@@ -25,7 +25,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	is_same_fayda_id,
 	refuse_not_own_fayda_id,
 )
-from oan_a2c.a2c_marketplace.lead_status import consent_locked_statuses
+from oan_a2c.a2c_marketplace.lead_status import terminal_lead_statuses
 from oan_a2c.a2c_marketplace.lead_workflow import verify_lead_on_consent
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 
@@ -459,8 +459,9 @@ def request_otp(**kwargs):
 			frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
 		if lead_status == "Rejected":
 			frappe.throw(_(LEAD_REJECTED_MESSAGE), frappe.ValidationError)
-		# A2C-561: once the lead is assigned its consent is settled; no new consent request.
-		if lead_status in consent_locked_statuses():
+		# Consent remains allowed until the lead is rejected or its loan application is
+		# Disbursed/Rejected (terminal states).
+		if lead_status in terminal_lead_statuses():
 			frappe.throw(
 				_("Cannot request new consent because the lead is already {0}.").format(_(lead_status)),
 				frappe.ValidationError,
