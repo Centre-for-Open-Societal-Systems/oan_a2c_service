@@ -30,6 +30,7 @@ from oan_a2c.a2c_marketplace.lead_status import (
 from oan_a2c.a2c_marketplace.loan_workflow import DOCTYPE as LOAN_DOCTYPE
 from oan_a2c.a2c_marketplace.loan_workflow import move_action, pipeline_states, terminal_states
 from oan_a2c.api.utils import apply_status_transition
+from oan_a2c.oan_messaging.bell import notify_bell
 
 WORKFLOW_NAME = "A2C Lead Workflow"
 SYSTEM_ROLE = "System Manager"
@@ -234,35 +235,20 @@ def sync_lead_with_loan(loan_doc, method=None):
 		)
 
 
-def notify_lead_event(lead_id, subject, message=None, notification_type="Alert"):
-	"""Create a persistent Notification Log for a lead-related webhook event.
+def notify_lead_event(lead_id, event, notification_type="Alert", **fields):
+	"""Ring the bell of the lead's assigned agent for a lead-related webhook event.
 
-	Targets the lead's assigned agent (falls back to no-op if unassigned) so the
-	event shows up in the recipient's notification bell. This both persists to the
-	DB and pushes realtime via Frappe's Notification Log, so the bell updates live
-	and survives a reload.
-
-	Best-effort: never raises, so an inbound webhook is not failed just because a
-	notification could not be created.
+	The wording is the bell Notification for `event` (see `oan_messaging/bell.py`). An
+	unassigned lead has no one to tell, so it is a no-op. Best-effort, never raises, so an
+	inbound webhook is not failed just because a notification could not be created.
 	"""
 	try:
 		if not lead_id:
 			return
 		for_user = frappe.db.get_value("A2C Lead", lead_id, "assigned_to")
 		if not for_user:
-			# No assigned agent to notify; nothing to do.
 			return
-		frappe.get_doc(
-			{
-				"doctype": "Notification Log",
-				"for_user": for_user,
-				"type": notification_type,
-				"subject": subject,
-				"email_content": message or subject,
-				"document_type": "A2C Lead",
-				"document_name": lead_id,
-			}
-		).insert(ignore_permissions=True)
+		notify_bell(event, [for_user], frappe.get_doc("A2C Lead", lead_id), fields, notification_type)
 	except Exception:
 		# Notifications are non-critical; log and move on.
 		frappe.logger().warning(f"Could not create Notification Log for lead {lead_id}")

@@ -304,13 +304,7 @@ def process_consent_data(data, consent_doc_name, consent_request_id):
 		frappe.db.commit()
 		frappe.logger().info(f"✅ SUCCESS: Background webhook data saved for consent {consent_doc_name}")
 
-		notify_lead_event(
-			lead_id,
-			subject=frappe._("Consent data received for lead"),
-			message=frappe._("Farmer profile details from OpenG2P have been saved for consent {0}.").format(
-				consent_doc_name
-			),
-		)
+		notify_lead_event(lead_id, "lead_consent_received", consent=consent_doc_name)
 
 	except Exception as e:
 		frappe.db.rollback()
@@ -328,14 +322,7 @@ def process_consent_data(data, consent_doc_name, consent_request_id):
 				f"Failed to mark Consent Request {consent_doc_name} as Failed",
 			)
 
-		notify_lead_event(
-			lead_id,
-			subject=frappe._("Consent data processing failed"),
-			message=frappe._(
-				"Processing the OpenG2P consent webhook for {0} failed. See the Error Log."
-			).format(consent_doc_name),
-			notification_type="Alert",
-		)
+		notify_lead_event(lead_id, "lead_consent_failed", consent=consent_doc_name)
 
 		raise e
 

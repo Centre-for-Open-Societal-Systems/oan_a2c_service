@@ -5,10 +5,10 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import get_first_day, now_datetime
-from oan_auth_service.api.v1.notifications import notify_users
 
 from oan_a2c.a2c_marketplace.loan_workflow import draft_state
 from oan_a2c.a2c_marketplace.permissions import get_bank_members
+from oan_a2c.oan_messaging.bell import notify_bell
 
 
 class A2CLoanApplication(Document):
@@ -46,12 +46,11 @@ class A2CLoanApplication(Document):
 			return
 		self.flags.submitted_notified = True
 		label = self.lead_id or self.name
-		notify_users(
+		notify_bell(
+			"application_submitted_bank",
 			self._bank_recipients(),
-			subject="New loan application submitted",
-			message=f"New loan application submitted for {label} ({self.loan_product or 'no product'})",
-			doctype="A2C Loan Application",
-			docname=self.name,
+			self,
+			{"label": label, "product": self.loan_product or "no product"},
 		)
 
 	def notify_status_changed(self, reason=None):
@@ -64,15 +63,11 @@ class A2CLoanApplication(Document):
 			return
 		self.flags.status_notified = True
 		stage_name = self.stage_label or self.status
-		message = f"Loan Application {self.name} for {self.lead_id or self.name} has been {stage_name}"
-		if reason:
-			message += f"\nReason: {reason}"
-		notify_users(
+		notify_bell(
+			"application_status_bank",
 			self._bank_recipients() + self._agent_recipients(),
-			subject=f"Loan application {self.name} is now {stage_name}",
-			message=message,
-			doctype="A2C Loan Application",
-			docname=self.name,
+			self,
+			{"app": self.name, "label": self.lead_id or self.name, "stage": stage_name, "reason": reason},
 		)
 
 	def after_insert(self):
