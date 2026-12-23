@@ -1,4 +1,4 @@
-"""Public, aggregate-only chart data for the OAN programme dashboards.
+"""Aggregate-only chart data for the OAN programme dashboards.
 
 Serves the dashboard service contract the OAN dashboards use for every data
 source: `GET /api/v1/charts/<chart_id>` returns a list of aggregate rows. The
@@ -10,10 +10,9 @@ every 15 minutes (a2c_marketplace/dashboard_rollup.py). No request aggregates a
 transactional table, and each response reports the snapshot's time in
 `meta.as_of`.
 
-Guest access is deliberate at this layer: the dashboards hold no A2C user, and
-once the APISIX gateway enforces authorization it is the gateway that checks the
-dashboards' API key (see the spec's DashboardKeyAuth). What keeps the route safe
-here is what it can return:
+The route needs a bearer token whose user may read A2C Dashboard Snapshot (the
+"A2C Dashboard Viewer" role), the same way Grievance guards its charts. What the
+route can return is limited too:
 
 - Rows are counts and sums only. No farmer name, phone, ID number, consent
   field value or document ever reaches the snapshot, let alone a response.
@@ -39,7 +38,13 @@ from frappe.query_builder import DocType
 from frappe.rate_limiter import rate_limit
 from frappe.utils import getdate
 from oan_auth_service.api.router import prefixed
-from oan_auth_service.api.utils import api_doc, handle_api_errors, success_response, validate_request
+from oan_auth_service.api.utils import (
+	api_doc,
+	handle_api_errors,
+	require_permission,
+	success_response,
+	validate_request,
+)
 from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace import dashboard_rollup as rollup
@@ -548,12 +553,12 @@ CHARTS = {
 @route(
 	"/v1/charts/<chart_id>",
 	methods=("GET",),
-	allow_guest=True,
 	summary="Get aggregate data for a dashboard chart",
 )
 @validate_request(ChartFilterSchema)
 @handle_api_errors
 @api_doc(summary="Get aggregate data for a dashboard chart", tags=["Programme Dashboards"])
+@require_permission("A2C Dashboard Snapshot", "read")
 @rate_limit(limit=RATE_LIMIT_PER_MINUTE, seconds=60)
 def get_chart(**kwargs):
 	"""Aggregate rows for one dashboard chart, narrowed by provider and location."""
