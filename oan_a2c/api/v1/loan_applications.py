@@ -18,6 +18,7 @@ from oan_auth_service.api.utils import (
 )
 from pydantic import BaseModel, Field, model_validator
 
+from oan_a2c.a2c_marketplace.administrative_area import location_names
 from oan_a2c.a2c_marketplace.doctype_schemas import MAX_LOAN_AMOUNT, MAX_QUERY_AMOUNT
 from oan_a2c.a2c_marketplace.farmer_identity import (
 	hides_fayda_id,
@@ -424,6 +425,10 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 				"region": profile.region,
 				"woreda": profile.woreda,
 				"kebele": profile.kebele,
+				# The profile keeps no zone column; it is read off the area's path.
+				"zone": location_names(profile.administrative_area)["zone"]
+				if profile.administrative_area
+				else None,
 			}
 		)
 		consent_id = profile.consent_id or consent_id
