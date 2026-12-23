@@ -49,7 +49,8 @@ def locked_statuses() -> tuple[str, ...]:
 	return (REJECTED, *loan_statuses())
 
 
-def verified_or_later_statuses() -> tuple[str, ...]:
-	"""From verification onward the lead's inputs are settled: no new consent request may be
-	added to it (A2C-561)."""
-	return (*VERIFIED_STATUSES, *locked_statuses())
+def consent_locked_statuses() -> tuple[str, ...]:
+	"""From assignment onward the lead's inputs are settled: no new consent request may be
+	added to it (A2C-561). A lead that is only Verified is not assigned yet, so its consent
+	can still be asked again."""
+	return (*ASSIGNED_STATUSES, *locked_statuses())
