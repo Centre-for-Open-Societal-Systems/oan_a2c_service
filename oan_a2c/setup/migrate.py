@@ -5,6 +5,7 @@ from oan_a2c.a2c_marketplace.lead_workflow import install_lead_workflow
 from oan_a2c.a2c_marketplace.loan_workflow import install_loan_workflow
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_APPLICANT_ROLE, FARMER_ROLE
 from oan_a2c.setup.administrative_areas import seed_administrative_areas
+from oan_a2c.setup.bell_notifications import seed_bell_notifications
 from oan_a2c.setup.custom_fields import setup_custom_fields
 from oan_a2c.setup.notifications import seed_notifications
 from oan_a2c.setup.roles import setup_roles
@@ -65,6 +66,7 @@ def after_install():
 	setup_desk_home_page()
 	seed_administrative_areas()
 	seed_notifications()
+	seed_bell_notifications()
 
 
 def ensure_messaging_app():
@@ -83,3 +85,4 @@ def after_migrate():
 	setup_desk_home_page()
 	seed_administrative_areas()
 	seed_notifications()
+	seed_bell_notifications()

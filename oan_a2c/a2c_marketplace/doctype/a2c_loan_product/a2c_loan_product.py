@@ -5,23 +5,22 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt
-from oan_auth_service.api.v1.notifications import notify_users
 from pydantic import ValidationError
 
 from oan_a2c.a2c_marketplace.doctype_schemas import SingleProductSchema
 from oan_a2c.a2c_marketplace.permissions import get_bank_members
 from oan_a2c.api.utils import FieldValidationError
+from oan_a2c.oan_messaging.bell import notify_bell
 
 
 class A2CLoanProduct(Document):
 	def after_insert(self):
 		"""Notify Bank Admins that a new (Pending Approval) product needs activation."""
-		notify_users(
+		notify_bell(
+			"product_created",
 			get_bank_members(self.bank, permission=("A2C Loan Product", "delete")),
-			subject="New loan product created",
-			message=f"New loan product created: {self.product_name} ({self.bank})",
-			doctype="A2C Loan Product",
-			docname=self.name,
+			self,
+			{"product": self.product_name, "bank": self.bank},
 		)
 
 	def validate(self):
@@ -164,15 +163,14 @@ class A2CLoanProduct(Document):
 
 			# Notify the bank team on an actual status change
 			if status_changed:
-				msg = f"Loan product {self.product_name} ({self.bank}) is now {self.status}"
-				reason = getattr(self, "_status_reason", None)
-				if reason:
-					msg += f". Reason: {reason}"
-
-				notify_users(
+				notify_bell(
+					"product_status",
 					get_bank_members(self.bank, permission=("A2C Participating Bank", "read")),
-					subject=f"Loan product {self.product_name} is now {self.status}",
-					message=msg,
-					doctype="A2C Loan Product",
-					docname=self.name,
+					self,
+					{
+						"product": self.product_name,
+						"bank": self.bank,
+						"status": self.status,
+						"reason": getattr(self, "_status_reason", None),
+					},
 				)

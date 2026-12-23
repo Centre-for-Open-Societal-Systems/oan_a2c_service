@@ -114,10 +114,7 @@ def lead_inbound(
 	_record_event(new_lead, source, external_id, timestamp, voice_note)
 	new_lead.save()
 
-	notify_lead_event(
-		new_lead.name,
-		subject=_("New inbound lead captured ({0})").format(source),
-	)
+	notify_lead_event(new_lead.name, "lead_inbound_captured", source=source)
 
 	return success_response(data={"lead_id": new_lead.name}, message="Lead captured successfully.")
 
@@ -144,10 +141,7 @@ def _update_existing_lead(lead_name, source, external_id, timestamp, voice_note=
 
 	existing_doc.save()
 
-	notify_lead_event(
-		lead_name,
-		subject=_("New inbound event on lead ({0})").format(source),
-	)
+	notify_lead_event(lead_name, "lead_inbound_event", source=source)
 
 	return success_response(
 		data={"lead_id": lead_name}, message="Existing active lead updated with new event."
