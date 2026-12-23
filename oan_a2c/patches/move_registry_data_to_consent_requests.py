@@ -48,8 +48,14 @@ def execute():
 	def attach(consent, record):
 		"""Write `record` onto `consent` when it holds none."""
 		if consent and consent not in has_record and frappe.db.exists("A2C Consent Request", consent):
+			# Postgres returns a JSON column already parsed, and cannot bind a dict.
+			parsed = _parse(record)
 			frappe.db.set_value(
-				"A2C Consent Request", consent, "raw_consent_data", record, update_modified=False
+				"A2C Consent Request",
+				consent,
+				"raw_consent_data",
+				json.dumps(parsed) if parsed is not None else record,
+				update_modified=False,
 			)
 			has_record.add(consent)
 			return True
