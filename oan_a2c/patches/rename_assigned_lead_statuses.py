@@ -2,7 +2,9 @@
 
 The A2C Lead Workflow is rebuilt from the status constants (lead_workflow.py), so
 reinstalling it creates the new Workflow States and moves; leads are then moved over and
-the old states removed. Idempotent.
+the old states removed. It also removes the Workflow States of statuses retired earlier
+(simplify_lead_statuses, rename_loan_statuses), which moved the leads off them but left the
+records, so the status field still accepted them. Idempotent.
 """
 
 import frappe
@@ -14,6 +16,9 @@ RENAMED = {
 	"Assigned - to Bank Agent": ASSIGNED_BANK_AGENT,
 	"Assigned - to Development Agent": ASSIGNED_DEVELOPMENT_AGENT,
 }
+
+# Retired lead statuses, removed once nothing uses them.
+RETIRED = ("Processed", "Granted", "Dormant", "Loan Application In Review")
 
 
 def execute():
@@ -28,3 +33,10 @@ def execute():
 	for old in RENAMED:
 		if frappe.db.exists("Workflow State", old):
 			frappe.delete_doc("Workflow State", old, ignore_permissions=True, force=True)
+
+	for state in RETIRED:
+		in_use = frappe.db.exists("Workflow Document State", {"state": state}) or frappe.db.exists(
+			"A2C Lead", {"status": state}
+		)
+		if frappe.db.exists("Workflow State", state) and not in_use:
+			frappe.delete_doc("Workflow State", state, ignore_permissions=True, force=True)
