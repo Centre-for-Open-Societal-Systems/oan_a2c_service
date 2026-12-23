@@ -216,6 +216,7 @@ scheduler_events = {
 	"cron": {
 		"*/15 * * * *": [
 			"oan_a2c.a2c_marketplace.dashboard_rollup.refresh",
+			"oan_a2c.a2c_marketplace.bank_registry_sync.refresh",
 		],
 	},
 }

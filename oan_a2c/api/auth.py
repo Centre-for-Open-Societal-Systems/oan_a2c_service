@@ -173,7 +173,10 @@ def _bind_delegated_login(user: str, principal: dict, login_option: str) -> bool
 	if not partner_id:
 		raise LoginDenied("Missing partner_id claim")
 
-	bank_name = frappe.db.get_value("A2C Participating Bank", {"partner_id": partner_id}, "name")
+	# A bank approved in the registry may not be in A2C yet: fetch it before refusing the login.
+	from oan_a2c.a2c_marketplace.bank_registry_sync import ensure_bank
+
+	bank_name = ensure_bank(partner_id)
 	if not bank_name:
 		raise LoginDenied(f"No participating bank found for partner_id '{partner_id}'")
 
