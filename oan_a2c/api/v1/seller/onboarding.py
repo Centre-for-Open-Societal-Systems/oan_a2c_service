@@ -618,6 +618,8 @@ def get_bank_profile():
 		"registered_phone": doc.registered_phone,
 		"website": doc.website,
 		"status": doc.status,
+		# The registry owns this bank's details; the client shows them read-only.
+		"registry_managed": is_registry_managed(bank),
 	}
 
 	# KYC (compliance) and GRO/ops contacts are Bank Admin only.
