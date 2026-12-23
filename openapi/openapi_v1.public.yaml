@@ -4896,7 +4896,7 @@ paths:
         '500':
           $ref: '#/components/responses/500InternalError'
       security:
-      - PartnerApiKeyAuth: []
+      - BearerAuth: []
       requestBody:
         required: true
         content:

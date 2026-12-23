@@ -437,6 +437,7 @@ services:
     - /v1/consent/requests/:consentRequestId/farmer-data
     - /v1/consent/requests/:consentRequestId/resend-otp
     - /v1/consent/requests/:consentRequestId/verify-otp
+    - /v1/webhooks/loan-applications/status
     methods:
     - POST
     plugins:
@@ -827,52 +828,6 @@ services:
         redis_host: redis
         redis_port: 6379
         allow_degradation: true
-  - name: oan-a2c-webhooks-inbound-partner-key-post-bank-loan-status-webhook
-    description: Server-to-server receivers (OpenG2P, telco IVR). IP-allowlisted separately; the cap here
-      protects against a misbehaving upstream, not abuse.
-    labels:
-      app: oan-a2c
-      tier: webhooks-inbound
-      auth: partner-key
-    uris:
-    - /v1/webhooks/loan-applications/status
-    methods:
-    - POST
-    plugins:
-      limit-count:
-        rules:
-        - count: 3000
-          time_window: 60
-          key: $consumer_name:min
-        - count: 120000
-          time_window: 3600
-          key: $consumer_name:hour
-        rejected_code: 429
-        show_limit_quota_header: true
-        policy: redis
-        redis_host: redis
-        redis_port: 6379
-        allow_degradation: true
-      key-auth:
-        header: apikey
-        hide_credentials: true
-      ip-restriction:
-        whitelist:
-        - 127.0.0.1/32
-        - ::1/128
-        - 10.0.0.0/8
-        - 172.16.0.0/12
-        - 192.168.0.0/16
-      proxy-rewrite:
-        regex_uri:
-        - ^/(v[0-9]+)/(.*)
-        - /api/$1/$2
-        headers:
-          set:
-            Authorization: $env://A2C_FRAPPE_SERVICE_AUTHORIZATION
-      consumer-restriction:
-        whitelist:
-        - a2c-bank-loan-status-webhook
   - name: oan-a2c-webhooks-inbound-partner-key-post-openg2p-consent-webhook
     description: Server-to-server receivers (OpenG2P, telco IVR). IP-allowlisted separately; the cap here
       protects against a misbehaving upstream, not abuse.

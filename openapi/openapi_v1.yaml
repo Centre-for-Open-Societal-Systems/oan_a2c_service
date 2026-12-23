@@ -4346,7 +4346,7 @@ paths:
         '429': *id005
         '500': *id006
       security:
-      - PartnerApiKeyAuth: []
+      - BearerAuth: []
       requestBody:
         required: true
         content:

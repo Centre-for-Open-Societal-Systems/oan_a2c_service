@@ -14,7 +14,7 @@ The funnel states are constants; the loan states are read from the loan workflow
 are functions.
 """
 
-from oan_a2c.a2c_marketplace.loan_workflow import pipeline_states
+from oan_a2c.a2c_marketplace.loan_workflow import pipeline_states, terminal_states
 
 ACTIVE = "Active"
 ASSIGNED_BANK_AGENT = "Assigned to Bank Agent"
@@ -49,8 +49,15 @@ def locked_statuses() -> tuple[str, ...]:
 	return (REJECTED, *loan_statuses())
 
 
+def terminal_lead_statuses() -> tuple[str, ...]:
+	"""Rejected or on a terminal loan state (e.g. Loan Disbursed, Loan Rejected).
+
+	Schedule Visit, Credit Information, and Consent remain allowed until the lead
+	reaches one of these statuses.
+	"""
+	return (REJECTED, *(lead_status_for_loan(state) for state in terminal_states()))
+
+
 def consent_locked_statuses() -> tuple[str, ...]:
-	"""From assignment onward the lead's inputs are settled: no new consent request may be
-	added to it (A2C-561). A lead that is only Verified is not assigned yet, so its consent
-	can still be asked again."""
-	return (*ASSIGNED_STATUSES, *locked_statuses())
+	"""Deprecated alias kept for backwards compatibility; use terminal_lead_statuses()."""
+	return terminal_lead_statuses()

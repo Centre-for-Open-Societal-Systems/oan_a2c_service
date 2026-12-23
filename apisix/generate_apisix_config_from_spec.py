@@ -245,7 +245,7 @@ TIER_OVERRIDES = {
 	("DELETE", "/v1/notifications/{notification_id}"): "authenticated-core",
 	# Domain 10: Inbound Webhooks
 	("POST", "/v1/webhooks/leads"): "webhooks-inbound",
-	("POST", "/v1/webhooks/loan-applications/status"): "webhooks-inbound",
+	("POST", "/v1/webhooks/loan-applications/status"): "bank-partner-standard",
 	# Programme Dashboards (public)
 	("GET", "/v1/charts/{chart_id}"): "public-dashboards",
 }
@@ -270,7 +270,6 @@ PARTNER_SHARED_CONSUMERS = [gw.IVR_VENDOR_CONSUMER]
 PARTNER_ENDPOINTS = {
 	"/v1/webhooks/consent-data": "a2c-openg2p-consent-webhook",
 	"/v1/webhooks/leads": gw.IVR_VENDOR_CONSUMER,
-	"/v1/webhooks/loan-applications/status": "a2c-bank-loan-status-webhook",
 }
 
 # Partner routes reach Frappe as a dedicated, login-disabled service user: the gateway
