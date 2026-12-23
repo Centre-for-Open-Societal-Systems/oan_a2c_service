@@ -3,7 +3,7 @@
 Nobody types a lead's status except a helpdesk rejecting it. The system moves it:
 
   Active -> Verified (the farmer's consent is approved and its data fetched)
-         -> Assigned - to ... (the lead has an agent: a helpdesk assigns it, or the agent
+         -> Assigned to ... (the lead has an agent: a helpdesk assigns it, or the agent
             who created it already holds it)
          -> Loan <state> (the state of its loan application, as the loan moves; one per
             A2C Loan Application Workflow state after the draft, so a state added there
@@ -17,8 +17,8 @@ are functions.
 from oan_a2c.a2c_marketplace.loan_workflow import pipeline_states
 
 ACTIVE = "Active"
-ASSIGNED_BANK_AGENT = "Assigned - to Bank Agent"
-ASSIGNED_DEVELOPMENT_AGENT = "Assigned - to Development Agent"
+ASSIGNED_BANK_AGENT = "Assigned to Bank Agent"
+ASSIGNED_DEVELOPMENT_AGENT = "Assigned to Development Agent"
 VERIFIED = "Verified"
 REJECTED = "Rejected"
 
