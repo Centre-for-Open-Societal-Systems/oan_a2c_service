@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 
+from oan_a2c.a2c_marketplace.lead_status import ASSIGNED_BANK_AGENT, ASSIGNED_DEVELOPMENT_AGENT
 from oan_a2c.api.v1.consent.consent import (
 	LEAD_REJECTED_MESSAGE,
 	get_consent_allowed_fields,
@@ -311,9 +312,16 @@ class TestConsentAPI(unittest.TestCase):
 
 	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
 	def test_request_otp_rejected_once_lead_verified(self, MockClient):
-		"""A2C-561: a verified (or later) lead takes no new consent request. Rejected
-		has its own message (A2C-571), see test_request_otp_refused_on_rejected_lead."""
-		for status in ("Verified", "Loan In Review", "Loan Approved", "Loan Disbursed"):
+		"""A2C-561: an assigned (or later) lead takes no new consent request; a Verified one still
+		does, until it is assigned. Rejected has its own message (A2C-571), see
+		test_request_otp_refused_on_rejected_lead."""
+		for status in (
+			ASSIGNED_BANK_AGENT,
+			ASSIGNED_DEVELOPMENT_AGENT,
+			"Loan In Review",
+			"Loan Approved",
+			"Loan Disbursed",
+		):
 			with self.subTest(status=status):
 				frappe.db.set_value("A2C Lead", "TEST-LEAD-CONSENT", "status", status, update_modified=False)
 				try:
