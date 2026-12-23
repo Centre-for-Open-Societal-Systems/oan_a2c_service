@@ -55,7 +55,7 @@ iamServices:
   provider_id: 1
   issuer: "https://keycloak.{{ .Values.global.baseDomain }}/realms/staff"
   client_id: staff-portal
-  application: oan-client
+  application: a2c-service
 - key: partner
   label: Partner
   enabled: 1
@@ -65,7 +65,7 @@ iamServices:
   provider_id: 13
   issuer: "https://keycloak.{{ .Values.global.baseDomain }}/realms/partner"
   client_id: partner-portal
-  application: oan-client
+  application: a2c-service
 - key: beneficiary
   label: National ID (eSignet)
   enabled: 1
