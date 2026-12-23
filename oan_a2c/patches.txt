@@ -38,3 +38,4 @@ oan_a2c.patches.unbind_bank_roles_without_bank
 oan_a2c.patches.drop_loan_product_lookup
 oan_a2c.patches.scope_lead_agents_to_assigned_leads
 oan_a2c.patches.hold_leads_for_unsigned_agents
+oan_a2c.patches.rename_assigned_lead_statuses
