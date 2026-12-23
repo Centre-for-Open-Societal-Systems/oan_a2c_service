@@ -5,10 +5,12 @@ import frappe
 
 def execute():
 	if frappe.db.table_exists("A2C Pending Lead Assignment"):
-		for row in frappe.get_all(
-			"A2C Pending Lead Assignment",
-			fields=["lead", "kind", "agent_id", "agent_email"],
-			ignore_permissions=True,
+		# The DocType record may already be gone after a rollback, so read the table directly.
+		pending = frappe.qb.DocType("A2C Pending Lead Assignment")
+		for row in (
+			frappe.qb.from_(pending)
+			.select(pending.lead, pending.kind, pending.agent_id, pending.agent_email)
+			.run(as_dict=True)
 		):
 			if not frappe.db.exists("A2C Lead", row.lead):
 				continue
@@ -21,3 +23,5 @@ def execute():
 			)
 	if frappe.db.exists("DocType", "A2C Pending Lead Assignment"):
 		frappe.delete_doc("DocType", "A2C Pending Lead Assignment", force=True, ignore_permissions=True)
+	# nosemgrep: oan-no-raw-sql -- DDL table drop has no ORM form
+	frappe.db.sql_ddl("DROP TABLE IF EXISTS `tabA2C Pending Lead Assignment`")
