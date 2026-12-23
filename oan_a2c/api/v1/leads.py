@@ -33,6 +33,8 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 )
 from oan_a2c.a2c_marketplace.lead_status import (
 	ACTIVE,
+	ASSIGNED_BANK_AGENT,
+	ASSIGNED_DEVELOPMENT_AGENT,
 	REJECTED,
 	VERIFIED_STATUSES,
 	lead_statuses,
@@ -366,6 +368,7 @@ def get_leads(**kwargs):
 			"status",
 			"assigned_to",
 			"assigned_date",
+			"assignee_name",
 			"farmer_profile",
 			"creation",
 		],
@@ -1065,6 +1068,8 @@ def _apply_assignment(lead_id: str, assignee_user: str, *, ignore_permissions: b
 	lead_doc = frappe.get_doc("A2C Lead", lead_id)
 	lead_doc.assigned_to = assignee_user
 	lead_doc.assigned_date = now_date
+	# Whoever the lead was held for is no longer waiting.
+	lead_doc.assignee_kind = lead_doc.assignee_ref = lead_doc.assignee_name = None
 	lead_doc.save(ignore_permissions=ignore_permissions)
 	# A verified lead takes the assigned status; the workflow allows the helpdesk roles to
 	# make that move. An Active lead keeps its status until verification moves it on, and a
@@ -1072,21 +1077,26 @@ def _apply_assignment(lead_id: str, assignee_user: str, *, ignore_permissions: b
 	if lead_doc.status in VERIFIED_STATUSES:
 		apply_status_transition(lead_doc, assigned_status_for(assignee_user))
 
-	# Log Audit Event
+	_log_assignment(lead_id, assignee_name)
+	return now_date
+
+
+def _log_assignment(lead_id: str, assignee_name: str) -> None:
 	audit_event = frappe.new_doc("A2C Lead Audit Event")
 	audit_event.lead = lead_id
 	audit_event.event_type = "Assigned"
 	audit_event.event_title = "Assigned to Owner"
 	audit_event.event_description = _("Assigned to {0}").format(assignee_name)
 	audit_event.insert(ignore_permissions=True)
-	return now_date
 
 
 def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
-	"""A registry agent with no A2C account yet: keep the hand-over until they first sign in.
+	"""A registry agent with no A2C account yet: keep the hand-over on the lead until they first sign in.
 
-	The lead stays unassigned and shows nothing meanwhile. Only an agent the registry
-	lists for this lead may be held for, so the caller cannot name anyone else.
+	`assigned_to` is a link to a User, so it stays as it was; the lead carries the agent's
+	registry ID (or email) and name, which `apply_pending_assignments` turns into the
+	assignment at their first sign-in. Only an agent the registry lists for this lead may be
+	held for, so the caller cannot name anyone else.
 	"""
 	woreda, kebele = _lead_place(lead_id)
 	listed = registry_agents.list_agents(
@@ -1097,21 +1107,29 @@ def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
 		search=agent_id if kind == registry_agents.DA else email,
 		page_length=20,
 	)
-	if not any(a["agent_id"] == agent_id for a in listed):
+	agent = next((a for a in listed if a["agent_id"] == agent_id), None)
+	if not agent:
 		frappe.throw(_("Agent '{0}' is not listed for this lead.").format(agent_id), frappe.DoesNotExistError)
 
-	frappe.db.delete("A2C Pending Lead Assignment", {"lead": lead_id})
-	frappe.get_doc(
+	frappe.db.set_value(
+		"A2C Lead",
+		lead_id,
 		{
-			"doctype": "A2C Pending Lead Assignment",
-			"lead": lead_id,
-			"kind": kind,
-			"agent_id": agent_id,
-			"agent_email": email if kind == registry_agents.BANK_AGENT else None,
-		}
-	).insert(ignore_permissions=True)
+			"assignee_kind": kind,
+			"assignee_ref": agent_id if kind == registry_agents.DA else (email or "").strip().lower(),
+			"assignee_name": agent["full_name"],
+		},
+	)
+	# The status moves with the hand-over, not with the agent's first sign-in.
+	lead_doc = frappe.get_doc("A2C Lead", lead_id)
+	if lead_doc.status in VERIFIED_STATUSES:
+		apply_status_transition(
+			lead_doc,
+			ASSIGNED_BANK_AGENT if kind == registry_agents.BANK_AGENT else ASSIGNED_DEVELOPMENT_AGENT,
+		)
+	_log_assignment(lead_id, agent["full_name"])
 	return success_response(
-		data={"lead_id": lead_id, "assigned_to": None, "pending": True},
+		data={"lead_id": lead_id, "assigned_to": None, "pending": True, "assignee_name": agent["full_name"]},
 		message="The agent has not signed in to A2C yet; the lead is theirs from their first sign-in.",
 	)
 
@@ -1122,25 +1140,23 @@ def apply_pending_assignments(user: str) -> None:
 	if not row:
 		return
 	emails = {e.strip().lower() for e in (row.email, row.oan_login_email) if e}
-	pending = []
+	held = []
 	if row.da_registry_id:
-		pending += frappe.get_all(
-			"A2C Pending Lead Assignment",
-			filters={"kind": "da", "agent_id": row.da_registry_id},
+		held += frappe.get_all(
+			"A2C Lead",
+			filters={"assignee_kind": "da", "assignee_ref": row.da_registry_id},
 			pluck="name",
 			ignore_permissions=True,
 		)
 	if emails:
-		pending += frappe.get_all(
-			"A2C Pending Lead Assignment",
-			filters={"kind": "bank_agent", "agent_email": ["in", list(emails)]},
+		held += frappe.get_all(
+			"A2C Lead",
+			filters={"assignee_kind": "bank_agent", "assignee_ref": ["in", list(emails)]},
 			pluck="name",
 			ignore_permissions=True,
 		)
-	for name in set(pending):
-		lead_id = frappe.db.get_value("A2C Pending Lead Assignment", name, "lead")
+	for lead_id in set(held):
 		_apply_assignment(lead_id, user, ignore_permissions=True)
-		frappe.delete_doc("A2C Pending Lead Assignment", name, ignore_permissions=True)
 
 
 @route("/v1/leads/<lead_id>/comments", methods=("POST",), summary="Add a comment to a lead")

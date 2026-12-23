@@ -17,12 +17,15 @@ def assigned_status_label(lead, woreda: str | None, kebele: str | None) -> str |
 	The place is the farmer's. A part with no value is left out.
 	"""
 	user = lead.get("assigned_to")
-	if not user or lead.get("status") not in (ASSIGNED_BANK_AGENT, ASSIGNED_DEVELOPMENT_AGENT):
+	held_name = lead.get("assignee_name")
+	if not (user or held_name) or lead.get("status") not in (ASSIGNED_BANK_AGENT, ASSIGNED_DEVELOPMENT_AGENT):
 		return None
 	if lead.status == ASSIGNED_BANK_AGENT:
-		bank = get_user_bank(user)
+		# An agent not yet signed in has no bank of their own; the lead was handed over within the caller's.
+		bank = get_user_bank(user or frappe.session.user)
 		bank_name = frappe.db.get_value("A2C Participating Bank", bank, "bank_name") if bank else None
 		parts = [bank_name, woreda]
 	else:
-		parts = [frappe.db.get_value("User", user, "full_name") or user, "Extension Dept", kebele]
+		name = (frappe.db.get_value("User", user, "full_name") or user) if user else held_name
+		parts = [name, "Extension Dept", kebele]
 	return _("(Assigned) to {0}").format(", ".join(p for p in parts if p))

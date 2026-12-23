@@ -15,6 +15,9 @@
   "status",
   "assigned_to",
   "assigned_date",
+  "assignee_kind",
+  "assignee_ref",
+  "assignee_name",
   "loan_amount",
   "section_notes",
   "call_notes",
@@ -97,6 +100,30 @@
    "fieldtype": "Date",
    "label": "Assigned Date",
    "read_only": 1
+  },
+  {
+   "fieldname": "assignee_kind",
+   "fieldtype": "Select",
+   "label": "Held For (Kind)",
+   "options": "\nda\nbank_agent",
+   "read_only": 1,
+   "hidden": 1,
+   "description": "A registry agent the lead is held for until their first sign-in."
+  },
+  {
+   "fieldname": "assignee_ref",
+   "fieldtype": "Data",
+   "label": "Held For (Registry ID or Email)",
+   "read_only": 1,
+   "hidden": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "assignee_name",
+   "fieldtype": "Data",
+   "label": "Held For (Name)",
+   "read_only": 1,
+   "hidden": 1
   },
   {
    "fieldname": "loan_amount",

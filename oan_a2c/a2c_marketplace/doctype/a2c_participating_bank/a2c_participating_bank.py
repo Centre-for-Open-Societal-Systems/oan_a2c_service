@@ -65,7 +65,9 @@ class A2CParticipatingBank(Document):
 		if not self.has_value_changed("status"):
 			return
 
-		if self.status == "Active":
+		# A bank the registry knows (it has a `partner_id`) was already onboarded there, which owns
+		# its KYC document and contacts; only a bank A2C onboards itself is checked here.
+		if self.status == "Active" and not self.partner_id:
 			if not self.kyc_document:
 				frappe.throw(_("KYC Document is required to activate the bank."))
 			if not self.gro_name or not self.ops_name:

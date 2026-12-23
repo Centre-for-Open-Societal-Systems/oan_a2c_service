@@ -93,11 +93,11 @@ openg2pSettings:
   farmer_register_id: "a1a4d25a-1cd4-4356-abac-985a0b3c6bcd"
   # The DA registry staff API, read for the signed-in agent's area (out-of-area warning on the farmer
   # search). Empty turns the warning off.
-  da_registry_api_url: "https://da-registry.{{ .Values.global.baseDomain }}"
+  da_registry_api_url: "https://staff-da-registry.{{ .Values.global.baseDomain }}"
   da_register_id: "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90"
   # The Participant Registry staff API, read for the Bank Agents of a woreda when a lead is assigned.
   # Empty turns the Bank agents list off.
-  participant_registry_api_url: "https://participant-registry.{{ .Values.global.baseDomain }}"
+  participant_registry_api_url: "https://staff-participant-registry.{{ .Values.global.baseDomain }}"
   # Id of the Staff register in the Participant Registry.
   staff_register_id: "9c4f5a1b-7d0e-4f6a-8b5c-1e8d4b0f6c10"
   # Id of the Organisation register; its banks are copied into A2C every 15 minutes.
