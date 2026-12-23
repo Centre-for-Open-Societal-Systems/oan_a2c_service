@@ -10,6 +10,8 @@ What is stored (the consent request's `raw_consent_data`) is the composite respo
 profile column. A field the record lacks raises, so a changed use case shows up at once.
 """
 
+from oan_a2c.a2c_marketplace.administrative_area import resolve_area
+
 
 def _record(message):
 	return message["data"]["farmer"]["record"]
@@ -47,6 +49,17 @@ def extract_farmer_id(message) -> str | None:
 	return extract_identifier(message, "FARMER_ID")
 
 
+def extract_location(record) -> list[str]:
+	"""The farmer's place names, broadest first, from `demographic_info.place.name`.
+
+	The registry sends it as "kebele, woreda, zone, region" (narrowest first, a missing tier left
+	out), so the tiers are not labelled: `resolve_area` places each name by walking the tree.
+	"""
+	info = (record.get("farmer_personal_details") or {}).get("demographic_info") or {}
+	name = str((info.get("place") or {}).get("name") or "")
+	return [part.strip() for part in reversed(name.split(",")) if part.strip()]
+
+
 def extract_profile_fields(message) -> dict:
 	"""A2C Farmer Profile columns from the composite message; empty values are left out.
 
@@ -75,4 +88,6 @@ def extract_profile_fields(message) -> dict:
 		"marital_status": (str(marital_status).capitalize() if marital_status not in (None, "") else None),
 		"education_level": personal.get("education_level"),
 	}
+	# The area link is the one stored location; the profile's region..kebele names derive from it.
+	fields["administrative_area"] = resolve_area(extract_location(record))
 	return {k: v for k, v in fields.items() if v not in (None, "")}
