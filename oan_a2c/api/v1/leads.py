@@ -446,12 +446,14 @@ def get_leads(**kwargs):
 			for profile in frappe.get_all(
 				"A2C Farmer Profile",
 				filters={"name": ["in", profile_ids]},
-				fields=["name", "region", "woreda", "kebele"],
+				fields=["name", "administrative_area", "region", "woreda", "kebele"],
 			):
 				profile_map[profile["name"]] = profile
 
 		for lead in leads:
 			profile = profile_map.get(lead.get("farmer_profile"))
+			# The area is what the visit scheduler prefills; the names are for display and filters.
+			lead["administrative_area"] = profile.get("administrative_area") if profile else None
 			lead["region"] = profile.get("region") if profile else None
 			lead["woreda"] = profile.get("woreda") if profile else None
 			lead["kebele"] = profile.get("kebele") if profile else None

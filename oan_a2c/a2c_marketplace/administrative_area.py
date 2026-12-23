@@ -51,6 +51,35 @@ def location_names(area: str) -> dict:
 	return names
 
 
+def resolve_area(names: list[str]) -> str | None:
+	"""The deepest A2C Administrative Area on the path named by `names`, broadest first.
+
+	The first name must be a region. Each later name is looked for anywhere below the area
+	found so far, whatever its tier, so a path with a tier missing (no zone) still resolves,
+	and a kebele name that recurs in two woredas lands in the right one. The walk stops at the
+	first name that matches nothing; what matched so far is returned, or None.
+	"""
+	found = None
+	for name in names:
+		filters = {"area_name": name, "is_active": 1}
+		if found:
+			filters.update({"lft": (">", found.lft), "rgt": ("<", found.rgt)})
+		else:
+			filters["level_name"] = "Region"
+		match = frappe.get_all(
+			DOCTYPE,
+			filters=filters,
+			fields=["name", "lft", "rgt"],
+			order_by="lft asc",
+			limit=1,
+			ignore_permissions=True,
+		)
+		if not match:
+			break
+		found = match[0]
+	return found.name if found else None
+
+
 def set_location(doc) -> None:
 	"""Fill a record's region/zone/woreda/kebele names from its `administrative_area` link.
 
