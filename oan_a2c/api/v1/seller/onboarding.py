@@ -28,6 +28,7 @@ from oan_a2c.a2c_marketplace.bank_profile import (
 	required_on_register,
 	tax_registration_number,
 )
+from oan_a2c.a2c_marketplace.bank_registry_sync import REGISTRY_OWNED_FIELDS, is_registry_managed
 from oan_a2c.a2c_marketplace.permissions import (
 	assert_bank_active,
 	bank_staff_roles,
@@ -257,6 +258,15 @@ WORK_EMAIL_MISMATCH_MESSAGE = "Work email must match your account email."
 PHONE_MISMATCH_MESSAGE = "Phone number must match your account phone number."
 
 
+def _refuse_registry_owned(bank: str) -> None:
+	"""A bank the registry knows is edited there, not here (bank_registry_sync)."""
+	if is_registry_managed(bank):
+		frappe.throw(
+			_("This detail comes from the registry. Ask an ATI operator to change it there."),
+			frappe.PermissionError,
+		)
+
+
 @bank_route("", methods=("POST",), summary="Register a new bank")
 @validate_request(RegisterBankSchema)
 @handle_api_errors
@@ -399,6 +409,7 @@ def save_org_contacts(**kwargs):
 	if not bank:
 		frappe.throw(_("No bank associated with the current user."))
 
+	_refuse_registry_owned(bank)
 	doc = frappe.get_doc("A2C Participating Bank", bank)
 	# Check if caller is Bank Admin (ideally via perm or role check, but doc.save() handles standard permissions)
 
@@ -428,6 +439,7 @@ def upload_kyc_document(**kwargs):
 	if not bank:
 		frappe.throw(_("No bank associated with the current user."))
 
+	_refuse_registry_owned(bank)
 	import base64
 
 	filedata = kwargs.get("filedata")
@@ -606,6 +618,8 @@ def get_bank_profile():
 		"registered_phone": doc.registered_phone,
 		"website": doc.website,
 		"status": doc.status,
+		# The registry owns this bank's details; the client shows them read-only.
+		"registry_managed": is_registry_managed(bank),
 	}
 
 	# KYC (compliance) and GRO/ops contacts are Bank Admin only.
@@ -656,6 +670,9 @@ def update_bank_profile(**kwargs):
 
 	if not frappe.has_permission("A2C Participating Bank", "write"):
 		frappe.throw(_("Only Bank Admins can update the organization profile."), frappe.PermissionError)
+
+	if REGISTRY_OWNED_FIELDS.intersection(f for f, v in kwargs.items() if v is not None):
+		_refuse_registry_owned(bank)
 
 	doc = frappe.get_doc("A2C Participating Bank", bank)
 
