@@ -9,7 +9,6 @@ from oan_auth_service.api.utils import (
 	SafeEmail,
 	api_doc,
 	handle_api_errors,
-	rate_limit_per_user,
 	require_permission,
 	success_response,
 	validate_phone_string,
@@ -41,14 +40,12 @@ from oan_a2c.a2c_marketplace.permissions import (
 )
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_AGENT_ROLE, BANK_APPLICANT_ROLE
 from oan_a2c.api.auth import (
-	_phone_in_use,
 	_resolve_gender,
 	_resolve_language,
 	account_email,
 	user_by_email,
 )
 from oan_a2c.api.utils import FieldValidationError, GenderValue, PersonName, file_download_response
-from oan_a2c.api.v1.auth import create_user_account
 
 bank_route = prefixed("/api/v1/banks")
 # Not bank-scoped: upload_image is the platform's generic public-image endpoint
@@ -201,18 +198,6 @@ _BANK_STATUS_TRANSITIONS: dict[str, frozenset[str]] = {
 }
 
 
-def _validate_temp_password(v: str) -> str:
-	"""Complexity rule for an admin-typed temporary password.
-
-	Deliberately weaker than validate_password_complexity: this password is
-	transcribed by hand from an admin to an agent and lives for one login, at
-	which point set_initial_password enforces the full rule on the real one.
-	"""
-	if not any(c.isalpha() for c in v) or not any(c.isdigit() for c in v):
-		raise ValueError("Password must contain at least one letter and one number.")
-	return v
-
-
 class InviteTeamMemberSchema(BaseModel):
 	email: RequiredEmail
 	full_name: PersonName
@@ -225,18 +210,11 @@ class InviteTeamMemberSchema(BaseModel):
 	# Bank Admins may only create Bank Agents. The field stays in the contract so
 	# an explicit role is validated and rejected rather than silently ignored.
 	role: str = Field(default=BANK_AGENT_ROLE, min_length=2, max_length=140)
-	# A bank the registry knows has its people there: the registry wants the father's and
-	# grandfather's names, and a Bank Agent's woreda (an A2C Administrative Area name).
-	# The person sets their own password from the registry's mail, so none is sent.
+	# The registry wants the father's and grandfather's names, and a Bank Agent's woreda (an
+	# A2C Administrative Area name). The person sets their own password from its mail.
 	middle_name: PersonName | None = None
 	last_name: PersonName | None = None
 	woreda: str | None = Field(None, max_length=140)
-	password: str | None = Field(None, min_length=8, max_length=64)
-
-	@field_validator("password")
-	@classmethod
-	def validate_pwd(cls, v: str | None) -> str | None:
-		return _validate_temp_password(v) if v is not None else v
 
 	@field_validator("gender", "language", mode="before")
 	@classmethod
@@ -247,16 +225,6 @@ class InviteTeamMemberSchema(BaseModel):
 		if v is None or (isinstance(v, str) and not v.strip()):
 			raise ValueError(f"{info.field_name.capitalize()} is required")
 		return v.strip() if isinstance(v, str) else v
-
-
-class ResetMemberPasswordSchema(BaseModel):
-	email: RequiredEmail
-	password: str = Field(..., min_length=8, max_length=64)
-
-	@field_validator("password")
-	@classmethod
-	def validate_pwd(cls, v: str) -> str:
-		return _validate_temp_password(v)
 
 
 # -----------------
@@ -802,21 +770,15 @@ def invite_team_member(
 	middle_name: str | None = None,
 	last_name: str | None = None,
 	woreda: str | None = None,
-	password: str | None = None,
 ):
-	"""Add a Bank Agent to the caller's bank with a temporary password.
+	"""Add a Bank Agent to the caller's bank through the participant registry.
 
-	Phone number, gender and language are required (A2C-565) and saved on the new
-	account, so the agent's profile shows them from the first login. The None
-	defaults only let InviteTeamMemberSchema answer a missing field with its own
-	message ("Gender is required") instead of pydantic's "Field required".
+	Phone number, gender and language are required (A2C-565). The None defaults only
+	let InviteTeamMemberSchema answer a missing field with its own message ("Gender
+	is required") instead of pydantic's "Field required".
 
-	Bank Agent only: a Bank Admin cannot mint another Bank Admin. New admins come
-	from self-registration (oan_auth_service's POST /api/v1/auth/register, which
-	pairs with register_bank) or from a platform admin promoting an agent via update_user.
-
-	The password is admin-chosen, so it is flagged must-change — the agent cannot
-	open a session with it, only rotate it (oan_auth_service's POST /api/v1/auth/password/initial).
+	The registry makes the person's sign-in and mails them a link to set their own
+	password; no user or password is created here.
 	"""
 	role = assert_can_assign(role)
 
@@ -841,111 +803,28 @@ def invite_team_member(
 	# A code ("am"), native name or English name.
 	language = _resolve_language(language)
 
-	if registry_staff.uses_registry(bank):
-		return _invite_through_registry(
-			bank,
-			email=email,
-			first_name=full_name,
-			middle_name=middle_name,
-			last_name=last_name,
-			gender=gender,
-			language=language,
-			phone=phone_number,
-			role=role,
-			woreda=woreda,
+	_require_registry(bank)
+	return _invite_through_registry(
+		bank,
+		email=email,
+		first_name=full_name,
+		middle_name=middle_name,
+		last_name=last_name,
+		gender=gender,
+		language=language,
+		phone=phone_number,
+		role=role,
+		woreda=woreda,
+	)
+
+
+def _require_registry(bank: str) -> None:
+	"""A bank's people are managed in the participant registry only."""
+	if not registry_staff.uses_registry(bank):
+		frappe.throw(
+			_("Your bank is not set up in the participant registry. Ask an ATI operator."),
+			frappe.ValidationError,
 		)
-
-	if not password:
-		raise FieldValidationError(_("Password is required."), "password")
-
-	# By docname or by oan_login_email: an account oan_auth_service created is named
-	# `<hash>@id.openagrinet.internal` and keeps the address in oan_login_email.
-	existing_user = user_by_email(email)
-	is_new_user = not existing_user
-
-	if not is_new_user:
-		is_in_this_bank = frappe.db.exists(
-			"User Permission", {"user": existing_user, "allow": "A2C Participating Bank", "for_value": bank}
-		)
-		if is_in_this_bank:
-			return success_response(data={"message": _("Team member has already joined.")})
-
-		# Any other existing account is refused (A2C-577). That covers another bank's
-		# admin or agent, an admin who signed up but has not registered a bank yet,
-		# and DA/farmer accounts. The old fake success for other-bank users read as
-		# "created", and for users with no bank yet it granted the Bank Agent role and
-		# joined them to this bank. An invitation only ever creates a new account.
-		frappe.throw(_("Email already in use"), frappe.ValidationError)
-
-	# User.mobile_no is unique. Without this check create_user_account returns None and
-	# the invite fails later with a bare "User ... not found".
-	if frappe.db.exists("User", {"mobile_no": phone_number}):
-		raise _phone_in_use()
-
-	try:
-		if is_new_user:
-			created = create_user_account(
-				email=email,
-				full_name=full_name,
-				password=password,
-				phone_number=phone_number,
-				role=role,
-				must_change_password=True,
-				gender=gender,
-				language=language,
-			)
-			if created is None:
-				# Another request took the number after the check above.
-				raise _phone_in_use()
-
-		user_doc = frappe.get_doc("User", email)
-		if not any(d.role == role for d in user_doc.roles):
-			user_doc.append("roles", {"role": role})
-			user_doc.save(ignore_permissions=True)
-
-		if not frappe.db.exists(
-			"User Permission", {"user": email, "allow": "A2C Participating Bank", "for_value": bank}
-		):
-			has_default = frappe.db.exists(
-				"User Permission", {"user": email, "allow": "A2C Participating Bank", "is_default": 1}
-			)
-			perm = frappe.get_doc(
-				{
-					"doctype": "User Permission",
-					"user": email,
-					"allow": "A2C Participating Bank",
-					"for_value": bank,
-					"is_default": 0 if has_default else 1,
-				}
-			)
-			perm.insert(ignore_permissions=True)
-
-		if is_new_user:
-			frontend_url = str(frappe.conf.get("a2c_frontend_url") or frappe.utils.get_url()).rstrip("/")
-			bank_name = frappe.db.get_value("A2C Participating Bank", bank, "bank_name") or _("your bank")
-			frappe.sendmail(
-				recipients=[email],
-				subject=_("You have been invited to {0} on Access to Credit").format(bank_name),
-				template="team_invitation",
-				args={
-					"full_name": full_name,
-					"bank_name": bank_name,
-					"email": email,
-					"temporary_password": password,
-					"login_url": f"{frontend_url}/login/bank-agent",
-				},
-				add_unsubscribe_link=0,
-				redact_message_after_send=True,
-			)
-	except FieldValidationError:
-		# Already names its field; wrapping it below would drop that.
-		frappe.db.rollback()
-		raise
-	except Exception as e:
-		frappe.db.rollback()
-		frappe.throw(_("Failed to invite team member: {0}").format(str(e)))
-
-	return success_response(data={"message": _("Team member invited successfully.")})
 
 
 def _invite_through_registry(
@@ -996,65 +875,23 @@ def list_users():
 	if not bank:
 		frappe.throw(_("No bank associated with the current user."))
 
-	if registry_staff.uses_registry(bank):
-		mine = account_email(frappe.get_doc("User", user).as_dict()) or user
-		members = [
-			{
-				"name": m["registry_id"],
-				"email": m["email"],
-				"first_name": m["full_name"],
-				"enabled": m["enabled"],
-				"role": m["role"],
-				"last_active": None,
-				"must_change_password": False,
-				"registry_managed": True,
-			}
-			for m in registry_staff.list_members(bank)
-			if m["email"] and m["email"].casefold() != str(mine).casefold()
-		]
-		return success_response(data={"users": members})
-
-	# Find all users that have a User Permission for this bank
-	permissions = frappe.get_all(
-		"User Permission", filters={"allow": "A2C Participating Bank", "for_value": bank}, fields=["user"]
-	)
-	bank_users = [p.user for p in permissions if p.user != user]
-
-	users = frappe.get_all(
-		"User",
-		filters={"name": ("in", bank_users)},
-		fields=[
-			"name",
-			"email",
-			"oan_login_email",
-			"first_name",
-			"enabled",
-			"last_active",
-			"oan_must_change_password",
-		],
-	)
-
-	roles = frappe.get_all(
-		"Has Role",
-		filters={"parent": ("in", bank_users), "role": ("in", bank_staff_roles())},
-		fields=["parent", "role"],
-	)
-
-	user_role_map = {r.parent: r.role for r in roles}
-
-	for u in users:
-		# The address the member signed up with, not the synthetic id oan_auth_service
-		# names its accounts by. The client keys rows and member actions on `email`
-		# (update_user and reset_member_password accept it), so a member without any
-		# address falls back to the account name rather than null.
-		u["email"] = account_email(u) or u.name
-		u.pop("oan_login_email", None)
-		u["role"] = user_role_map.get(u.name)
-		# Surfaced so the team list can flag members who have not yet set their own
-		# password — the ones whose credential the admin still knows.
-		u["must_change_password"] = bool(u.pop("oan_must_change_password", 0))
-
-	return success_response(data={"users": users})
+	_require_registry(bank)
+	mine = account_email(frappe.get_doc("User", user).as_dict()) or user
+	members = [
+		{
+			"name": m["registry_id"],
+			"email": m["email"],
+			"first_name": m["full_name"],
+			"enabled": m["enabled"],
+			"role": m["role"],
+			"last_active": None,
+			"must_change_password": False,
+			"registry_managed": True,
+		}
+		for m in registry_staff.list_members(bank)
+		if m["email"] and m["email"].casefold() != str(mine).casefold()
+	]
+	return success_response(data={"users": members})
 
 
 # -----------------
@@ -1071,25 +908,11 @@ class UpdateUserSchema(BaseModel):
 	enabled: bool | None = None
 
 
-def _assert_can_manage_member(email: str) -> tuple[bool, bool]:
-	"""Authorization gate for acting on another user's account. Fails closed.
-
-	Returns (is_platform_admin, is_bank_admin) so callers can layer on their own
-	action-specific rules.
-
-	Shared by update_user and reset_member_password: both hand one user power
-	over another's account, so they have to agree on exactly who may reach whom.
-	Keeping the rules in one place is what stops a later edit to one of them from
-	leaving a cross-bank hole in the other.
-	"""
+def _assert_can_manage_member(email: str) -> None:
+	"""Gate for a platform admin acting on another user's local account. Fails closed."""
 	caller = frappe.session.user
 
-	# Only two tiers may manage users at all. Platform admins act across banks; Bank
-	# Admins (bank staff that may change their bank) act only within their own bank.
-	# Everyone else is denied even toward a lower tier.
-	platform_admin = is_platform_admin(caller)
-	bank_admin = not platform_admin and holds(caller, "A2C Participating Bank", "write")
-	if not (platform_admin or bank_admin):
+	if not is_platform_admin(caller):
 		frappe.throw(_("You do not have permission to manage users."), frappe.PermissionError)
 
 	if email == caller:
@@ -1105,28 +928,9 @@ def _assert_can_manage_member(email: str) -> tuple[bool, bool]:
 			frappe.PermissionError,
 		)
 
-	# Bank Admins (when not also a platform admin) may only manage users of their own
-	# bank. Farmers / Dev Agents hold rights a Bank Admin does not, so they are out of
-	# reach above.
-	if bank_admin and not platform_admin:
-		caller_bank = frappe.db.get_value(
-			"User Permission", {"user": caller, "allow": "A2C Participating Bank"}, "for_value"
-		)
-		if not caller_bank:
-			frappe.throw(_("No bank associated with the current user."), frappe.PermissionError)
-		target_bank = frappe.db.get_value(
-			"User Permission", {"user": email, "allow": "A2C Participating Bank"}, "for_value"
-		)
-		if target_bank != caller_bank:
-			frappe.throw(_("Not permitted to manage a user from another bank."), frappe.PermissionError)
-
-	return platform_admin, bank_admin
-
 
 def _update_through_registry(bank, email, *, full_name, middle_name, last_name, role, woreda, enabled):
 	"""Change a person in the registry: one change request per section, each applied before the next."""
-	if not holds(frappe.session.user, "A2C Participating Bank", "write"):
-		frappe.throw(_("You do not have permission to manage users."), frappe.PermissionError)
 	member = registry_staff.find_member(bank, email)
 	if member["email"].casefold() == (
 		account_email(frappe.get_doc("User", frappe.session.user).as_dict()) or ""
@@ -1185,11 +989,10 @@ def update_user(
 	woreda: str | None = None,
 ):
 	caller_bank = get_user_bank(frappe.session.user)
-	if (
-		caller_bank
-		and not is_platform_admin(frappe.session.user)
-		and registry_staff.uses_registry(caller_bank)
-	):
+	if caller_bank and not is_platform_admin(frappe.session.user):
+		if not holds(frappe.session.user, "A2C Participating Bank", "write"):
+			frappe.throw(_("You do not have permission to manage users."), frappe.PermissionError)
+		_require_registry(caller_bank)
 		return _update_through_registry(
 			caller_bank,
 			email,
@@ -1230,49 +1033,3 @@ def update_user(
 	target_user.save(ignore_permissions=True)
 
 	return success_response(message=_("User updated successfully."))
-
-
-# -----------------
-# 8. reset_member_password
-# -----------------
-@bank_route("/me/team/<email>/password-reset", methods=("POST",), summary="Reset member password")
-@validate_request(ResetMemberPasswordSchema)
-@handle_api_errors
-@api_doc(summary="Reset a team member's password", tags=["Bank Onboarding & Administration"])
-@require_permission("A2C Participating Bank", "write")
-@rate_limit_per_user(limit=10, window=300)
-def reset_member_password(email: str, password: str):
-	"""Issue a fresh temporary password for a Bank Agent (forgotten-password path).
-
-	The agent cannot sign in with it — it is flagged must-change, so login returns
-	PASSWORD_CHANGE_REQUIRED until they set their own through
-	oan_auth_service's /auth/password/initial.
-
-	Any session the agent currently holds dies immediately: the refresh tokens are
-	deleted here and the JWT middleware rejects access tokens for a flagged user.
-	That is deliberate — when the reason for the reset is a suspected compromise,
-	"issue a new password" has to also mean "cut off the current session".
-	"""
-	if registry_staff.uses_registry(get_user_bank(frappe.session.user)):
-		frappe.throw(
-			_(
-				"A password is set by the member, from the link the registry emailed them. "
-				"They can also use Forgot password on the sign-in page."
-			),
-			frappe.ValidationError,
-		)
-
-	# The team list returns a member's real address; find the account it belongs to.
-	email = user_by_email(email) or email
-	_assert_can_manage_member(email)
-
-	from oan_auth_service.api.v1.auth import issue_temporary_password
-
-	# Sets the password, flags it must-change and revokes the user's refresh tokens.
-	issue_temporary_password(email, password)
-
-	frappe.logger("oan_a2c").info(f"temporary password reissued by={frappe.session.user} for={email}")
-
-	return success_response(
-		message=_("Temporary password issued. The agent must set their own password at next login.")
-	)

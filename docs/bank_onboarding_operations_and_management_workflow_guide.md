@@ -747,57 +747,49 @@ sequenceDiagram
     actor Admin as Bank Admin
     actor Agent as Bank Agent
     participant API as A2C API
+    participant Registry as Participant Registry
 
-    Admin->>API: POST invite_team_member<br/>(email, name, temp pwd)
-    API-->>Admin: Created with<br/>must_change_password=true
-    Agent->>API: POST auth.login<br/>(email, temp pwd)
-    API-->>Agent: 403<br/>PASSWORD_CHANGE_REQUIRED
-    Agent->>API: POST auth.set_initial_password<br/>(usr, temp pwd, new pwd)
-    API-->>Agent: Password set
-    Agent->>API: POST auth.login<br/>(email, new pwd)
-    API-->>Agent: JWT access token
+    Admin->>API: POST invite_team_member<br/>(email, names, woreda)
+    API->>Registry: Add staff record
+    Registry-->>Agent: Set-password email
+    Agent->>API: Partner sign-in
+    API-->>Agent: A2C user and bank binding
 ```
 
 ### Step 16: Invite Team Member (Bank Agent)
 
 **POST** `/v1/banks/me/team`
 
-Invites a loan officer / agent to join the bank with an initial temporary password.
+Adds a loan officer / agent to the bank in the participant registry, which emails them a link to set their password. A2C creates no user or password; the user and bank binding are made at their first partner sign-in.
 
-> **Security Rules:**
->
-> - Bank Admins can only create users with the role `A2C Bank Agent`.
-> - The invited user is automatically assigned a default `User Permission` binding them to the caller's bank.
-> - The account is created with `must_change_password: 1` flag, forcing the agent to rotate their password at initial sign-in.
+> The bank must be set up in the participant registry (`partner_id`, plus `participant_registry_api_url` and `staff_register_id` in settings).
 
 #### Expected Request Body
 
 ```json
 {
-  "email": "{{email}}",
-  "full_name": "{{full_name}}",
-  "password": "{{password}}",
-  "role": "{{role}}"
+  "email": "agent@bank.com",
+  "full_name": "Tigist",
+  "middle_name": "Bekele",
+  "last_name": "Alemu",
+  "phone_number": "+251911000000",
+  "gender": "Female",
+  "language": "am",
+  "role": "A2C Bank Agent",
+  "woreda": "<A2C Administrative Area name>"
 }
 ```
 
-#### Variables
-
-| Variable        | Type   | Required | Description                                          | Example          |
-| :-------------- | :----- | :------- | :--------------------------------------------------- | :--------------- |
-| `{{email}}`     | string | Yes      | Bank Agent corporate email                           | `agent@bank.com` |
-| `{{full_name}}` | string | Yes      | Bank Agent full name                                 | `Tigist Bekele`  |
-| `{{password}}`  | string | Yes      | Temporary password (min 8 chars, 1 letter, 1 number) | `TempPass123`    |
-| `{{role}}`      | string | No       | Must be `A2C Bank Agent` (default: `A2C Bank Agent`) | `A2C Bank Agent` |
+`middle_name` is the father's name and `last_name` the grandfather's. `woreda` is required for a Bank Agent.
 
 #### Success Response
 
 ```json
 {
   "status": "success",
-  "message": "Team member invited successfully.",
+  "message": "Invitation sent. Tigist will get an email to set a password.",
   "data": {
-    "message": "Team member invited successfully."
+    "message": "Invitation sent. Tigist will get an email to set a password."
   }
 }
 ```
@@ -810,43 +802,9 @@ The team management interface where administrators invite officers and review us
 
 ---
 
-### Step 17: Agent First-Time Login & Password Initialization
+### Step 17: Agent First Sign-In
 
-**POST** `/v1/auth/password/initial`
-
-When an invited agent attempts to log in with their temporary password, login rejects with `PASSWORD_CHANGE_REQUIRED`. The agent calls this endpoint (no token required) to exchange the temporary password for their permanent credential.
-
-#### Expected Request Body
-
-```json
-{
-  "usr": "{{usr}}",
-  "current_password": "{{current_password}}",
-  "new_password": "{{new_password}}"
-}
-```
-
-#### Variables
-
-| Variable               | Type   | Required | Description                          | Example                   |
-| :--------------------- | :----- | :------- | :----------------------------------- | :------------------------ |
-| `{{usr}}`              | string | Yes      | Agent email address                  | `agent@bank.com`          |
-| `{{current_password}}` | string | Yes      | Temporary password provided by Admin | `TempPass123`             |
-| `{{new_password}}`     | string | Yes      | Permanent complex password           | `MyNewSecurePassword123!` |
-
-#### Success Response
-
-```json
-{
-  "status": "success",
-  "message": "Password set successfully. Please sign in with your new password.",
-  "data": {
-    "message": "Password set successfully. Please sign in with your new password."
-  }
-}
-```
-
-![Pasted image 20260828132650](image/bank_onboarding_workflow/Pasted%20image%2020260828132650.png)
+The agent sets a password from the registry's email, then signs in through the partner login. Forgotten passwords use **Forgot password** on the sign-in page.
 
 ### Step 18: List Bank Team Members
 
@@ -910,37 +868,6 @@ Enables Bank Admins to enable/disable agent accounts, update display names, or m
   }
 }
 ```
-
----
-
-### Step 20: Reset Team Member Password (Admin Intervention)
-
-**POST** `/v1/banks/me/team/{userId}/password-reset`
-
-Issues a new temporary password for a Bank Agent who has forgotten their password or had their account compromised.
-
-#### Expected Request Body
-
-```json
-{
-  "email": "{{email}}",
-  "password": "{{password}}"
-}
-```
-
-#### Success Response
-
-```json
-{
-  "status": "success",
-  "message": "Temporary password issued. The agent must set their own password at next login.",
-  "data": {
-    "message": "Temporary password issued. The agent must set their own password at next login."
-  }
-}
-```
-
-![Pasted image 20260828132715](image/bank_onboarding_workflow/Pasted%20image%2020260828132715.png)
 
 ---
 
@@ -1841,7 +1768,6 @@ Every endpoint below is callable by a bank user. The **Role** column gives the m
 | **Team**          | `POST`      | `/v1/banks/me/team`                                    | Admin  | Invite Bank Agent team member                                 |
 | **Team**          | `GET`       | `/v1/banks/me/team`                                    | Admin  | List bank team members                                        |
 | **Team**          | `PATCH`     | `/v1/banks/me/team/{userId}`                           | Admin  | Update team member role/status                                |
-| **Team**          | `POST`      | `/v1/banks/me/team/{userId}/password-reset`            | Admin  | Reset agent temporary password                                |
 | **Dashboard**     | `GET`       | `/v1/banks/me/dashboard/stats`                         | Both   | Bank statistics & metric counters                             |
 | **Catalog**       | `POST`      | `/v1/banks/me/products`                                | Both   | Create loan product (single or bulk)                          |
 | **Catalog**       | `PATCH`     | `/v1/banks/me/products/{id}`                           | Both   | Update loan product parameters                                |
@@ -3842,7 +3768,6 @@ The complete catalog of all 95 marketplace API endpoints across all platform fun
 | **Team Management**   | `POST`      | `/v1/banks/me/team`                                    | Bank Admin                  | Invite Bank Agent team member             |
 | **Team Management**   | `GET`       | `/v1/banks/me/team`                                    | Bank Admin                  | List bank team members                    |
 | **Team Management**   | `PATCH`     | `/v1/banks/me/team/{userId}`                           | Bank Admin                  | Update team member role/status            |
-| **Team Management**   | `POST`      | `/v1/banks/me/team/{userId}/password-reset`            | Bank Admin                  | Reset agent temporary password            |
 | **Seller Dashboard**  | `GET`       | `/v1/banks/me/dashboard/stats`                         | Bank Admin / Agent          | Bank statistics & metric counters         |
 | **Product Catalog**   | `POST`      | `/v1/banks/me/products`                                | Bank Admin / Agent          | Create loan product (single or bulk)      |
 | **Product Catalog**   | `PATCH`     | `/v1/banks/me/products/{id}`                           | Bank Admin / Agent          | Update loan product parameters            |

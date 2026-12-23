@@ -27,6 +27,7 @@ from oan_a2c.tests.test_users_api import (
 	_create_test_bank,
 	_create_test_user,
 	_ensure_genders,
+	_mock_registry,
 )
 
 AMHARIC_NAME = "አበበ ከበደ"
@@ -115,7 +116,8 @@ class TestTeamMemberFullName(unittest.TestCase):
 	def setUp(self):
 		frappe.local.response = frappe._dict()
 		frappe.set_user(self.bank_admin)
-		self.enterContext(patch("frappe.sendmail"))
+		self.registry = _mock_registry(self)
+		self.registry.find_member.return_value = {"registry_id": "STF-1", "email": self.agent}
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -128,9 +130,7 @@ class TestTeamMemberFullName(unittest.TestCase):
 	def test_invite_with_special_characters_is_rejected(self):
 		invitee = self._invitee()
 
-		res = invite_team_member(
-			email=invitee, full_name="Abebe @#$%", password="TempIssued1", **_agent_details()
-		)
+		res = invite_team_member(email=invitee, full_name="Abebe @#$%", **_agent_details())
 
 		_assert_full_name_error(
 			self, res, PERSON_NAME_CHARACTERS_ERROR, frappe.local.response.get("http_status_code")
@@ -140,13 +140,10 @@ class TestTeamMemberFullName(unittest.TestCase):
 	def test_invite_with_amharic_name_is_accepted(self):
 		invitee = self._invitee()
 
-		res = invite_team_member(
-			email=invitee, full_name=f" {AMHARIC_NAME} ", password="TempIssued1", **_agent_details()
-		)
+		res = invite_team_member(email=invitee, full_name=f" {AMHARIC_NAME} ", **_agent_details())
 
 		self.assertEqual(res["status"], "success", res)
-		user = frappe.get_doc("User", invitee)
-		self.assertEqual(user.full_name, AMHARIC_NAME)
+		self.assertEqual(self.registry.add_member.call_args.kwargs["first_name"], AMHARIC_NAME)
 
 	def test_member_edit_with_special_characters_is_rejected(self):
 		res = update_user(email=self.agent, full_name="Abe<b>")
@@ -154,13 +151,16 @@ class TestTeamMemberFullName(unittest.TestCase):
 		_assert_full_name_error(
 			self, res, PERSON_NAME_CHARACTERS_ERROR, frappe.local.response.get("http_status_code")
 		)
-		self.assertEqual(frappe.db.get_value("User", self.agent, "first_name"), "Bank Agent")
+		self.registry.change_member.assert_not_called()
 
 	def test_member_edit_with_valid_name_is_saved(self):
-		res = update_user(email=self.agent, full_name="Meron Tesfaye-Bekele")
+		res = update_user(
+			email=self.agent, full_name="Meron Tesfaye-Bekele", middle_name="Bekele", last_name="Alemu"
+		)
 
 		self.assertEqual(res["status"], "success", res)
-		self.assertEqual(frappe.db.get_value("User", self.agent, "first_name"), "Meron Tesfaye-Bekele")
+		fields = self.registry.change_member.call_args.args[2]
+		self.assertEqual(fields["first_name"], "Meron Tesfaye-Bekele")
 
 
 class TestRegistrationFullName(IntegrationTestCase):

@@ -523,8 +523,7 @@ SELF_REGISTERABLE_ROLES = {BANK_ADMIN_ROLE, DEVELOPMENT_AGENT_ROLE, FARMER_ROLE}
 
 ### 6.8 Admin password reset (D5)
 
-With no delivery channel, a farmer who forgets their password is locked out permanently. Mirror
-`seller.onboarding.reset_member_password`: an admin sets a temporary password with
+With no delivery channel, a farmer who forgets their password is locked out permanently. An admin sets a temporary password with
 `oan_must_change_password = 1`, and the farmer rotates it through the existing
 oan_auth_service's `POST /v1/auth/password/initial`. Both halves of that handshake already exist and are tested — this is
 a new caller, not a new mechanism.
