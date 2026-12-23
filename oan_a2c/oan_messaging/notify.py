@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 import frappe
 from frappe.translate import print_language
-from frappe.utils import get_system_timezone, get_time, getdate
+from frappe.utils import get_system_timezone, get_time, getdate, today
 from oan_messaging_service.api import queue_sms
 
 from .events import event_for_transition, visit_deadline
@@ -107,8 +107,9 @@ def notify_status_change(
 	return notify_application(doc, event)
 
 
-def notify_visit(schedule: Any, event: str) -> str | None:
-	"""Queue a visit event; it expires when the visit starts. None for a past visit."""
+def _visit_when(schedule: Any) -> tuple[dict[str, str], datetime] | None:
+	"""The date, time and place of a visit as message fields, and when the message expires
+	(the visit's start). None without a date, or for a visit that has started."""
 	if not schedule.get("visit_date"):
 		return None
 	# Time fields arrive as timedelta (loaded) or as strings such as "9:00" (from the API).
@@ -127,15 +128,60 @@ def notify_visit(schedule: Any, event: str) -> str | None:
 	area = schedule.get("administrative_area")
 	area_name = frappe.db.get_value("A2C Administrative Area", area, "area_name") if area else None
 	place = (schedule.get("meeting_location") or area_name or "the agreed place").strip()
-	lead = schedule.get("lead")
-	phone = frappe.db.get_value("A2C Lead", lead, "phone_number") if lead else None
 	fields = {
 		"visit": schedule.name,
 		"date": f"{local.day} {local:%b %Y}",
 		"time": f"{local:%H:%M}",
 		"place": place[:40],
 	}
+	return fields, deadline
+
+
+def notify_visit(schedule: Any, event: str) -> str | None:
+	"""Queue a visit event; it expires when the visit starts. None for a past visit."""
+	when = _visit_when(schedule)
+	if when is None:
+		return None
+	fields, deadline = when
+	lead = schedule.get("lead")
+	phone = frappe.db.get_value("A2C Lead", lead, "phone_number") if lead else None
 	return _queue(event, schedule, phone, "en", fields, expires_at=deadline)
+
+
+def _upcoming_visit(lead: str) -> Any | None:
+	"""The lead's next visit that is still to come, if any."""
+	names = frappe.get_all(
+		"A2C Visit Schedule",
+		filters={"lead": lead, "status": "Scheduled", "visit_date": [">=", today()]},
+		order_by="visit_date asc, visit_time asc",
+		pluck="name",
+		limit=10,
+	)
+	for name in names:
+		visit = frappe.get_doc("A2C Visit Schedule", name)
+		if _visit_when(visit):
+			return visit
+	return None
+
+
+def notify_assignee(lead: Any, visit: Any | None = None) -> str | None:
+	"""Tell the agent a lead is assigned to, and when its visit is if one is scheduled.
+
+	A lead with no agent sends nothing, so a visit on an unassigned lead is silent. ``visit``
+	is the one just scheduled; without it the lead's next upcoming visit is looked up.
+	"""
+	assignee = lead.get("assigned_to")
+	phone = frappe.db.get_value("User", assignee, "mobile_no") if assignee else None
+	if not phone:
+		return None
+	visit = visit or _upcoming_visit(lead.name)
+	when = _visit_when(visit) if visit else None
+	if when is None:
+		return _queue("lead_assigned", lead, phone, "en", {"lead": lead.name})
+	fields, deadline = when
+	return _queue(
+		"lead_assigned_visit", lead, phone, "en", {**fields, "lead": lead.name}, expires_at=deadline
+	)
 
 
 def _never_block(event: str, doc: Any) -> None:
@@ -146,11 +192,33 @@ def _never_block(event: str, doc: Any) -> None:
 		frappe.log_error(f"A2C SMS not queued for {doc.name}/{event}: {type(exc).__name__}", "OAN Messaging")
 
 
+def _never_block_assignee(lead: Any, visit: Any | None = None) -> None:
+	try:
+		notify_assignee(lead, visit)
+	except Exception as exc:
+		frappe.log_error(
+			f"A2C SMS not queued for {lead.name}/assignee: {type(exc).__name__}", "OAN Messaging"
+		)
+
+
 def on_visit_insert(doc: Any, method: str | None = None) -> None:
 	if (doc.get("status") or "Scheduled") == "Scheduled":
 		_never_block("visit_scheduled", doc)
+		lead = doc.get("lead")
+		if lead and frappe.db.get_value("A2C Lead", lead, "assigned_to"):
+			_never_block_assignee(frappe.get_doc("A2C Lead", lead), doc)
 
 
 def on_visit_update(doc: Any, method: str | None = None) -> None:
 	if doc.has_value_changed("status") and doc.get("status") == "Cancelled":
 		_never_block("visit_cancelled", doc)
+
+
+def on_lead_insert(doc: Any, method: str | None = None) -> None:
+	if doc.get("assigned_to"):
+		_never_block_assignee(doc)
+
+
+def on_lead_update(doc: Any, method: str | None = None) -> None:
+	if doc.get("assigned_to") and doc.has_value_changed("assigned_to"):
+		_never_block_assignee(doc)
