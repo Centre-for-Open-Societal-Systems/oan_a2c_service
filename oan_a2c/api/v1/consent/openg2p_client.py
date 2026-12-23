@@ -421,7 +421,9 @@ class OpenG2PClient:
 		message = (error_messages or {}).get(code)
 		if not message and code.startswith("request is '"):
 			message = _("This consent request is no longer pending ({0}).").format(code[len("request is ") :])
-		if status in (401, 403) and not message:
+		# A 403 that carries a reason (the Consent Manager's wrong-OTP reply) is surfaced below;
+		# only a bare 401/403 means the caller itself was refused.
+		if status in (401, 403) and not message and not code:
 			frappe.throw(_("OpenG2P refused the request: not authorised."), frappe.PermissionError)
 		if status == 404:
 			frappe.throw(_(message or "Not found in OpenG2P."), frappe.DoesNotExistError)
@@ -448,8 +450,17 @@ class OpenG2PClient:
 		if not (self.settings.agent_api_url and self.settings.get("farmer_register_id")):
 			frappe.throw(_("OpenG2P integration is not configured. Please contact the administrator."))
 
-		auth_header = frappe.get_request_header("Authorization") or ""
-		token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+		from oan_a2c.a2c_marketplace.permissions import get_user_bank
+		from oan_a2c.a2c_marketplace.registry_agents import _service_token
+
+		# A user bound to a bank (a partner login) is not in the farmer registry as an agent, so
+		# the staff service account searches for them. Everyone else searches with their own
+		# sign-in, which the registry scopes to the farmers that agent may see.
+		if get_user_bank(frappe.session.user):
+			token = _service_token()
+		else:
+			auth_header = frappe.get_request_header("Authorization") or ""
+			token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
 		if not token:
 			frappe.throw(
 				_("An agent sign-in is required to search the farmer registry."), frappe.PermissionError
