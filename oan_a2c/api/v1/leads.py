@@ -1438,7 +1438,8 @@ def _plan_da_visit(schedule) -> str | None:
 		{
 			"user": da_user,
 			"farmer_id": farmer.farmer_id,
-			"farmer_name": " ".join(filter(None, [farmer.first_name, farmer.last_name])) or farmer.farmer_id,
+			"farmer_name": " ".join(part for part in (farmer.first_name, farmer.last_name) if part)
+			or farmer.farmer_id,
 			"scheduled_at": f"{schedule.visit_date} {schedule.visit_time}",
 			"purpose": (schedule.meeting_location or "")[:140] or None,
 			# A2C sends the farmer's SMS itself (oan_messaging/notify.py).
