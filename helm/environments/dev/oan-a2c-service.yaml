@@ -21,6 +21,10 @@ openg2pSettings:
   farmer_data_source: "Aggregation Layer (legacy)"
   composite_url: "https://aggregation.{{ .Values.global.baseDomain }}"
 
+# Dev sends SMS to the fake 8028 gateway that OAN Campaigns runs, never to the real one.
+messagingSettings:
+  base_url: "https://fake-8028.campaigns.svc.cluster.local:3400/sms-api/v1"
+
 frappe:
   image:
     # Jenkinsfile ECR_REPO `eoan/oan-a2c-service/a2c-service`. A local build tagged with this name
