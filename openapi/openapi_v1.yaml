@@ -5895,11 +5895,6 @@ components:
           nullable: true
           maxLength: 140
           description: Used only if it is this farmer's lead; else the farmer's latest lead is used.
-        bank:
-          type: string
-          nullable: true
-          maxLength: 140
-          description: If sent, must be the caller's bank.
         loan_details:
           $ref: '#/components/schemas/LoanStatusDetails'
         status:

@@ -57,7 +57,6 @@ class LoanStatusUpdate(BaseModel):
 		max_length=140,
 		description="Used only if it is this farmer's lead; else the farmer's latest lead is used.",
 	)
-	bank: str | None = Field(None, max_length=140, description="If sent, must be the caller's bank.")
 	loan_details: LoanDetails
 	status: str = Field(
 		...,
@@ -168,8 +167,6 @@ def _apply_update(update: dict) -> dict:
 	farmer_id = update["farmer_id"]
 
 	bank = get_user_bank()
-	if update.get("bank") and update["bank"] != bank:
-		frappe.throw(_("You can only report applications of your own bank."), frappe.PermissionError)
 
 	# The workflow state the status names (by code or name), else the bank's stage.
 	reported = update["status"].strip()
