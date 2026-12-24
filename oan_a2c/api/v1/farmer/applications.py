@@ -108,6 +108,35 @@ def _assert_consent_usable(consent_id, user):
 			_("Consent Request is not approved, or the farmer's data has not been fetched under it."),
 			frappe.ValidationError,
 		)
+	# One consent per application. Looked up across banks: bank-scope-exempt
+	if frappe.db.exists("A2C Loan Application", {"consent_id": consent_id}):
+		frappe.throw(_("Consent Request is already used by another application."), frappe.ValidationError)
+
+
+def _unused_consent(user):
+	"""The farmer's newest consent that no application is linked to yet; None if none.
+
+	One with data is preferred over a later attempt still waiting for its OTP.
+	"""
+	consents = frappe.get_all(
+		"A2C Consent Request",
+		filters={"owner": user, "status": ("in", ["Pending OTP", "Approved"])},
+		fields=["name", "status", "data_fetched_at"],
+		order_by="creation desc",
+	)
+	if not consents:
+		return None
+	used = set(
+		frappe.get_all(  # bank-scope-exempt: the farmer's own consents, whichever bank holds them
+			"A2C Loan Application",
+			filters={"consent_id": ("in", [c.name for c in consents])},
+			pluck="consent_id",
+		)
+	)
+	unused = [c for c in consents if c.name not in used]
+	with_data = [c for c in unused if c.status == "Approved" and c.data_fetched_at]
+	best = with_data or unused
+	return best[0].name if best else None
 
 
 def _assert_consent_is_own_fayda_id(consent_id, user):
@@ -340,14 +369,14 @@ def create_application(**kwargs):
 
 	profile = frappe.get_doc("A2C Farmer Profile", profile_name)
 
-	# A caller may nominate the consent they just completed; otherwise fall back to
-	# whichever consent is already bound to the profile. Either way it is linked to the
-	# draft, so a resumed draft does not send the farmer through the OTP again.
+	# A caller may nominate the consent they just completed; otherwise take their newest
+	# one not yet used. Either way it is linked to the draft, so a resumed draft does not
+	# send the farmer through the OTP again.
 	consent_id = kwargs.get("consent_request")
 	if consent_id:
 		_assert_consent_usable(consent_id, user)
 	else:
-		consent_id = profile.consent_id
+		consent_id = _unused_consent(user)
 
 	if consent_id:
 		_assert_consent_is_own_fayda_id(consent_id, user)
