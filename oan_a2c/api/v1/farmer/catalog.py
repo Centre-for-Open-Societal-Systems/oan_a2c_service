@@ -298,7 +298,7 @@ def _enrich_products_with_application_counts(products: list[dict]) -> None:
 		p["applications_count"] = counts_map.get(p.get("name"), 0)
 
 
-@route("/v1/catalog/products", methods=("GET",), summary="Browse the marketplace catalog")
+@route("/v1/catalog/products", methods=("GET",), summary="Browse the marketplace catalog", tier="farmer-app")
 @validate_request(FarmerCatalogSchema)
 @handle_api_errors
 @api_doc(summary="Browse the marketplace catalog", tags=["Catalog Discovery"])
@@ -447,7 +447,9 @@ def list_catalog(**kwargs):
 	)
 
 
-@route("/v1/catalog/saved-products/<loan_product>", methods=("PUT",), summary="Save a product")
+@route(
+	"/v1/catalog/saved-products/<loan_product>", methods=("PUT",), summary="Save a product", tier="farmer-app"
+)
 @validate_request(SaveProductSchema)
 @handle_api_errors
 @api_doc(summary="Save a product", tags=["Catalog Discovery"])
@@ -489,7 +491,12 @@ def save_product(**kwargs):
 	return success_response(message="Product saved successfully")
 
 
-@route("/v1/catalog/saved-products/<loan_product>", methods=("DELETE",), summary="Remove a saved product")
+@route(
+	"/v1/catalog/saved-products/<loan_product>",
+	methods=("DELETE",),
+	summary="Remove a saved product",
+	tier="farmer-app",
+)
 @validate_request(SaveProductSchema)
 @handle_api_errors
 @api_doc(summary="Remove a saved product", tags=["Catalog Discovery"])
@@ -504,7 +511,12 @@ def unsave_product(**kwargs):
 	return success_response(message="Product removed from saved list")
 
 
-@route("/v1/catalog/saved-products", methods=("GET",), summary="List the caller's saved products")
+@route(
+	"/v1/catalog/saved-products",
+	methods=("GET",),
+	summary="List the caller's saved products",
+	tier="farmer-app",
+)
 @validate_request(PaginationSchema)
 @handle_api_errors
 @api_doc(summary="List the caller's saved products", tags=["Catalog Discovery"])
@@ -590,7 +602,7 @@ def get_saved_products(**kwargs):
 	)
 
 
-@route("/v1/catalog/facets", methods=("GET",), summary="Get catalog filter options")
+@route("/v1/catalog/facets", methods=("GET",), summary="Get catalog filter options", tier="farmer-app")
 @handle_api_errors
 @api_doc(summary="Get catalog filter options", tags=["Catalog Discovery"])
 def get_catalog_facets(**kwargs):
@@ -706,7 +718,9 @@ _BANK_PUBLIC_FIELDS = (
 )
 
 
-@route("/v1/catalog/banks/<bank>", methods=("GET",), summary="Get a bank's storefront detail")
+@route(
+	"/v1/catalog/banks/<bank>", methods=("GET",), summary="Get a bank's storefront detail", tier="farmer-app"
+)
 @validate_request(GetBankDetailsSchema)
 @handle_api_errors
 @api_doc(summary="Get a bank's storefront detail", tags=["Catalog Discovery"])

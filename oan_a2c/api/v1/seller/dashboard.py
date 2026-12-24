@@ -7,7 +7,12 @@ from oan_a2c.a2c_marketplace.stats_cache import get_dashboard_stats
 route = prefixed("/api")
 
 
-@route("/v1/banks/me/dashboard/stats", methods=("GET",), summary="Get the bank's dashboard metrics")
+@route(
+	"/v1/banks/me/dashboard/stats",
+	methods=("GET",),
+	summary="Get the bank's dashboard metrics",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="Get the bank's dashboard metrics", tags=["Bank Onboarding & Administration"])
 @require_permission("A2C Participating Bank", "read")

@@ -269,7 +269,7 @@ def user_by_email(email: str | None) -> str | None:
 	return frappe.db.exists("User", email) or frappe.db.get_value("User", {"oan_login_email": email}, "name")
 
 
-@me_route("/profile", methods=("GET",), summary="Get user profile")
+@me_route("/profile", methods=("GET",), summary="Get user profile", tier="authenticated-core")
 @handle_api_errors
 @api_doc(summary="Get the current user's full profile", tags=["Identity & Access"])
 def get_user_profile():
@@ -410,7 +410,7 @@ def _phone_in_use() -> FieldValidationError:
 	)
 
 
-@me_route("/profile", methods=("PATCH",), summary="Update user profile")
+@me_route("/profile", methods=("PATCH",), summary="Update user profile", tier="authenticated-core")
 @handle_api_errors
 @api_doc(summary="Update the current user's profile", tags=["Identity & Access"])
 def update_profile(**kwargs):
@@ -427,7 +427,7 @@ def update_profile(**kwargs):
 	frappe.throw(_("Profile cannot be edited."), frappe.PermissionError)
 
 
-@me_route("/password", methods=("PATCH",), summary="Change password")
+@me_route("/password", methods=("PATCH",), summary="Change password", tier="authenticated-core")
 @validate_request(ChangePasswordSchema)
 @handle_api_errors
 @api_doc(summary="Change the current user's password", tags=["Identity & Access"])

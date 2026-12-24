@@ -197,7 +197,7 @@ class UpdateVisitScheduleStatusSchema(BaseModel):
 	status: Literal["Scheduled", "Completed", "Cancelled", "Missed"]
 
 
-@route("/v1/leads", methods=("GET",), summary="List and search leads")
+@route("/v1/leads", methods=("GET",), summary="List and search leads", tier="crm-internal")
 @validate_request(GetLeadsSchema)
 @handle_api_errors
 @api_doc(summary="List and search leads", tags=["CRM - Leads & Field Ops"])
@@ -492,7 +492,7 @@ def get_leads(**kwargs):
 	return success_response(data=leads, message="Leads retrieved successfully", pagination=pagination)
 
 
-@route("/v1/leads", methods=("POST",), summary="Create a lead")
+@route("/v1/leads", methods=("POST",), summary="Create a lead", tier="crm-internal")
 @validate_request(CreateLeadSchema)
 @handle_api_errors
 @api_doc(summary="Create a lead", tags=["CRM - Leads & Field Ops"])
@@ -579,7 +579,7 @@ def create_lead(**kwargs):
 	)
 
 
-@route("/v1/leads/summary", methods=("GET",), summary="Get lead counts by status")
+@route("/v1/leads/summary", methods=("GET",), summary="Get lead counts by status", tier="crm-internal")
 @handle_api_errors
 @api_doc(summary="Get lead counts by status", tags=["CRM - Leads & Field Ops"])
 def get_lead_summary():
@@ -636,7 +636,7 @@ def get_lead_summary():
 	)
 
 
-@route("/v1/leads/metadata", methods=("GET",), summary="Get lead form dropdown options")
+@route("/v1/leads/metadata", methods=("GET",), summary="Get lead form dropdown options", tier="crm-internal")
 @handle_api_errors
 @api_doc(summary="Get lead form dropdown options", tags=["CRM - Leads & Field Ops"])
 def get_lead_metadata():
@@ -657,7 +657,12 @@ def get_lead_metadata():
 	return success_response(data=data, message="Lead metadata retrieved successfully")
 
 
-@route("/v1/leads/<lead_id>/credit-info", methods=("POST",), summary="Add credit information for a lead")
+@route(
+	"/v1/leads/<lead_id>/credit-info",
+	methods=("POST",),
+	summary="Add credit information for a lead",
+	tier="crm-internal",
+)
 @validate_request(AddLeadCreditInfoSchema)
 @handle_api_errors
 @api_doc(summary="Add credit information for a lead", tags=["CRM - Leads & Field Ops"])
@@ -722,7 +727,12 @@ def add_lead_credit_info(**kwargs):
 	)
 
 
-@route("/v1/leads/<lead_id>/credit-info", methods=("GET",), summary="List credit information for a lead")
+@route(
+	"/v1/leads/<lead_id>/credit-info",
+	methods=("GET",),
+	summary="List credit information for a lead",
+	tier="crm-internal",
+)
 @validate_request(LeadIDSchema)
 @handle_api_errors
 @api_doc(summary="List credit information for a lead", tags=["CRM - Leads & Field Ops"])
@@ -759,6 +769,7 @@ def get_lead_credit_infos(**kwargs):
 	"/v1/leads/<lead_id>/credit-info/<credit_info_id>",
 	methods=("PATCH",),
 	summary="Edit a lead's credit information",
+	tier="crm-internal",
 )
 @validate_request(UpdateLeadCreditInfoSchema)
 @handle_api_errors
@@ -829,7 +840,9 @@ def update_lead_credit_info(**kwargs):
 	)
 
 
-@route("/v1/leads/<lead_id>/status", methods=("PATCH",), summary="Update a lead's status")
+@route(
+	"/v1/leads/<lead_id>/status", methods=("PATCH",), summary="Update a lead's status", tier="crm-internal"
+)
 @validate_request(UpdateLeadStatusSchema)
 @handle_api_errors
 @api_doc(summary="Update a lead's status", tags=["CRM - Leads & Field Ops"])
@@ -871,7 +884,7 @@ def update_lead_status(**kwargs):
 	)
 
 
-@route("/v1/leads/assignable-users", methods=("GET",), summary="List assignable agents")
+@route("/v1/leads/assignable-users", methods=("GET",), summary="List assignable agents", tier="crm-internal")
 @validate_request(GetAssignableUsersSchema)
 @handle_api_errors
 @api_doc(summary="List assignable agents", tags=["CRM - Leads & Field Ops"])
@@ -995,7 +1008,12 @@ def get_assignable_users(**kwargs):
 	)
 
 
-@route("/v1/leads/assignable-agents", methods=("GET",), summary="List registry agents for a lead")
+@route(
+	"/v1/leads/assignable-agents",
+	methods=("GET",),
+	summary="List registry agents for a lead",
+	tier="crm-internal",
+)
 @validate_request(GetAssignableAgentsSchema)
 @handle_api_errors
 @api_doc(summary="List registry agents a lead can be assigned to", tags=["CRM - Leads & Field Ops"])
@@ -1045,7 +1063,12 @@ def _lead_place(lead_id: str) -> tuple[str | None, str | None]:
 	return woreda, kebele
 
 
-@route("/v1/leads/<lead_id>/assignment", methods=("PATCH",), summary="Assign a lead to an agent")
+@route(
+	"/v1/leads/<lead_id>/assignment",
+	methods=("PATCH",),
+	summary="Assign a lead to an agent",
+	tier="crm-internal",
+)
 @validate_request(AssignLeadSchema)
 @handle_api_errors
 @api_doc(summary="Assign a lead to an agent", tags=["CRM - Leads & Field Ops"])
@@ -1204,7 +1227,9 @@ def apply_pending_assignments(user: str) -> bool:
 	return bool(held)
 
 
-@route("/v1/leads/<lead_id>/comments", methods=("POST",), summary="Add a comment to a lead")
+@route(
+	"/v1/leads/<lead_id>/comments", methods=("POST",), summary="Add a comment to a lead", tier="crm-internal"
+)
 @validate_request(AddLeadCommentSchema)
 @handle_api_errors
 @api_doc(summary="Add a comment to a lead", tags=["CRM - Leads & Field Ops"])
@@ -1234,7 +1259,12 @@ def add_lead_comment(**kwargs):
 	)
 
 
-@route("/v1/leads/<lead_id>/timeline", methods=("GET",), summary="Get a lead's activity timeline")
+@route(
+	"/v1/leads/<lead_id>/timeline",
+	methods=("GET",),
+	summary="Get a lead's activity timeline",
+	tier="crm-internal",
+)
 @validate_request(GetLeadTimelineSchema)
 @handle_api_errors
 @api_doc(summary="Get a lead's activity timeline", tags=["CRM - Leads & Field Ops"])
@@ -1368,7 +1398,12 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	return events
 
 
-@route("/v1/leads/<lead_id>/call-logs", methods=("GET",), summary="Get a lead's call history")
+@route(
+	"/v1/leads/<lead_id>/call-logs",
+	methods=("GET",),
+	summary="Get a lead's call history",
+	tier="crm-internal",
+)
 @validate_request(LeadIDSchema)
 @handle_api_errors
 @api_doc(summary="Get a lead's call history", tags=["CRM - Leads & Field Ops"])
@@ -1474,7 +1509,7 @@ def _plan_da_visit(schedule) -> str | None:
 	)
 
 
-@route("/v1/visit-schedules", methods=("POST",), summary="Schedule a field visit")
+@route("/v1/visit-schedules", methods=("POST",), summary="Schedule a field visit", tier="crm-internal")
 @validate_request(ScheduleVisitSchema)
 @handle_api_errors
 @api_doc(summary="Schedule a field visit", tags=["CRM - Leads & Field Ops"])
@@ -1534,7 +1569,7 @@ def schedule_visit(**kwargs):
 	return success_response(data={"schedule_id": schedule.name}, message="Visit scheduled successfully.")
 
 
-@route("/v1/visit-schedules", methods=("GET",), summary="List scheduled visits")
+@route("/v1/visit-schedules", methods=("GET",), summary="List scheduled visits", tier="crm-internal")
 @validate_request(GetVisitSchedulesSchema)
 @handle_api_errors
 @api_doc(summary="List scheduled visits", tags=["CRM - Leads & Field Ops"])
@@ -1632,7 +1667,12 @@ def get_visit_schedules(**kwargs):
 	)
 
 
-@route("/v1/visit-schedules/<schedule_id>/status", methods=("PATCH",), summary="Update a visit's status")
+@route(
+	"/v1/visit-schedules/<schedule_id>/status",
+	methods=("PATCH",),
+	summary="Update a visit's status",
+	tier="crm-internal",
+)
 @validate_request(UpdateVisitScheduleStatusSchema)
 @handle_api_errors
 @api_doc(summary="Update a visit's status", tags=["CRM - Leads & Field Ops"])
@@ -1673,7 +1713,10 @@ def update_visit_schedule_status(**kwargs):
 
 
 @route(
-	"/v1/visit-schedules/<schedule_id>/reschedule", methods=("POST",), summary="Move a visit to a new time"
+	"/v1/visit-schedules/<schedule_id>/reschedule",
+	methods=("POST",),
+	summary="Move a visit to a new time",
+	tier="crm-internal",
 )
 @validate_request(RescheduleVisitSchema)
 @handle_api_errors

@@ -80,7 +80,12 @@ def _resolve_bank(bank_arg: str | None = None) -> str:
 	return user_bank
 
 
-@route("/v1/banks/me/pipeline-stages", methods=("GET",), summary="List the bank's pipeline stages")
+@route(
+	"/v1/banks/me/pipeline-stages",
+	methods=("GET",),
+	summary="List the bank's pipeline stages",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="List the bank's pipeline stages", tags=["Bank Cataloging"])
 @require_permission("A2C Loan Status Stage", "report")
@@ -125,7 +130,12 @@ def get_stages(bank: str | None = None):
 	)
 
 
-@route("/v1/banks/me/pipeline-stages", methods=("POST",), summary="Add a pipeline stage")
+@route(
+	"/v1/banks/me/pipeline-stages",
+	methods=("POST",),
+	summary="Add a pipeline stage",
+	tier="bank-partner-standard",
+)
 @bank_scoped
 @validate_request(AddStageSchema)
 @handle_api_errors
@@ -181,7 +191,12 @@ def add_stage(bank: str | None = None, **kwargs):
 	)
 
 
-@route("/v1/banks/me/pipeline-stages", methods=("PUT",), summary="Reorder or replace the pipeline")
+@route(
+	"/v1/banks/me/pipeline-stages",
+	methods=("PUT",),
+	summary="Reorder or replace the pipeline",
+	tier="bank-partner-standard",
+)
 @bank_scoped
 @validate_request(SyncStagesSchema)
 @handle_api_errors

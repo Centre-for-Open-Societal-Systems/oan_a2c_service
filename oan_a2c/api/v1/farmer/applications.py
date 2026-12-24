@@ -124,7 +124,7 @@ def _assert_consent_is_own_fayda_id(consent_id, user):
 	assert_own_fayda_id(consent_fayda_id, user)
 
 
-@route("/v1/applications", methods=("GET",), summary="List the farmer's applications")
+@route("/v1/applications", methods=("GET",), summary="List the farmer's applications", tier="farmer-app")
 @validate_request(GetAllLoansSchema)
 @handle_api_errors
 @api_doc(summary="List the farmer's applications", tags=["Applications (Farmer Self-Service)"])
@@ -199,7 +199,7 @@ def list_applications(**kwargs):
 	)
 
 
-@route("/v1/applications/<application_id>", methods=("GET",), summary="Get an application")
+@route("/v1/applications/<application_id>", methods=("GET",), summary="Get an application", tier="farmer-app")
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
 @api_doc(summary="Get an application", tags=["Applications (Farmer Self-Service)"])
@@ -248,7 +248,12 @@ def get_application(**kwargs):
 	return success_response(data=data, message="Application retrieved successfully")
 
 
-@route("/v1/applications/<application_id>", methods=("PATCH",), summary="Update a draft application")
+@route(
+	"/v1/applications/<application_id>",
+	methods=("PATCH",),
+	summary="Update a draft application",
+	tier="farmer-app",
+)
 @validate_request(UpdateFarmerApplicationSchema)
 @handle_api_errors
 @api_doc(summary="Update a draft application", tags=["Applications (Farmer Self-Service)"])
@@ -295,7 +300,7 @@ def update_application(**kwargs):
 	return success_response(message="Application updated successfully")
 
 
-@route("/v1/applications", methods=("POST",), summary="Create a draft application")
+@route("/v1/applications", methods=("POST",), summary="Create a draft application", tier="farmer-app")
 @validate_request(CreateFarmerApplicationSchema)
 @handle_api_errors
 @api_doc(summary="Create a draft application", tags=["Applications (Farmer Self-Service)"])
@@ -381,7 +386,10 @@ def create_application(**kwargs):
 
 
 @route(
-	"/v1/applications/<application_id>/submit", methods=("POST",), summary="Submit an application to the bank"
+	"/v1/applications/<application_id>/submit",
+	methods=("POST",),
+	summary="Submit an application to the bank",
+	tier="farmer-app",
 )
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors

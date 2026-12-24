@@ -81,6 +81,7 @@ class LoanStatusUpdateRequest(BaseModel):
 	methods=("POST",),
 	auth=("jwt", "api_key"),
 	summary="Receive loan application status updates",
+	tier="bank-partner-standard",
 )
 @validate_request(LoanStatusUpdateRequest)
 @handle_api_errors

@@ -14,8 +14,8 @@ adc sync -f apisix/adc.yaml --label-selector app=oan-a2c
 ```
 
 Shared logic lives in `oan_auth_service/gateway_apisix.py`, so the generator runs in a bench
-that has `oan_auth_service` installed. The throttling tiers and the `(method, path) -> tier`
-table are `TIERS` and `TIER_OVERRIDES` in the generator. The generator refuses to run while an
+that has `oan_auth_service` installed. The throttling tiers are `TIERS` in the generator, and
+each endpoint names its own with `@route(tier=...)`. The generator refuses to run while an
 operation has no tier.
 
 Manage a gateway with either the Ingress Controller or `adc sync`, never both. Each one

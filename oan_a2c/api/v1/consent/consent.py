@@ -251,7 +251,12 @@ def _lookup_own_record(fayda_id) -> dict:
 
 
 # 1 ───────────────────────────────────────────────────────────────────────────
-@route("/v1/consent/farmers", methods=("GET",), summary="Look up farmer by Fayda ID")
+@route(
+	"/v1/consent/farmers",
+	methods=("GET",),
+	summary="Look up farmer by Fayda ID",
+	tier="bank-partner-standard",
+)
 @validate_request(SearchFarmerSchema)
 @handle_api_errors
 @api_doc(
@@ -312,6 +317,7 @@ def search_farmer(**kwargs):
 	"/v1/consent/partners/me/allowed-field-ids",
 	methods=("GET",),
 	summary="List partner allowed data field IDs",
+	tier="bank-partner-standard",
 )
 @handle_api_errors
 @api_doc(summary="List partner allowed data field IDs", tags=["Consent Management"])
@@ -442,7 +448,12 @@ def _resolve_consent_options(
 
 
 # 3 ───────────────────────────────────────────────────────────────────────────
-@route("/v1/consent/otp", methods=("POST",), summary="Request OTP for farmer consent")
+@route(
+	"/v1/consent/otp",
+	methods=("POST",),
+	summary="Request OTP for farmer consent",
+	tier="bank-partner-standard",
+)
 @validate_request(RequestOTPSchema)
 @handle_api_errors
 @api_doc(summary="Request OTP for farmer consent", tags=["Consent Management"])
@@ -648,7 +659,12 @@ def request_otp(**kwargs):
 
 
 # 4 ───────────────────────────────────────────────────────────────────────────
-@route("/v1/consent/otp/verify", methods=("POST",), summary="Verify OTP and grant consent")
+@route(
+	"/v1/consent/otp/verify",
+	methods=("POST",),
+	summary="Verify OTP and grant consent",
+	tier="bank-partner-standard",
+)
 @validate_request(VerifyOTPSchema)
 @handle_api_errors
 @api_doc(summary="Verify OTP and grant consent", tags=["Consent Management"])
@@ -708,7 +724,9 @@ def verify_otp(**kwargs):
 
 
 # 4b ──────────────────────────────────────────────────────────────────────────
-@route("/v1/consent/otp/resend", methods=("POST",), summary="Resend consent OTP")
+@route(
+	"/v1/consent/otp/resend", methods=("POST",), summary="Resend consent OTP", tier="bank-partner-standard"
+)
 @validate_request(ResendOTPSchema)
 @handle_api_errors
 @api_doc(summary="Resend consent OTP", tags=["Consent Management"])
@@ -976,7 +994,7 @@ def submit_consent(**kwargs):
 
 
 # 6 ───────────────────────────────────────────────────────────────────────────
-@route("/v1/consent/reasons", methods=("GET",), summary="List consent reasons")
+@route("/v1/consent/reasons", methods=("GET",), summary="List consent reasons", tier="bank-partner-standard")
 @handle_api_errors
 @api_doc(summary="List consent reasons", tags=["Consent Management"])
 def get_consent_reasons():
@@ -989,7 +1007,12 @@ def get_consent_reasons():
 
 
 # 7 ───────────────────────────────────────────────────────────────────────────
-@route("/v1/consent/allowed-fields", methods=("GET",), summary="List allowed consent data fields")
+@route(
+	"/v1/consent/allowed-fields",
+	methods=("GET",),
+	summary="List allowed consent data fields",
+	tier="bank-partner-standard",
+)
 @validate_request(GetConsentAllowedFieldsSchema)
 @handle_api_errors
 @api_doc(summary="List allowed consent data fields", tags=["Consent Management"])
@@ -1039,7 +1062,12 @@ def _from_path(kwargs):
 	return kwargs
 
 
-@route("/v1/consent/requests", methods=("POST",), summary="Open a consent request and send OTP")
+@route(
+	"/v1/consent/requests",
+	methods=("POST",),
+	summary="Open a consent request and send OTP",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="Open a consent request and send OTP", tags=["Consent Management"])
 def create_consent_request(**kwargs):
@@ -1054,14 +1082,24 @@ def create_consent_request(**kwargs):
 	return request_otp(**kwargs)
 
 
-@route("/v1/consent/requests/<consentRequestId>/verify-otp", methods=("POST",), summary="Verify consent OTP")
+@route(
+	"/v1/consent/requests/<consentRequestId>/verify-otp",
+	methods=("POST",),
+	summary="Verify consent OTP",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="Verify consent OTP", tags=["Consent Management"])
 def verify_consent_otp(**kwargs):
 	return verify_otp(**_from_path(kwargs))
 
 
-@route("/v1/consent/requests/<consentRequestId>/resend-otp", methods=("POST",), summary="Resend consent OTP")
+@route(
+	"/v1/consent/requests/<consentRequestId>/resend-otp",
+	methods=("POST",),
+	summary="Resend consent OTP",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="Resend consent OTP", tags=["Consent Management"])
 def resend_consent_otp(**kwargs):
@@ -1069,7 +1107,10 @@ def resend_consent_otp(**kwargs):
 
 
 @route(
-	"/v1/consent/requests/<consentRequestId>/evidence", methods=("POST",), summary="Upload consent evidence"
+	"/v1/consent/requests/<consentRequestId>/evidence",
+	methods=("POST",),
+	summary="Upload consent evidence",
+	tier="bank-partner-standard",
 )
 @handle_api_errors
 @api_doc(summary="Upload consent evidence", tags=["Consent Management"])
@@ -1081,6 +1122,7 @@ def upload_consent_evidence(**kwargs):
 	"/v1/consent/requests/<consentRequestId>/farmer-data",
 	methods=("POST",),
 	summary="Fetch farmer data for an approved consent",
+	tier="bank-partner-standard",
 )
 @handle_api_errors
 @api_doc(summary="Fetch farmer data for an approved consent", tags=["Consent Management"])
@@ -1088,7 +1130,12 @@ def fetch_consent_farmer_data(**kwargs):
 	return submit_consent(**_from_path(kwargs))
 
 
-@route("/v1/consent/requests/<consentRequestId>", methods=("GET",), summary="Get consent request state")
+@route(
+	"/v1/consent/requests/<consentRequestId>",
+	methods=("GET",),
+	summary="Get consent request state",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="Get consent request state", tags=["Consent Management"])
 def get_consent_request(**kwargs):

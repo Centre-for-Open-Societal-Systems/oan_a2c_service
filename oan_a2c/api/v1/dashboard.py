@@ -554,6 +554,7 @@ CHARTS = {
 	"/v1/charts/<chart_id>",
 	methods=("GET",),
 	summary="Get aggregate data for a dashboard chart",
+	tier="public-dashboards",
 )
 @validate_request(ChartFilterSchema)
 @handle_api_errors

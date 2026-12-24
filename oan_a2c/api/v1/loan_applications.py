@@ -352,8 +352,18 @@ def _farmer_data_for_caller(raw_data, *fayda_ids) -> tuple:
 	return raw_data or {}, build_registry_view(raw_data)
 
 
-@route("/v1/loan-applications/basic-profile", methods=("GET",), summary="Get the basic profile")
-@route("/v1/loan-applications/<lead_id>/basic-profile", methods=("GET",), summary="Get the basic profile")
+@route(
+	"/v1/loan-applications/basic-profile",
+	methods=("GET",),
+	summary="Get the basic profile",
+	tier="crm-internal",
+)
+@route(
+	"/v1/loan-applications/<lead_id>/basic-profile",
+	methods=("GET",),
+	summary="Get the basic profile",
+	tier="crm-internal",
+)
 @validate_request(GetBasicProfileSchema)
 @handle_api_errors
 @api_doc(summary="Get the basic profile", tags=["Loan Underwriting"])
@@ -477,9 +487,17 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 	return success_response(data=data, message="Basic profile retrieved successfully")
 
 
-@route("/v1/loan-applications/basic-profile", methods=("PATCH",), summary="Update the basic profile")
 @route(
-	"/v1/loan-applications/<lead_id>/basic-profile", methods=("PATCH",), summary="Update the basic profile"
+	"/v1/loan-applications/basic-profile",
+	methods=("PATCH",),
+	summary="Update the basic profile",
+	tier="crm-internal",
+)
+@route(
+	"/v1/loan-applications/<lead_id>/basic-profile",
+	methods=("PATCH",),
+	summary="Update the basic profile",
+	tier="crm-internal",
 )
 @validate_request(UpdateBasicProfileSchema)
 @handle_api_errors
@@ -552,6 +570,7 @@ def update_basic_profile(
 	"/v1/loan-applications/<application_id>/full-profile",
 	methods=("GET",),
 	summary="Get the full underwriting profile",
+	tier="bank-partner-standard",
 )
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
@@ -618,7 +637,12 @@ def get_full_profile(**kwargs):
 	return success_response(data=data, message="Full profile retrieved successfully")
 
 
-@route("/v1/loan-applications/summary", methods=("GET",), summary="Get loan totals by pipeline status")
+@route(
+	"/v1/loan-applications/summary",
+	methods=("GET",),
+	summary="Get loan totals by pipeline status",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="Get loan totals by pipeline status", tags=["Loan Underwriting"])
 def get_loan_summary():
@@ -671,7 +695,12 @@ def get_loan_summary():
 	return success_response(data=summary, message="Loan summary retrieved successfully")
 
 
-@route("/v1/loan-applications/metadata", methods=("GET",), summary="Get loan status dropdown options")
+@route(
+	"/v1/loan-applications/metadata",
+	methods=("GET",),
+	summary="Get loan status dropdown options",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="Get loan status dropdown options", tags=["Loan Underwriting"])
 def get_loan_metadata():
@@ -709,7 +738,9 @@ def get_loan_metadata():
 	return success_response(data={"statuses": status_list}, message="Loan metadata retrieved successfully")
 
 
-@route("/v1/loan-applications", methods=("GET",), summary="List loan applications")
+@route(
+	"/v1/loan-applications", methods=("GET",), summary="List loan applications", tier="bank-partner-standard"
+)
 @validate_request(GetAllLoansSchema)
 @handle_api_errors
 @api_doc(summary="List loan applications", tags=["Loan Underwriting"])
@@ -908,6 +939,7 @@ def get_all_loans(**kwargs):
 	"/v1/loan-applications/<application_id>/documents",
 	methods=("POST",),
 	summary="Upload a supporting document",
+	tier="uploads",
 )
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
@@ -1010,7 +1042,10 @@ def upload_supporting_documents(**kwargs):
 
 
 @route(
-	"/v1/loan-applications/<application_id>/documents", methods=("GET",), summary="List supporting documents"
+	"/v1/loan-applications/<application_id>/documents",
+	methods=("GET",),
+	summary="List supporting documents",
+	tier="crm-internal",
 )
 @validate_request(LoanApplicationIDSchema)
 @handle_api_errors
@@ -1033,6 +1068,7 @@ def get_supporting_documents(**kwargs):
 	"/v1/loan-applications/<application_id>/documents/<file_id>/content",
 	methods=("GET",),
 	summary="Download a supporting document",
+	tier="crm-internal",
 )
 @validate_request(DownloadSupportingDocumentSchema)
 @handle_api_errors
@@ -1066,6 +1102,7 @@ def download_supporting_document(**kwargs):
 	"/v1/loan-applications/<application_id>/documents/<file_id>",
 	methods=("DELETE",),
 	summary="Delete a supporting document",
+	tier="crm-internal",
 )
 @validate_request(DeleteSupportingDocumentSchema)
 @handle_api_errors
@@ -1107,7 +1144,12 @@ def delete_supporting_document(**kwargs):
 	return success_response(message=_("Document deleted successfully."))
 
 
-@route("/v1/loan-applications", methods=("POST",), summary="Convert a lead into a loan application")
+@route(
+	"/v1/loan-applications",
+	methods=("POST",),
+	summary="Convert a lead into a loan application",
+	tier="crm-internal",
+)
 @validate_request(CreateLoanApplicationSchema)
 @handle_api_errors
 @api_doc(summary="Convert a lead into a loan application", tags=["Loan Underwriting"])
@@ -1264,6 +1306,7 @@ class UpdateLoanStatusSchema(BaseModel):
 	"/v1/loan-applications/<application_id>/status",
 	methods=("PATCH",),
 	summary="Move an application to a new pipeline stage",
+	tier="bank-partner-standard",
 )
 @validate_request(UpdateLoanStatusSchema)
 @handle_api_errors
@@ -1377,6 +1420,7 @@ def update_loan_status(**kwargs):
 	"/v1/loan-applications/<application_id>/step",
 	methods=("PATCH",),
 	summary="Advance an application's processing step",
+	tier="crm-internal",
 )
 @validate_request(UpdateLoanStepSchema)
 @handle_api_errors
@@ -1399,7 +1443,12 @@ def update_loan_step(**kwargs):
 	)
 
 
-@route("/v1/loan-applications/<application_id>/officer", methods=("PATCH",), summary="Assign a loan officer")
+@route(
+	"/v1/loan-applications/<application_id>/officer",
+	methods=("PATCH",),
+	summary="Assign a loan officer",
+	tier="crm-internal",
+)
 @validate_request(AssignLoanOfficerSchema)
 @handle_api_errors
 @api_doc(summary="Assign a loan officer", tags=["Loan Underwriting"])

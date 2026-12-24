@@ -69,7 +69,12 @@ def add_product_terms(product_id: str, bank: str, term_type: str, term_ids) -> N
 		rel.insert(ignore_permissions=False)
 
 
-@route("/v1/taxonomy/categories", methods=("GET",), summary="List marketplace categories")
+@route(
+	"/v1/taxonomy/categories",
+	methods=("GET",),
+	summary="List marketplace categories",
+	tier="authenticated-core",
+)
 @handle_api_errors
 @api_doc(summary="List marketplace categories", tags=["Bank Cataloging"])
 def get_categories():
@@ -80,7 +85,7 @@ def get_categories():
 	return success_response(data={"categories": categories})
 
 
-@route("/v1/taxonomy/tags", methods=("GET",), summary="List marketplace tags")
+@route("/v1/taxonomy/tags", methods=("GET",), summary="List marketplace tags", tier="authenticated-core")
 @handle_api_errors
 @api_doc(summary="List marketplace tags", tags=["Bank Cataloging"])
 def get_tags():
@@ -91,7 +96,12 @@ def get_tags():
 	return success_response(data={"tags": tags})
 
 
-@route("/v1/taxonomy/attributes", methods=("GET",), summary="List marketplace attributes")
+@route(
+	"/v1/taxonomy/attributes",
+	methods=("GET",),
+	summary="List marketplace attributes",
+	tier="authenticated-core",
+)
 @handle_api_errors
 @api_doc(summary="List marketplace attributes", tags=["Bank Cataloging"])
 def get_attributes():
@@ -102,7 +112,10 @@ def get_attributes():
 
 
 @route(
-	"/v1/banks/me/products/<product_id>/categories", methods=("PUT",), summary="Set a product's categories"
+	"/v1/banks/me/products/<product_id>/categories",
+	methods=("PUT",),
+	summary="Set a product's categories",
+	tier="bank-partner-standard",
 )
 @validate_request(SetTermsSchema)
 @handle_api_errors
@@ -143,7 +156,12 @@ def set_product_categories(product_id: str, term_ids: list):
 	return success_response(data={"message": _("Categories updated")})
 
 
-@route("/v1/banks/me/products/<product_id>/tags", methods=("PUT",), summary="Set a product's tags")
+@route(
+	"/v1/banks/me/products/<product_id>/tags",
+	methods=("PUT",),
+	summary="Set a product's tags",
+	tier="bank-partner-standard",
+)
 @validate_request(SetTermsSchema)
 @handle_api_errors
 @api_doc(summary="Set a product's tags", tags=["Bank Cataloging"])
@@ -181,7 +199,10 @@ def set_product_tags(product_id: str, term_ids: list):
 
 
 @route(
-	"/v1/banks/me/products/<product_id>/attributes", methods=("PUT",), summary="Set a product's attributes"
+	"/v1/banks/me/products/<product_id>/attributes",
+	methods=("PUT",),
+	summary="Set a product's attributes",
+	tier="bank-partner-standard",
 )
 @validate_request(SetAttributesSchema)
 @handle_api_errors
@@ -260,7 +281,12 @@ def _get_or_create_term(term_name: str) -> str:
 	return term_id
 
 
-@route("/v1/admin/taxonomy/categories", methods=("POST",), summary="Create a marketplace category")
+@route(
+	"/v1/admin/taxonomy/categories",
+	methods=("POST",),
+	summary="Create a marketplace category",
+	tier="crm-internal",
+)
 @validate_request(CreateCategorySchema)
 @handle_api_errors
 @api_doc(summary="Create a marketplace category", tags=["Bank Cataloging"])
@@ -286,7 +312,7 @@ def create_category(term_name: str, description: str | None = None, parent_categ
 	return success_response(data={"message": _("Category created"), "term_id": term_id})
 
 
-@route("/v1/admin/taxonomy/tags", methods=("POST",), summary="Create a marketplace tag")
+@route("/v1/admin/taxonomy/tags", methods=("POST",), summary="Create a marketplace tag", tier="crm-internal")
 @validate_request(CreateTagSchema)
 @handle_api_errors
 @api_doc(summary="Create a marketplace tag", tags=["Bank Cataloging"])
@@ -305,7 +331,12 @@ def create_tag(term_name: str, description: str | None = None):
 	return success_response(data={"message": _("Tag created"), "term_id": term_id})
 
 
-@route("/v1/admin/taxonomy/attribute-terms", methods=("POST",), summary="Create a product attribute term")
+@route(
+	"/v1/admin/taxonomy/attribute-terms",
+	methods=("POST",),
+	summary="Create a product attribute term",
+	tier="crm-internal",
+)
 @validate_request(CreateTermSchema)
 @handle_api_errors
 @api_doc(summary="Create a product attribute term", tags=["Bank Cataloging"])

@@ -119,7 +119,12 @@ class GetProductCommentSchema(BaseModel):
 	product_id: str = Field(..., min_length=1, max_length=140)
 
 
-@route("/v1/banks/me/products", methods=("POST",), summary="Create one or more loan products")
+@route(
+	"/v1/banks/me/products",
+	methods=("POST",),
+	summary="Create one or more loan products",
+	tier="bank-partner-standard",
+)
 @validate_request(CreateProductSchema)
 @handle_api_errors
 @api_doc(summary="Create one or more loan products", tags=["Bank Cataloging"])
@@ -173,7 +178,12 @@ def create_product(**kwargs):
 	return success_response(data={"message": _("Products created"), "product_ids": created_ids})
 
 
-@route("/v1/banks/me/products/<product_id>", methods=("PATCH",), summary="Update a loan product")
+@route(
+	"/v1/banks/me/products/<product_id>",
+	methods=("PATCH",),
+	summary="Update a loan product",
+	tier="bank-partner-standard",
+)
 @validate_request(UpdateProductSchema)
 @handle_api_errors
 @api_doc(summary="Update a loan product", tags=["Bank Cataloging"])
@@ -216,7 +226,10 @@ def update_product(**kwargs):
 
 
 @route(
-	"/v1/banks/me/products/<product_id>/status", methods=("PATCH",), summary="Transition a product's status"
+	"/v1/banks/me/products/<product_id>/status",
+	methods=("PATCH",),
+	summary="Transition a product's status",
+	tier="bank-partner-standard",
 )
 @validate_request(SetProductStatusSchema)
 @handle_api_errors
@@ -286,7 +299,12 @@ def set_product_status(**kwargs):
 	)
 
 
-@route("/v1/banks/me/products", methods=("GET",), summary="List the bank's loan products")
+@route(
+	"/v1/banks/me/products",
+	methods=("GET",),
+	summary="List the bank's loan products",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="List the bank's loan products", tags=["Bank Cataloging"])
 def list_products(
@@ -459,7 +477,12 @@ def list_products(
 	return success_response(data={"products": products}, pagination=pagination)
 
 
-@route("/v1/banks/me/products/<product_id>", methods=("GET",), summary="Get a loan product")
+@route(
+	"/v1/banks/me/products/<product_id>",
+	methods=("GET",),
+	summary="Get a loan product",
+	tier="bank-partner-standard",
+)
 @validate_request(GetProductSchema)
 @handle_api_errors
 @api_doc(summary="Get a loan product", tags=["Bank Cataloging"])
@@ -532,6 +555,7 @@ def get_product(**kwargs):
 	"/v1/banks/me/products/<product_id>/audit-log",
 	methods=("GET",),
 	summary="Get a product's status-change history",
+	tier="bank-partner-standard",
 )
 @validate_request(GetProductCommentSchema)
 @handle_api_errors

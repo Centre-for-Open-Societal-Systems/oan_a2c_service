@@ -1,8 +1,8 @@
 name: Generated files
 
-# Every push and PR: apisix/ must match what the generator produces from the committed
-# OpenAPI spec and from oan_auth_service's spec (its /v1/admin routes come from there, so a
-# change in oan_auth_service alone can make apisix/ stale).
+# Every push and PR: the OpenAPI spec and apisix/ must match what the generators produce from the
+# current code and from oan_auth_service's spec (its /v1/admin routes come from there, so a change
+# in oan_auth_service alone can make apisix/ stale).
 on:
   push:
   pull_request:
@@ -14,53 +14,67 @@ concurrency:
 jobs:
   drift:
     runs-on: ubuntu-latest
-    name: APISIX in sync
+    name: OpenAPI and APISIX in sync
 
     steps:
       - name: Clone
         uses: actions/checkout@v6
-
-      - name: Clone oan_auth_service
-        uses: actions/checkout@v6
-        with:
-          repository: Centre-for-Open-Societal-Systems/oan_auth_service
-          ref: develop
-          path: oan_auth_service
 
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
           python-version: '3.14'
 
-      # The generator imports only oan_auth_service.gateway_apisix, which needs no frappe.
-      # PyYAML is pinned so line wrapping in the generated YAML matches what was committed.
-      - name: Install PyYAML
-        run: pip install PyYAML==6.0.3
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          check-latest: true
 
-      # Placeholders and defaults the committed adc.yaml was generated with: hosts stay
-      # ${VAR} for ADC and Helm to fill in at deploy time.
+      # The OpenAPI generator imports the app's endpoint modules to find the routes, so it needs
+      # frappe and the apps they import. No site or database is required.
+      - name: Setup bench
+        run: |
+          pip install frappe-bench
+          bench init --frappe-branch version-16 --skip-redis-config-generation --skip-assets --python "$(which python)" ~/frappe-bench
+
+      - name: Install apps
+        working-directory: /home/runner/frappe-bench
+        run: |
+          bench get-app https://github.com/Centre-for-Open-Societal-Systems/oan_auth_service --branch develop
+          bench get-app oan_messaging_service https://github.com/Centre-for-Open-Societal-Systems/oan_messaging_service.git --branch develop
+          bench get-app oan_a2c $GITHUB_WORKSPACE
+          # Pinned so line wrapping in the generated YAML matches what was committed.
+          ./env/bin/pip install PyYAML==6.0.3
+
+      # The APISIX config is generated from the spec, so the spec runs first. Run from sites/, as
+      # bench does: frappe's logger writes to ../logs relative to the working directory.
+      # Hosts stay ${VAR} in the committed adc.yaml for ADC and Helm to fill in at deploy time.
       - name: Regenerate
+        working-directory: /home/runner/frappe-bench/sites
         env:
-          PYTHONPATH: ${{ github.workspace }}/oan_auth_service
           OAN_A2C_UPSTREAM_HOST: placeholder
           OAN_A2C_UPSTREAM_PORT: '8080'
           APISIX_REDIS_HOST: redis
           APISIX_REDIS_PORT: '6379'
           CORS_ORIGINS_REGEX: https?://localhost(:[0-9]+)?
-        run: python3 apisix/generate_apisix_config_from_spec.py
+        run: |
+          ../env/bin/python ../apps/oan_a2c/openapi/generate_openapi_spec.py
+          ../env/bin/python ../apps/oan_a2c/apisix/generate_apisix_config_from_spec.py
 
       # The committed Helm templates wrap hosts in `tpl` so values can use {{ .Values.* }}; the
       # generator does not emit that, so it is reapplied here before comparing.
       - name: Reapply the tpl patch to the Helm templates
-        working-directory: apisix/k8s/templates
+        working-directory: /home/runner/frappe-bench/apps/oan_a2c/apisix/k8s/templates
         run: |
           sed -i 's/^      - {{ \. | quote }}$/      - {{ tpl . $ | quote }}/' apisix-route.yaml
           sed -i -e 's/^{{- toYaml \. | nindent 4 }}$/{{- tpl (toYaml .) $ | nindent 4 }}/' \
             -e 's/{{ required "siteName is required" \.Values\.siteName | quote }}/{{ tpl (required "siteName is required" .Values.siteName) . | quote }}/' apisix-upstream.yaml
 
       - name: Fail on drift
+        working-directory: /home/runner/frappe-bench/apps/oan_a2c
         run: |
-          if ! git diff --exit-code -- apisix/; then
-            echo "::error::apisix/ is out of date. Run apisix/generate_apisix_config_from_spec.py and commit the result."
+          if ! git diff --exit-code -- openapi/ apisix/; then
+            echo "::error::openapi/ or apisix/ is out of date. Run both generators and commit the result."
             exit 1
           fi

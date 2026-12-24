@@ -397,7 +397,13 @@ def validate_and_enqueue_consent(data, enforce_permission=True, sync=False, enqu
 	return consent_doc_name
 
 
-@route("/v1/webhooks/consent-data", methods=("POST",), auth="api_key", summary="Receive a consent decision")
+@route(
+	"/v1/webhooks/consent-data",
+	methods=("POST",),
+	auth="api_key",
+	summary="Receive a consent decision",
+	tier="webhooks-inbound",
+)
 @validate_request(ReceiveConsentDataSchema)
 @handle_api_errors
 @api_doc(summary="Receive a consent decision", tags=["Consent Management"])
