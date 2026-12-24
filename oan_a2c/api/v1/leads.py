@@ -1418,9 +1418,16 @@ def _plan_da_visit(schedule) -> str | None:
 	Returns None for any other lead, including one a DA created and so holds: that visit stays in A2C.
 	"""
 	lead = frappe.db.get_value(
-		"A2C Lead", schedule.lead, ["owner", "assigned_to", "farmer_profile"], as_dict=True
+		"A2C Lead",
+		schedule.lead,
+		["owner", "assigned_to", "assignee_kind", "assignee_ref", "farmer_profile"],
+		as_dict=True,
 	)
 	da_user, profile = lead.assigned_to, lead.farmer_profile
+	# A lead assigned to a DA before their first sign-in (or not yet handed over) stores the DA ID in
+	# assignee_ref with assigned_to still empty; resolve the User by username when they exist.
+	if not da_user and lead.assignee_kind == "da" and lead.assignee_ref:
+		da_user = frappe.db.get_value("User", {"username": lead.assignee_ref}, "name")
 	if not da_user or da_user == lead.owner or "A2C Development Agent" not in frappe.get_roles(da_user):
 		return None
 
