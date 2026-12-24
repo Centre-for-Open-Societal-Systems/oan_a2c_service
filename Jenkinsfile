@@ -129,6 +129,20 @@ pipeline {
             docker push ${IMAGE_URI}:${IMMUTABLE_TAG}
             docker push ${IMAGE_URI}:${MOVING_TAG}       # same digest -> ECR dedups
 
+            # Record the pushed ECR digest so Package chart pins <tag>@<digest> for staging promotion.
+            IMAGE_DIGEST=$(aws ecr describe-images \
+              --region "${AWS_REGION}" \
+              --repository-name "${ECR_REPO}" \
+              --image-ids "imageTag=${IMMUTABLE_TAG}" \
+              --query 'imageDetails[0].imageDigest' \
+              --output text)
+            if [[ ! "${IMAGE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "Could not resolve ECR image digest for ${IMAGE_URI}:${IMMUTABLE_TAG}: ${IMAGE_DIGEST}" >&2
+              exit 1
+            fi
+            printf '%s' "${IMAGE_DIGEST}" > .image-digest
+            echo "Digest: ${IMAGE_DIGEST}"
+
             docker push ${SEED_IMAGE_URI}:${IMMUTABLE_TAG}
             docker push ${SEED_IMAGE_URI}:${MOVING_TAG}
 
@@ -185,6 +199,9 @@ pipeline {
             env.SOURCE_COMMIT = sh(returnStdout: true, script: 'git rev-parse --verify HEAD').trim()
             env.COMMIT_SUBJECT = sh(returnStdout: true, script: 'git log -1 --pretty=%s').trim()
             env.IMAGE_REPOSITORY = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPO}"
+            if (env.BRANCH_NAME == 'develop') {
+              env.IMAGE_DIGEST = readFile('.image-digest').trim()
+            }
           }
           script {
               if (env.BRANCH_NAME == 'staging') {
