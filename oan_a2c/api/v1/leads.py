@@ -1160,16 +1160,16 @@ def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
 
 
 def apply_pending_assignments(user: str) -> None:
-	"""On `user`'s sign-in, hand them the leads held for their registry ID or email."""
-	row = frappe.db.get_value("User", user, ["da_registry_id", "email", "oan_login_email"], as_dict=True)
+	"""On `user`'s sign-in, hand them the leads held for their DA-ID (username) or email."""
+	row = frappe.db.get_value("User", user, ["username", "email", "oan_login_email"], as_dict=True)
 	if not row:
 		return
 	emails = {e.strip().lower() for e in (row.email, row.oan_login_email) if e}
 	held = []
-	if row.da_registry_id:
+	if row.username:
 		held += frappe.get_all(
 			"A2C Lead",
-			filters={"assignee_kind": "da", "assignee_ref": row.da_registry_id},
+			filters={"assignee_kind": "da", "assignee_ref": row.username},
 			pluck="name",
 			ignore_permissions=True,
 		)
