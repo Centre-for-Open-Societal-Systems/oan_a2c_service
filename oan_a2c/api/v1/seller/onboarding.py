@@ -837,7 +837,7 @@ def _invite_through_registry(
 	"""Add the person in the registry; it mails them a link to set their own password."""
 	if role not in registry_staff.REGISTRY_ROLE:
 		frappe.throw(
-			_("A Bank Admin can invite a Bank Agent or a Bank Helpdesk only."), frappe.ValidationError
+			_("A Bank Admin can invite a Bank Agent or a Bank Helpdesk only."), frappe.PermissionError
 		)
 	if not middle_name:
 		raise FieldValidationError(_("Father's name is required."), "middle_name")
@@ -1032,7 +1032,7 @@ def _update_through_registry(
 		if role is not None:
 			if role not in registry_staff.REGISTRY_ROLE:
 				frappe.throw(
-					_("A Bank Admin can set Bank Agent or Bank Helpdesk only."), frappe.ValidationError
+					_("A Bank Admin can set Bank Agent or Bank Helpdesk only."), frappe.PermissionError
 				)
 			fields["role"] = registry_staff.REGISTRY_ROLE[role]
 		if woreda:
