@@ -130,7 +130,7 @@ scope applies on top of these.
 | A2C Consent Request               | RWCD  | RWCD   | —       | RWC     | RWC    | RWC   | RWC    | RWC\*  | —         |
 | A2C Credit Information            | RWCD  | RWCD   | —       | RWC     | RWC    | RWC   | RWC    | —      | —         |
 | A2C Farmer Profile                | RWCD  | RWCD   | —       | RWC     | RWC    | RWC   | RWCD   | RW     | —         |
-| A2C Lead                          | RWCD  | RWCD   | —       | RWC     | RWC    | RWC   | RC     | —      | —         |
+| A2C Lead                          | RWCD  | RWCD   | RWC     | R       | RWC    | RWC   | R      | —      | —         |
 | A2C Lead Audit Event              | RWCD  | RWCD   | —       | RC      | RC     | RC    | RC     | —      | —         |
 | A2C Loan Application              | RWCD  | RWCD   | R       | R       | —      | —     | RWC    | RWC    | —         |
 | A2C Loan Application Audit Event  | RWCD  | RWCD   | R       | R       | —      | —     | RC     | —      | —         |
