@@ -192,7 +192,8 @@ def _agent(kind, hit, email, region) -> dict:
 def user_for_agent(kind, agent_id, email) -> str | None:
 	"""The A2C user who is this registry agent, or None until they first sign in."""
 	if kind == DA:
-		return frappe.db.get_value("User", {"da_registry_id": agent_id, "enabled": 1}, "name")
+		# The DA-ID is their login's `preferred_username`, kept uppercased as `User.username`.
+		return frappe.db.get_value("User", {"username": agent_id.upper(), "enabled": 1}, "name")
 	from oan_a2c.api.auth import user_by_email
 
 	user = user_by_email(email)
