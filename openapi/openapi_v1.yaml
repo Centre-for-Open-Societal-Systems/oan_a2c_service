@@ -777,6 +777,40 @@ paths:
             schema:
               $ref: '#/components/schemas/InviteTeamMemberRequest'
   /v1/banks/me/team/{email}:
+    get:
+      summary: Get a team member's details
+      tags:
+      - Bank Onboarding & Administration
+      operationId: get_v1_banks_me_team_userId
+      x-legacy-rpc-method: oan_a2c.api.v1.seller.onboarding.get_team_member
+      parameters:
+      - name: email
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Team member's email address
+      - name: member_id
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Picks one of several registry records with the same email
+      responses:
+        '200':
+          description: Successful operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardSuccessResponse'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '429': *id005
+        '500': *id006
+      security:
+      - BearerAuth: []
     patch:
       summary: Update a team member
       tags:
@@ -4993,6 +5027,28 @@ components:
           nullable: true
         enabled:
           type: boolean
+          nullable: true
+        middle_name:
+          type: string
+          default: null
+          nullable: true
+        last_name:
+          type: string
+          default: null
+          nullable: true
+        woreda:
+          maxLength: 140
+          type: string
+          default: null
+          nullable: true
+        phone_number:
+          type: string
+          default: null
+          nullable: true
+        member_id:
+          maxLength: 140
+          type: string
+          default: null
           nullable: true
     CreateProductRequest:
       type: object

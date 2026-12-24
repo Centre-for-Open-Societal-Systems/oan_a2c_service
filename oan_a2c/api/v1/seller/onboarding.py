@@ -842,6 +842,16 @@ def _invite_through_registry(
 	if role == BANK_AGENT_ROLE and not woreda:
 		raise FieldValidationError(_("Woreda is required for a Bank Agent."), "woreda")
 
+	# The registry frees an Inactive person's email, so a second invite would make a second record.
+	existing = registry_staff.members_with_email(bank, email)
+	if existing:
+		message = (
+			_("This email is already on your team.")
+			if existing[0]["enabled"]
+			else _("This email belongs to an inactive team member. Reactivate them instead.")
+		)
+		raise FieldValidationError(message, "email")
+
 	registry_staff.add_member(
 		bank=bank,
 		first_name=first_name,
@@ -882,6 +892,7 @@ def list_users():
 			"name": m["registry_id"],
 			"email": m["email"],
 			"first_name": m["full_name"],
+			"staff_id": m["staff_id"],
 			"enabled": m["enabled"],
 			"role": m["role"],
 			"last_active": None,
@@ -892,6 +903,45 @@ def list_users():
 		if m["email"] and m["email"].casefold() != str(mine).casefold()
 	]
 	return success_response(data={"users": members})
+
+
+class TeamMemberQuerySchema(BaseModel):
+	email: RequiredEmail
+	member_id: str | None = Field(None, max_length=140)
+
+
+@bank_route("/me/team/<email>", methods=("GET",), summary="Get team member")
+@validate_request(TeamMemberQuerySchema)
+@handle_api_errors
+@api_doc(summary="Get a team member's details", tags=["Bank Onboarding & Administration"])
+@require_permission("A2C Participating Bank", "write")
+def get_team_member(email: str, member_id: str | None = None):
+	bank = get_user_bank(frappe.session.user)
+	if not bank:
+		frappe.throw(_("No bank associated with the current user."))
+	_require_registry(bank)
+
+	member = registry_staff.find_member(bank, email, member_id)
+	record = registry_staff.get_record(member["registry_id"])
+	return success_response(
+		data={
+			"member_id": member["registry_id"],
+			"staff_id": member["staff_id"],
+			"email": member["email"],
+			"role": member["role"],
+			"enabled": member["enabled"],
+			"full_name": record.get("first_name"),
+			"middle_name": record.get("middle_name"),
+			"last_name": record.get("last_name"),
+			"phone_number": record.get("mobile_number"),
+			"gender": record.get("gender"),
+			"language": record.get("language"),
+			"woreda": record.get("geo_lowest_level_value_id"),
+			"region_name": record.get("region_name"),
+			"zone_name": record.get("zone_name"),
+			"woreda_name": record.get("woreda_name"),
+		}
+	)
 
 
 # -----------------
@@ -905,7 +955,10 @@ class UpdateUserSchema(BaseModel):
 	last_name: PersonName | None = None
 	role: str | None = Field(None, max_length=140)
 	woreda: str | None = Field(None, max_length=140)
+	phone_number: RequiredPhone | None = None
 	enabled: bool | None = None
+	# Picks one of several registry records with the same email.
+	member_id: str | None = Field(None, max_length=140)
 
 
 def _assert_can_manage_member(email: str) -> None:
@@ -929,14 +982,24 @@ def _assert_can_manage_member(email: str) -> None:
 		)
 
 
-def _update_through_registry(bank, email, *, full_name, middle_name, last_name, role, woreda, enabled):
+def _update_through_registry(
+	bank, email, *, member_id, full_name, middle_name, last_name, phone, role, woreda, enabled
+):
 	"""Change a person in the registry: one change request per section, each applied before the next."""
-	member = registry_staff.find_member(bank, email)
+	member = registry_staff.find_member(bank, email, member_id)
 	if member["email"].casefold() == (
 		account_email(frappe.get_doc("User", frappe.session.user).as_dict()) or ""
 	):
 		frappe.throw(_("You cannot modify your own account through this endpoint."), frappe.ValidationError)
 	rid = member["registry_id"]
+
+	# The registry cannot apply this, and leaves the request pending, which blocks later changes.
+	if enabled and any(
+		row["enabled"] and row["registry_id"] != rid for row in registry_staff.members_with_email(bank, email)
+	):
+		frappe.throw(
+			_("Another active team member has this email. Deactivate them first."), frappe.ValidationError
+		)
 
 	if full_name is not None or middle_name is not None or last_name is not None:
 		if not (full_name and middle_name and last_name):
@@ -947,11 +1010,18 @@ def _update_through_registry(bank, email, *, full_name, middle_name, last_name, 
 			{"first_name": full_name, "middle_name": middle_name, "last_name": last_name},
 		)
 
-	if role is not None:
-		assert_can_assign(role)
-		if role not in registry_staff.REGISTRY_ROLE:
-			frappe.throw(_("A Bank Admin can set Bank Agent or Bank Helpdesk only."), frappe.ValidationError)
-		fields = {"role": registry_staff.REGISTRY_ROLE[role]}
+	if phone is not None:
+		registry_staff.change_member(rid, registry_staff.CONTACT, {"mobile_number": phone})
+
+	if role is not None or woreda:
+		fields = {}
+		if role is not None:
+			assert_can_assign(role)
+			if role not in registry_staff.REGISTRY_ROLE:
+				frappe.throw(
+					_("A Bank Admin can set Bank Agent or Bank Helpdesk only."), frappe.ValidationError
+				)
+			fields["role"] = registry_staff.REGISTRY_ROLE[role]
 		if woreda:
 			fields["geo_lowest_level_value_id"] = woreda
 			fields["geo_code_hierarchy_json"] = registry_staff.geo_hierarchy(woreda)
@@ -967,8 +1037,13 @@ def _update_through_registry(bank, email, *, full_name, middle_name, last_name, 
 		)
 		# Keycloak closes the account at the registry worker's next run (up to 10 minutes);
 		# a person who has already signed in to A2C loses access here at once.
+		# Another record with this email may still be active; then the account stays open.
+		still_active = not enabled and any(
+			row["enabled"] and row["registry_id"] != rid
+			for row in registry_staff.members_with_email(bank, email)
+		)
 		local = user_by_email(email)
-		if local and local != frappe.session.user:
+		if local and local != frappe.session.user and not still_active:
 			frappe.db.set_value("User", local, "enabled", 1 if enabled else 0)
 
 	frappe.logger("oan_a2c").info(f"registry staff changed by={frappe.session.user} email={email}")
@@ -987,6 +1062,8 @@ def update_user(
 	middle_name: str | None = None,
 	last_name: str | None = None,
 	woreda: str | None = None,
+	phone_number: str | None = None,
+	member_id: str | None = None,
 ):
 	caller_bank = get_user_bank(frappe.session.user)
 	if caller_bank and not is_platform_admin(frappe.session.user):
@@ -996,9 +1073,11 @@ def update_user(
 		return _update_through_registry(
 			caller_bank,
 			email,
+			member_id=member_id,
 			full_name=full_name,
 			middle_name=middle_name,
 			last_name=last_name,
+			phone=phone_number,
 			role=role,
 			woreda=woreda,
 			enabled=enabled,

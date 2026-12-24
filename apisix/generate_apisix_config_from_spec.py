@@ -149,6 +149,7 @@ TIER_OVERRIDES = {
 	("PUT", "/v1/banks/me/contacts"): "bank-partner-standard",
 	("GET", "/v1/banks/me/team"): "bank-partner-standard",
 	("POST", "/v1/banks/me/team"): "bank-partner-standard",
+	("GET", "/v1/banks/me/team/{email}"): "bank-partner-standard",
 	("PATCH", "/v1/banks/me/team/{email}"): "bank-partner-standard",
 	("GET", "/v1/banks/me/dashboard/stats"): "bank-partner-standard",
 	# Domain 03: Bank Cataloging

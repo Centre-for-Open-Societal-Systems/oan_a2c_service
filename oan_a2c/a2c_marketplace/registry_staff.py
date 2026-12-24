@@ -244,13 +244,14 @@ def _search(search_text: str, filter_by: str = "", page_size: int = 100) -> list
 	return hits or []
 
 
-def list_members(bank: str) -> list[dict]:
-	"""The bank's agents and helpdesk, active and inactive, from the Staff register."""
+def _members(bank: str, search_text: str = "") -> list[dict]:
+	"""The bank's people matching `search_text`, active and inactive. The registry's search
+	returns active records only unless asked for the others."""
 	partner_id = frappe.db.get_value("A2C Participating Bank", bank, "partner_id")
 	rows = []
 	for status in ("ACTIVE", "INACTIVE"):
 		for hit in _search(
-			"",
+			search_text,
 			json.dumps({"organisation_id": {"eq": partner_id}, "record_status": {"eq": status}}),
 		):
 			row = _row(hit)
@@ -261,16 +262,36 @@ def list_members(bank: str) -> list[dict]:
 	return rows
 
 
-def find_member(bank: str, email: str) -> dict:
-	"""The registry record of `email`, only when it belongs to `bank`."""
-	partner_id = frappe.db.get_value("A2C Participating Bank", bank, "partner_id")
-	for hit in _search(email):
-		row = _row(hit)
-		if _same(row["email"], email):
-			if not _same(row["organisation_id"], partner_id):
-				break
+def list_members(bank: str) -> list[dict]:
+	"""The bank's agents and helpdesk, active and inactive, from the Staff register."""
+	return _members(bank)
+
+
+def members_with_email(bank: str, email: str) -> list[dict]:
+	"""The bank's records holding `email`, active ones first. There can be several: the
+	registry frees an email when its holder is made Inactive."""
+	return [row for row in _members(bank, email) if _same(row["email"], email)]
+
+
+def find_member(bank: str, email: str, member_id: str | None = None) -> dict:
+	"""The registry record of `email`, only when it belongs to `bank`. `member_id` picks one
+	of several records with that email."""
+	for row in members_with_email(bank, email):
+		if not member_id or row["registry_id"] == member_id:
 			return row
 	frappe.throw(_("User not found."), frappe.DoesNotExistError)
+
+
+def get_record(registry_id: str) -> dict:
+	"""The full Staff record; the search returns only a few of its fields. The caller must
+	have found `registry_id` in its own bank first."""
+	return (
+		_post(
+			"/register-data/get_subject_record",
+			{"subject_register_id": _settings().staff_register_id, "subject_record_id": registry_id},
+		)
+		or {}
+	)
 
 
 def _wait_applied(change_request_id: str) -> None:
@@ -283,6 +304,9 @@ def _wait_applied(change_request_id: str) -> None:
 		if status == "REJECTED":
 			frappe.throw(_("The registry did not apply this change."), frappe.ValidationError)
 		time.sleep(APPLY_WAIT)
+	frappe.throw(
+		_("The registry has not applied this change yet. Check it in the registry."), frappe.ValidationError
+	)
 
 
 def change_member(registry_id: str, section_id: str, fields: dict) -> None:

@@ -259,7 +259,14 @@ class TestAccountEmailLookups(unittest.TestCase):
 	def test_team_list_leaves_out_the_caller_by_their_real_address(self):
 		registry = _mock_registry(self)
 		registry.list_members.return_value = [
-			{"registry_id": i, "email": e, "full_name": i, "enabled": 1, "role": BANK_AGENT_ROLE}
+			{
+				"registry_id": i,
+				"staff_id": i,
+				"email": e,
+				"full_name": i,
+				"enabled": 1,
+				"role": BANK_AGENT_ROLE,
+			}
 			for i, e in (("STF-1", self.member_email), ("STF-2", user_email(self.admin)))
 		]
 		frappe.set_user(self.admin)
