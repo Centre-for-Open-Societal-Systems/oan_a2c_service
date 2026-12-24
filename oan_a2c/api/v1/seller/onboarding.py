@@ -243,7 +243,7 @@ def _refuse_registry_owned(bank: str) -> None:
 		)
 
 
-@bank_route("", methods=("POST",), summary="Register a new bank")
+@bank_route("", methods=("POST",), summary="Register a new bank", tier="bank-partner-standard")
 @validate_request(RegisterBankSchema)
 @handle_api_errors
 @api_doc(summary="Register a new bank", tags=["Bank Onboarding & Administration"])
@@ -372,7 +372,7 @@ def register_bank(**kwargs):
 # -----------------
 # 3. save_org_contacts
 # -----------------
-@bank_route("/me/contacts", methods=("PUT",), summary="Save bank contacts")
+@bank_route("/me/contacts", methods=("PUT",), summary="Save bank contacts", tier="bank-partner-standard")
 @validate_request(SaveOrgContactsSchema)
 @handle_api_errors
 @api_doc(summary="Set GRO/OPS compliance contacts", tags=["Bank Onboarding & Administration"])
@@ -401,7 +401,7 @@ def save_org_contacts(**kwargs):
 # -----------------
 # 3b. upload_kyc_document
 # -----------------
-@bank_route("/me/kyc-documents", methods=("POST",), summary="Upload KYC document")
+@bank_route("/me/kyc-documents", methods=("POST",), summary="Upload KYC document", tier="uploads")
 @validate_request(UploadKycSchema)
 @handle_api_errors
 @api_doc(summary="Upload the bank's KYC document", tags=["Bank Onboarding & Administration"])
@@ -466,7 +466,9 @@ def upload_kyc_document(**kwargs):
 # -----------------
 # 3b-ii. download_kyc_document
 # -----------------
-@bank_route("/me/kyc-documents", methods=("GET",), summary="Download KYC document")
+@bank_route(
+	"/me/kyc-documents", methods=("GET",), summary="Download KYC document", tier="bank-partner-standard"
+)
 @validate_request(DownloadKycSchema)
 @handle_api_errors
 @api_doc(summary="Download the bank's KYC document", tags=["Bank Onboarding & Administration"])
@@ -516,7 +518,7 @@ def download_kyc_document(**kwargs):
 # -----------------
 # 3d. upload_image
 # -----------------
-@api_route("/images", methods=("POST",), summary="Upload an image")
+@api_route("/images", methods=("POST",), summary="Upload an image", tier="uploads")
 @handle_api_errors
 @api_doc(summary="Upload an image (bank logo or user avatar)", tags=["Bank Onboarding & Administration"])
 @validate_request(UploadImageSchema)
@@ -562,7 +564,7 @@ def upload_image(**kwargs):
 # -----------------
 # 3c. get_bank_profile
 # -----------------
-@bank_route("/me", methods=("GET",), summary="Get bank profile")
+@bank_route("/me", methods=("GET",), summary="Get bank profile", tier="bank-partner-standard")
 @handle_api_errors
 @api_doc(summary="Get the caller's bank profile", tags=["Bank Onboarding & Administration"])
 def get_bank_profile():
@@ -632,7 +634,7 @@ def _bank_owned_file(file_url: str | None, bank: str) -> str | None:
 # -----------------
 # 3c-2. update_bank_profile
 # -----------------
-@bank_route("/me", methods=("PATCH",), summary="Update bank profile")
+@bank_route("/me", methods=("PATCH",), summary="Update bank profile", tier="bank-partner-standard")
 @validate_request(UpdateBankProfileSchema)
 @handle_api_errors
 @api_doc(summary="Update the caller's bank profile", tags=["Bank Onboarding & Administration"])
@@ -701,7 +703,7 @@ def update_bank_profile(**kwargs):
 # -----------------
 # 4. update_bank_status
 # -----------------
-@bank_route("/me/status", methods=("PATCH",), summary="Update bank status")
+@bank_route("/me/status", methods=("PATCH",), summary="Update bank status", tier="bank-partner-standard")
 @handle_api_errors
 @api_doc(summary="Update the bank's onboarding status", tags=["Bank Onboarding & Administration"])
 @validate_request(UpdateBankStatusSchema)
@@ -755,7 +757,7 @@ def update_bank_status(**kwargs):
 # -----------------
 # 5. invite_team_member
 # -----------------
-@bank_route("/me/team", methods=("POST",), summary="Invite team member")
+@bank_route("/me/team", methods=("POST",), summary="Invite team member", tier="bank-partner-standard")
 @validate_request(InviteTeamMemberSchema)
 @handle_api_errors
 @api_doc(summary="Invite a team member", tags=["Bank Onboarding & Administration"])
@@ -872,7 +874,7 @@ def _invite_through_registry(
 # -----------------
 # 6. list_users
 # -----------------
-@bank_route("/me/team", methods=("GET",), summary="List team members")
+@bank_route("/me/team", methods=("GET",), summary="List team members", tier="bank-partner-standard")
 @handle_api_errors
 @api_doc(summary="List the bank's team members", tags=["Bank Onboarding & Administration"])
 @require_permission("A2C Participating Bank", "write")
@@ -910,7 +912,7 @@ class TeamMemberQuerySchema(BaseModel):
 	member_id: str | None = Field(None, max_length=140)
 
 
-@bank_route("/me/team/<email>", methods=("GET",), summary="Get team member")
+@bank_route("/me/team/<email>", methods=("GET",), summary="Get team member", tier="bank-partner-standard")
 @validate_request(TeamMemberQuerySchema)
 @handle_api_errors
 @api_doc(summary="Get a team member's details", tags=["Bank Onboarding & Administration"])
@@ -1050,7 +1052,9 @@ def _update_through_registry(
 	return success_response(message=_("User updated successfully."))
 
 
-@bank_route("/me/team/<email>", methods=("PATCH",), summary="Update team member")
+@bank_route(
+	"/me/team/<email>", methods=("PATCH",), summary="Update team member", tier="bank-partner-standard"
+)
 @validate_request(UpdateUserSchema)
 @handle_api_errors
 @api_doc(summary="Update a team member", tags=["Bank Onboarding & Administration"])

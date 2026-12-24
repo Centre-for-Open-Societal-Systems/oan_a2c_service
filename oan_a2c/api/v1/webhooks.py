@@ -24,6 +24,7 @@ route = prefixed("/api")
 	auth="api_key",
 	summary="Receive a lead referral",
 	request_types=("application/json", "multipart/form-data"),
+	tier="webhooks-inbound",
 )
 @handle_api_errors
 @api_doc(summary="Receive a lead referral", tags=["Inbound Webhooks"])

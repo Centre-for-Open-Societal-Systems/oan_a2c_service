@@ -101,7 +101,7 @@ Login, refresh, logout and the password flows, and the middleware that reads the
 **Why.**
 
 - Stable, resource-shaped URLs do not change when a Python file is moved or renamed. The old dotted paths did.
-- An OpenAPI spec and the APISIX config are generated from the declared routes, so documentation and gateway cannot drift from the code.
+- An OpenAPI spec and the APISIX config are generated from the declared routes, and CI fails when the committed files are stale. `openapi/catalog.yaml` adds what the code does not declare; it can describe a route but not add one.
 - Routes marked as guest are also registered as exempt in the JWT middleware from the same declaration, so the two lists cannot drift apart.
 - Partners never hold Frappe credentials. Revoking a partner means removing its gateway key, not rotating a platform secret.
 

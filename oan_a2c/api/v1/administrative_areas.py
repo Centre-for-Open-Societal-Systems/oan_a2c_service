@@ -8,7 +8,9 @@ from oan_a2c.a2c_marketplace.administrative_area import get_ancestors, search_ar
 route = prefixed("/api")
 
 
-@route("/v1/administrative-areas", methods=("GET",), summary="List administrative areas")
+@route(
+	"/v1/administrative-areas", methods=("GET",), summary="List administrative areas", tier="auth-public-read"
+)
 @handle_api_errors
 @api_doc(summary="List administrative areas", tags=["Bank Cataloging"])
 def get_areas(

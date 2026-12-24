@@ -28,7 +28,7 @@ _PROFILE_FIELDS = (
 )
 
 
-@route("/v1/me/dashboard", methods=("GET",), summary="Get the farmer's dashboard summary")
+@route("/v1/me/dashboard", methods=("GET",), summary="Get the farmer's dashboard summary", tier="farmer-app")
 @handle_api_errors
 @api_doc(summary="Get the farmer's dashboard summary", tags=["Catalog Discovery"])
 @require_permission("A2C Farmer Profile", "read")
