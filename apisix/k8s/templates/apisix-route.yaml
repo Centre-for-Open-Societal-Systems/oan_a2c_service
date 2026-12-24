@@ -1035,6 +1035,7 @@ spec:
       - /v1/leads/:lead_id/call-logs
       - /v1/leads/:lead_id/credit-info
       - /v1/leads/:lead_id/timeline
+      - /v1/leads/:lead_id/voice-notes/:file_name
       - /v1/leads/assignable-agents
       - /v1/leads/assignable-users
       - /v1/leads/metadata

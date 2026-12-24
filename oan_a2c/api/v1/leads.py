@@ -57,7 +57,7 @@ from oan_a2c.api.auth import (
 	user_by_email,
 	user_display_email,
 )
-from oan_a2c.api.utils import apply_status_transition
+from oan_a2c.api.utils import apply_status_transition, file_download_response
 from oan_a2c.api.v1 import da_services_client
 
 route = prefixed("/api")
@@ -1455,6 +1455,46 @@ def get_lead_call_logs(**kwargs):
 
 	return success_response(
 		data={"lead_id": lead_id, "call_logs": parsed_logs}, message="Lead call logs retrieved successfully"
+	)
+
+
+class VoiceNoteSchema(BaseModel):
+	lead_id: str = Field(..., min_length=1, max_length=140)
+	file_name: str = Field(..., min_length=1, max_length=255)
+
+
+@route(
+	"/v1/leads/<lead_id>/voice-notes/<file_name>",
+	methods=("GET",),
+	summary="Play a lead's voice note",
+	tier="crm-internal",
+)
+@validate_request(VoiceNoteSchema)
+@handle_api_errors
+@api_doc(summary="Play a lead's voice note", tags=["CRM - Leads & Field Ops"])
+def get_lead_voice_note(**kwargs):
+	"""Stream a recording named in the lead's call log.
+
+	The file is private, and /private/files/... is outside what the JWT middleware covers,
+	so this is how a client reads it. Byte ranges are served: audio players seek with them.
+	"""
+	lead_id = kwargs.get("lead_id")
+	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+
+	name = frappe.db.get_value(
+		"File",
+		{
+			"file_url": f"/private/files/{kwargs.get('file_name')}",
+			"attached_to_doctype": "A2C Lead",
+			"attached_to_name": lead_id,
+		},
+	)
+	if not name:
+		frappe.throw(_("Voice note not found."), frappe.DoesNotExistError)
+
+	response = file_download_response(frappe.get_doc("File", name), inline=True)
+	return response.make_conditional(
+		frappe.request, accept_ranges=True, complete_length=response.calculate_content_length()
 	)
 
 

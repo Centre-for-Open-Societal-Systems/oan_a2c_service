@@ -3237,6 +3237,64 @@ paths:
         description: Lead document id
       security:
       - BearerAuth: []
+  /v1/leads/{lead_id}/voice-notes/{file_name}:
+    get:
+      tags:
+      - CRM - Leads & Field Ops
+      summary: Play a lead's voice note
+      operationId: get_v1_leads_lead_id_voice_notes_file_name
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardSuccessResponse'
+        '400':
+          description: Validation or Bad Input Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
+        '401':
+          description: Unauthorized / Authentication Required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
+        '403':
+          description: Forbidden / Insufficient Role Scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
+        '404':
+          description: Resource Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardErrorResponse'
+      parameters:
+      - name: lead_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Lead Id identifier
+      - name: file_name
+        in: path
+        required: true
+        schema:
+          type: string
+        description: File Name identifier
+      security:
+      - BearerAuth: []
   /v1/visit-schedules:
     post:
       tags:
