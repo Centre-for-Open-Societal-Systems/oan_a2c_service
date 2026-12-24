@@ -161,7 +161,7 @@
  "index_web_pages_for_search": 0,
  "is_submittable": 0,
  "links": [],
- "modified": "2026-12-19 22:00:00.000000",
+ "modified": "2026-12-24 06:00:00.000000",
  "modified_by": "Administrator",
  "module": "OpenAgriNet Access to Credit",
  "name": "A2C Lead",
@@ -250,7 +250,7 @@
    "report": 0,
    "role": "A2C Bank Admin",
    "share": 0,
-   "write": 0
+   "write": 1
   }
  ],
  "sort_field": "modified",
