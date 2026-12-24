@@ -20,12 +20,14 @@ from oan_auth_service.api.utils import (
 from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import MAX_QUERY_AMOUNT, MAX_TENURE_MONTHS
+from oan_a2c.a2c_marketplace.farmer_identity import find_profiles_by_fayda_id
 from oan_a2c.a2c_marketplace.lead_status import lead_status_for_loan
 from oan_a2c.a2c_marketplace.loan_workflow import draft_state, entry_state, loan_states
 from oan_a2c.a2c_marketplace.permissions import get_user_bank
 from oan_a2c.a2c_marketplace.stages import resolve_bank_stage
 from oan_a2c.api.auth import user_display_email
 from oan_a2c.api.utils import apply_status_transition
+from oan_a2c.api.v1.consent.openg2p_client import OpenG2PClient
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
 	get_lead_consent,
 	get_lead_data_consent,
@@ -107,6 +109,10 @@ def receive_loan_status(**kwargs):
 	`status` is resolved against the A2C Loan Application Workflow and the bank's stages, so
 	a state added to the workflow, or a stage the bank adds, is accepted with no change here.
 
+	A `farmer_id` we hold no profile of is looked up in the farmer registry and refused if it
+	is not there. Until the farmer consents, the application carries their name and farmer id,
+	not their Fayda ID or contact details from their profile.
+
 	Each update is matched on (bank, loan_application_id). `farmer_id` comes first: a
 	`lead_id` that is not that farmer's is not used, the application is filed against the
 	farmer's latest lead (else no lead) and the audit trail notes the mismatch.
@@ -183,14 +189,15 @@ def _apply_update(update: dict) -> dict:
 	profiles = frappe.get_all(
 		"A2C Farmer Profile", filters={"farmer_id": farmer_id}, order_by="creation desc", pluck="name"
 	)
+	if not profiles:
+		profiles = [_add_registry_farmer(farmer_id)]
 	reported_lead = update.get("lead_id")
 	if reported_lead and not frappe.db.exists("A2C Lead", reported_lead):
 		frappe.throw(_("Lead {0} not found").format(reported_lead), frappe.DoesNotExistError)
-	# A lead with no farmer id yet is accepted only for a farmer we hold no profile of.
-	lead_farmer = _lead_farmer_id(reported_lead) if reported_lead else None
-	mismatched = bool(reported_lead and lead_farmer != farmer_id and (lead_farmer or profiles))
+	# The farmer is known by now, so a lead has to be provably theirs.
+	mismatched = bool(reported_lead) and _lead_farmer_id(reported_lead) != farmer_id
 	lead_id = None if mismatched else reported_lead
-	if not lead_id and profiles:
+	if not lead_id:
 		lead_id = frappe.db.get_value(
 			"A2C Lead", {"farmer_profile": ("in", profiles)}, "name", order_by="creation desc"
 		)
@@ -305,9 +312,46 @@ def _lead_farmer_id(lead_id) -> str | None:
 	return frappe.db.get_value("A2C Farmer Profile", profile, "farmer_id") if profile else None
 
 
+def _registry_farmer(farmer_id: str) -> dict:
+	record = OpenG2PClient().find_farmer_by_farmer_id(farmer_id)
+	if not record:
+		frappe.throw(
+			_("Farmer {0} not found in the farmer registry.").format(farmer_id), frappe.DoesNotExistError
+		)
+	return record
+
+
+def _add_registry_farmer(farmer_id: str) -> str:
+	"""Record a registry farmer we hold no profile of under this farmer id, and return the
+	profile: the one already holding their Fayda ID, else a new one with no account or consent."""
+	record = _registry_farmer(farmer_id)
+	matches = find_profiles_by_fayda_id(record["fayda_id"])
+	unnumbered = [p for p in matches if not frappe.db.get_value("A2C Farmer Profile", p, "farmer_id")]
+	for profile in unnumbered:
+		# db.set_value: an agent's empty profile would fail its mandatory fields on save.
+		frappe.db.set_value("A2C Farmer Profile", profile, "farmer_id", farmer_id, update_modified=False)
+	if unnumbered:
+		return unnumbered[0]
+
+	# ignore_permissions: a bank records that the farmer exists; it is given no access by it.
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "A2C Farmer Profile",
+				"farmer_id": farmer_id,
+				"fayda_id": record["fayda_id"],
+				"first_name": record["first_name"],
+				"last_name": record["last_name"],
+			}
+		)
+		.insert(ignore_permissions=True, ignore_mandatory=True)
+		.name
+	)
+
+
 def _farmer_fields(farmer_id: str, lead_id: str | None, profiles: list[str], application=None) -> dict:
 	"""The application's farmer, lead and consent fields. `lead_id` is already known to be
-	this farmer's; `profiles` are the farmer's, newest first."""
+	this farmer's; `profiles` are the farmer's, newest first, and never empty."""
 	lead = (
 		frappe.db.get_value(
 			"A2C Lead",
@@ -318,19 +362,19 @@ def _farmer_fields(farmer_id: str, lead_id: str | None, profiles: list[str], app
 		if lead_id
 		else frappe._dict()
 	)
-	profile_name = lead.farmer_profile or (profiles[0] if profiles else None)
-	profile = (
-		frappe.db.get_value(
-			"A2C Farmer Profile",
-			profile_name,
-			["first_name", "last_name", "phone_number", "email", "fayda_id"],
-			as_dict=True,
-		)
-		if profile_name
-		else frappe._dict()
+	profile_name = lead.farmer_profile or profiles[0]
+	profile = frappe.db.get_value(
+		"A2C Farmer Profile",
+		profile_name,
+		["first_name", "last_name", "phone_number", "email", "fayda_id"],
+		as_dict=True,
 	)
 	first_name = profile.first_name or lead.first_name
 	last_name = profile.last_name or lead.last_name
+	if not first_name or not last_name:
+		record = _registry_farmer(farmer_id)
+		first_name = first_name or record["first_name"]
+		last_name = last_name or record["last_name"]
 	if not first_name or not last_name:
 		frappe.throw(
 			_("Farmer {0} has no name on record; complete their profile first.").format(farmer_id),
@@ -344,15 +388,19 @@ def _farmer_fields(farmer_id: str, lead_id: str | None, profiles: list[str], app
 	):
 		consent_id = None
 
+	# The bank reads the application; without a consent it gets no more of the profile than
+	# the farmer's name.
+	shared = profile if consent_id else frappe._dict()
+
 	return {
 		"lead_id": lead_id or None,
 		"farmer_profile": profile_name,
-		"fayda_id": profile.fayda_id,
+		"fayda_id": shared.fayda_id,
 		"consent_id": consent_id,
 		"first_name": first_name,
 		"last_name": last_name,
-		"phone_number": profile.phone_number or lead.phone_number,
-		"email": profile.email or lead.email,
+		"phone_number": shared.phone_number or lead.phone_number,
+		"email": shared.email or lead.email,
 	}
 
 

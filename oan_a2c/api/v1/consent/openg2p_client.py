@@ -445,6 +445,45 @@ class OpenG2PClient:
 	# Agent API — farmer lookup
 	# -------------------------------------------------------------------------
 
+	def find_farmer_by_farmer_id(self, farmer_id) -> dict | None:
+		"""The registry's Fayda ID and name for a farmer id (FR-...); None if it has no such farmer.
+
+		Searched with the staff service account: the caller is a bank reporting a loan, and
+		what comes back is for matching our own records, never to be returned to it.
+		"""
+		if not (self.settings.agent_api_url and self.settings.get("farmer_register_id")):
+			frappe.throw(_("OpenG2P integration is not configured. Please contact the administrator."))
+
+		from oan_a2c.a2c_marketplace.registry_agents import _service_token
+
+		body = self._request(
+			"POST",
+			f"{self.settings.agent_api_url}/register-data/search_in_a_register",
+			token=_service_token(),
+			json=_search_envelope(self.settings.get("farmer_register_id"), farmer_id),
+			headers=_csrf_headers(),
+		)
+		header = body.get("response_header") or {}
+		if str(header.get("response_status", "")).upper() == "ERROR":
+			frappe.log_error(
+				f"Registry search_in_a_register error {header.get('response_error_code')}: "
+				f"{header.get('response_error_message')}",
+				"OpenG2P Error",
+				defer_insert=True,
+			)
+			frappe.throw(_("Farmer lookup failed."))
+
+		# A search is a text match, so only the hit carrying exactly this farmer id counts.
+		hits = (body.get("response_body") or {}).get("response_payload") or []
+		match = next((h for h in hits if h.get("functional_record_id") == farmer_id), None)
+		if not match:
+			return None
+		return {
+			"fayda_id": _fayda_digits(match.get("foundational_id")) or None,
+			"first_name": _display_value(match, "first_name"),
+			"last_name": _display_value(match, "last_name"),
+		}
+
 	def lookup_beneficiary(self, national_id) -> dict:
 		"""Find the farmer's registry record by national (Fayda) ID."""
 		if not (self.settings.agent_api_url and self.settings.get("farmer_register_id")):
