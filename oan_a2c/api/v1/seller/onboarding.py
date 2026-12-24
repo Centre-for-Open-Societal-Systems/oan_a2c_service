@@ -37,6 +37,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	grants_of,
 	holds,
 	is_platform_admin,
+	outranks,
 	role_grants,
 )
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_AGENT_ROLE, BANK_APPLICANT_ROLE
@@ -66,7 +67,7 @@ def assert_can_assign(role: str) -> str:
 	table = role_grants()
 	if role not in table:
 		frappe.throw(_("Invalid role."), frappe.ValidationError)
-	if not table[role] < grants_of(frappe.get_roles(frappe.session.user)):
+	if not outranks(frappe.get_roles(frappe.session.user), table[role]):
 		frappe.throw(_("You can only assign roles that grant less than your own."), frappe.PermissionError)
 	return role
 
@@ -990,7 +991,7 @@ def _assert_can_manage_member(email: str) -> None:
 		frappe.throw(_("User not found."), frappe.DoesNotExistError)
 
 	# Guard against reaching a peer or a superior: the target must hold strictly less.
-	if not grants_of(frappe.get_roles(email)) < grants_of(frappe.get_roles(caller)):
+	if not outranks(frappe.get_roles(caller), grants_of(frappe.get_roles(email))):
 		frappe.throw(
 			_("You can only manage users who hold less than you do."),
 			frappe.PermissionError,

@@ -164,6 +164,23 @@ def works_leads_only(roles) -> bool:
 	)
 
 
+# Working a lead: what an agent holds and a view-only Bank Admin does not.
+LEAD_WORK_GRANTS = frozenset(
+	f"{doctype}:{action}"
+	for doctype in ("A2C Visit Schedule", "A2C Credit Information")
+	for action in ("write", "create")
+)
+
+
+def outranks(roles, target_grants) -> bool:
+	"""True if the holder of `roles` holds strictly more than `target_grants`, so may hand
+	them out. A Bank Admin's agents work leads the admin only views; that is left out."""
+	mine = grants_of(roles)
+	if views_leads_only(roles):
+		mine, target_grants = mine - LEAD_WORK_GRANTS, target_grants - LEAD_WORK_GRANTS
+	return target_grants < mine
+
+
 def views_leads_only(roles) -> bool:
 	"""True for a Bank Admin: every lead to read, none to change. Told apart from an agent by
 	managing a bank."""
