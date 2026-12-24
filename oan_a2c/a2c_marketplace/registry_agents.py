@@ -189,6 +189,17 @@ def _agent(kind, hit, email, region) -> dict:
 	}
 
 
+def da_mobile(da_id: str) -> str | None:
+	"""The mobile number the DA registry holds for `da_id`, or None."""
+	s = _settings()
+	if not (s.da_registry_api_url and s.da_register_id and da_id):
+		return None
+	hits = _search(s.da_registry_api_url, s.da_register_id, _service_token(), da_id, {}, 0, 10)
+	# search_text also matches names and phones, so only this DA-ID counts.
+	match = next((h for h in hits if _same(h.get("functional_record_id"), da_id)), None)
+	return _display_value(match, "mobile_number") if match else None
+
+
 def user_for_agent(kind, agent_id, email) -> str | None:
 	"""The A2C user who is this registry agent, or None until they first sign in."""
 	if kind == DA:

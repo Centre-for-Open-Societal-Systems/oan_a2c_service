@@ -7,7 +7,7 @@ an event sends at all, is therefore editable on the desk. Existing records are n
 overwritten, so an admin's edits survive a migrate.
 
 Each text must fit one SMS part (160 GSM-7 characters, 70 with any Amharic character) at
-the longest bank name (30), stage (30), place (40) and visit reference A2C substitutes;
+the longest bank name (30), stage (30) and visit address (70) A2C substitutes;
 ``queue_sms`` refuses a longer one and logs it.
 
 No amounts, rejection reasons or other free text typed by bank staff. The consent OTP
@@ -68,15 +68,15 @@ NOTIFICATION_EVENTS = (
 		"visit_scheduled",
 		"Visit Scheduled",
 		VISIT_SCHEDULE,
-		"OAN Credit: an agent will visit you on {0} at {1}, at {2}. Visit ref {3}.",
-		("date", "time", "place", "visit"),
+		"OAN Credit: an agent will visit you on {0} at {1}, at {2}.",
+		("date", "time", "place"),
 	),
 	(
 		"visit_cancelled",
 		"Visit Cancelled",
 		VISIT_SCHEDULE,
-		"OAN Credit: agent visit {0} on {1} is cancelled. Your agent will contact you to book a new time.",
-		("visit", "date"),
+		"OAN Credit: the agent visit on {0} is cancelled. Your agent will contact you to book a new time.",
+		("date",),
 	),
 	# These two go to the agent a lead is assigned to, not to the farmer.
 	(
@@ -90,10 +90,16 @@ NOTIFICATION_EVENTS = (
 		"lead_assigned_visit",
 		"Lead Assigned With Visit",
 		LEAD,
-		"OAN Credit: lead {0} has been assigned to you, with a visit on {1} at {2}, at {3}.",
-		("lead", "date", "time", "place"),
+		"OAN Credit: visit a farmer interested in a loan on {0} at {1}. Address: {2}",
+		("date", "time", "place"),
 	),
 )
+
+
+def notification_message(code: str, source: str, args: tuple[str, ...]) -> str:
+	"""The Jinja message of an event. The English text is the translation key; the context
+	keeps it stable."""
+	return "{{ _(%r, context=%r).format(%s) }}" % (source, f"A2C SMS {code}", ", ".join(args))
 
 
 def seed_notifications() -> None:
@@ -111,9 +117,7 @@ def seed_notifications() -> None:
 				"event": "Method",
 				"method": code,
 				"channel": "SMS",
-				# The English text is the translation key; the context keeps it stable.
-				"message": "{{ _(%r, context=%r).format(%s) }}"
-				% (source, f"A2C SMS {code}", ", ".join(args)),
+				"message": notification_message(code, source, args),
 				"message_type": "Plain Text",
 				# Not is_standard: a standard Notification loads from a file and refuses
 				# desk edits outside developer mode.
