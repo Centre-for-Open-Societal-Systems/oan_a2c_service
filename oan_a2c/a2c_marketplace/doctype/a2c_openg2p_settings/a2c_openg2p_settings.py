@@ -25,7 +25,10 @@ class A2COpenG2PSettings(Document):
 				frappe.throw(_("Invalid National ID Pattern: {0}").format(str(err)))
 
 	def on_update(self):
-		if cint(self.mds_geo_sync_enabled) and (self.mds_base_url or "").strip():
+		# Only a change to what the sync reads queues one. A deploy saves these settings twice
+		# with nothing new, and two syncs queued together fail on each other's writes.
+		changed = self.has_value_changed("mds_base_url") or self.has_value_changed("mds_geo_sync_enabled")
+		if changed and cint(self.mds_geo_sync_enabled) and (self.mds_base_url or "").strip():
 			from oan_a2c.a2c_marketplace import mds_geo_sync
 
 			mds_geo_sync.enqueue_sync(after_commit=True)
