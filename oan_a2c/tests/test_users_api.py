@@ -84,10 +84,19 @@ def _mock_registry(test: unittest.TestCase):
 	mocks = frappe._dict(
 		{
 			name: test.enterContext(patch.object(registry_staff, name))
-			for name in ("uses_registry", "add_member", "list_members", "find_member", "change_member")
+			for name in (
+				"uses_registry",
+				"add_member",
+				"list_members",
+				"find_member",
+				"members_with_email",
+				"change_member",
+			)
 		}
 	)
 	mocks.uses_registry.return_value = True
+	# Nobody on the team holds the email unless a test says so.
+	mocks.members_with_email.return_value = []
 	return mocks
 
 
@@ -234,7 +243,7 @@ class TestUpdateUser(unittest.TestCase):
 
 		self.assertEqual(res.get("status"), "success", res)
 		# The member is looked up within the caller's own bank.
-		registry.find_member.assert_called_once_with(self.bank_a, self.bank_agent_a)
+		registry.find_member.assert_called_once_with(self.bank_a, self.bank_agent_a, None)
 		registry.change_member.assert_called_once_with(
 			"STF-1",
 			registry_staff.IDENTITY,
@@ -474,7 +483,14 @@ class TestInviteTeamMember(unittest.TestCase):
 
 	def test_team_list_comes_from_the_registry_without_the_caller(self):
 		self.registry.list_members.return_value = [
-			{"registry_id": i, "email": e, "full_name": i, "enabled": 1, "role": BANK_AGENT_ROLE}
+			{
+				"registry_id": i,
+				"staff_id": i,
+				"email": e,
+				"full_name": i,
+				"enabled": 1,
+				"role": BANK_AGENT_ROLE,
+			}
 			for i, e in (("STF-1", "agent@bank.test"), ("STF-2", self.bank_admin.upper()))
 		]
 		frappe.set_user(self.bank_admin)
