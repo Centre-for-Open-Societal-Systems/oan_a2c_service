@@ -78,7 +78,7 @@ def can_manage_all_leads(user=None) -> bool:
 
 def lead_worker_roles() -> list[str]:
 	"""Roles that work leads without managing them: read A2C Lead but may not write it."""
-	return [role for role, g in role_grants().items() if "A2C Lead:read" in g and "A2C Lead:write" not in g]
+	return [role for role in role_grants() if works_leads_only([role])]
 
 
 def assigned_status_for(user) -> str:
@@ -96,7 +96,7 @@ def check_lead_assignee(caller, assignee) -> None:
 	"""
 	if is_platform_admin(caller):
 		return
-	if not holds(assignee, "A2C Lead", "read") or holds(assignee, "A2C Lead", "write"):
+	if not works_leads_only(frappe.get_roles(assignee)):
 		frappe.throw(_("Leads can only be assigned to agents who work leads."), frappe.PermissionError)
 	assignee_bank = get_user_bank(assignee)
 	if assignee_bank and assignee_bank != get_user_bank(caller):
@@ -155,10 +155,47 @@ def drop_farmer_profile_permission(doc, method=None):
 
 
 def works_leads_only(roles) -> bool:
-	"""True when `roles` read A2C Lead without any of them writing it: the agents, who see
-	only the leads assigned to them. Whoever may write leads (admins, helpdesks) sees all."""
+	"""True for the agents: they read A2C Lead, may not write it, and see only the leads
+	assigned to them. Whoever may write leads (platform admins, helpdesks) sees all, and so
+	does a Bank Admin, who only views them (views_leads_only)."""
 	grants = grants_of(roles)
-	return "A2C Lead:read" in grants and "A2C Lead:write" not in grants
+	return "A2C Lead:read" in grants and not (
+		{"A2C Lead:write", "A2C Participating Bank:write"} & set(grants)
+	)
+
+
+# Working a lead: what an agent holds and a view-only Bank Admin does not.
+LEAD_WORK_GRANTS = frozenset(
+	f"{doctype}:{action}"
+	for doctype in ("A2C Visit Schedule", "A2C Credit Information")
+	for action in ("write", "create")
+)
+
+
+def outranks(roles, target_grants) -> bool:
+	"""True if the holder of `roles` holds strictly more than `target_grants`, so may hand
+	them out. A Bank Admin's agents work leads the admin only views; that is left out."""
+	mine = grants_of(roles)
+	if views_leads_only(roles):
+		mine, target_grants = mine - LEAD_WORK_GRANTS, target_grants - LEAD_WORK_GRANTS
+	return target_grants < mine
+
+
+def views_leads_only(roles) -> bool:
+	"""True for a Bank Admin: every lead to read, none to change. Told apart from an agent by
+	managing a bank."""
+	grants = grants_of(roles)
+	return (
+		"A2C Lead:read" in grants
+		and "A2C Lead:write" not in grants
+		and "A2C Participating Bank:write" in grants
+	)
+
+
+def assert_can_work_lead(user=None) -> None:
+	"""Refuse an action on a lead to whoever may only view leads."""
+	if views_leads_only(frappe.get_roles(user or frappe.session.user)):
+		frappe.throw(_("You can view leads but not change them."), frappe.PermissionError)
 
 
 def sync_lead_assignment_permission(doc, method=None):
@@ -346,19 +383,28 @@ def loan_application_scope_query(user=None):
 # compares them over every product status x bank status.
 MARKETPLACE_PRODUCT_CONDITION = (
 	"`tabA2C Loan Product`.`status` = 'Active' and `tabA2C Loan Product`.`bank` in "
-	"(select `name` from `tabA2C Participating Bank` where `status` = 'Active')"
+	"(select `name` from `tabA2C Participating Bank` where `status` = 'Active' and `a2c_enabled` = 1)"
 )
 
 
 def is_bank_active(bank) -> bool:
-	"""True if `bank` names an A2C Participating Bank whose status is Active.
+	"""True if `bank` names an A2C Participating Bank that is Active and enabled for A2C.
 
 	Cached: this runs on every single-doc product read. Safe because a status
 	change goes through doc.save or frappe.db.set_value, both of which clear the
 	document cache (and again after commit or rollback); nothing in this app
 	writes the bank's status with raw SQL.
 	"""
-	return bool(bank) and frappe.get_cached_value("A2C Participating Bank", bank, "status") == "Active"
+	return (
+		bool(bank)
+		and frappe.get_cached_value("A2C Participating Bank", bank, "status") == "Active"
+		and is_bank_enabled(bank)
+	)
+
+
+def is_bank_enabled(bank) -> bool:
+	"""True if a platform admin has ticked `bank` for use through A2C."""
+	return bool(frappe.get_cached_value("A2C Participating Bank", bank, "a2c_enabled"))
 
 
 def assert_bank_active(bank: str | None, message: str | None = None) -> None:
@@ -376,6 +422,8 @@ def assert_bank_active(bank: str | None, message: str | None = None) -> None:
 	"""
 	if not bank:
 		return
+	if not is_bank_enabled(bank):
+		frappe.throw(_("Your bank is not enabled for A2C."), frappe.PermissionError)
 	status = frappe.db.get_value("A2C Participating Bank", bank, "status")
 	if status != "Active":
 		template = message or _(

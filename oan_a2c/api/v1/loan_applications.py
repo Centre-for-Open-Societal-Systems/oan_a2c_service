@@ -28,7 +28,12 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 )
 from oan_a2c.a2c_marketplace.lead_label import assigned_status_label
 from oan_a2c.a2c_marketplace.loan_workflow import draft_state, successful_states, terminal_states
-from oan_a2c.a2c_marketplace.permissions import get_user_bank, get_user_farmer_profile, holds
+from oan_a2c.a2c_marketplace.permissions import (
+	assert_can_work_lead,
+	get_user_bank,
+	get_user_farmer_profile,
+	holds,
+)
 from oan_a2c.a2c_marketplace.stages import (
 	build_status_payloads,
 	get_visible_stages,
@@ -506,6 +511,7 @@ def update_basic_profile(
 	lead_doc = None
 	if lead_id:
 		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		assert_can_work_lead()
 		lead_doc = _get_lead(lead_id)
 		if not lead_doc.farmer_profile:
 			frappe.throw(_("Farmer Profile not found for this lead"), frappe.ValidationError)
@@ -1151,6 +1157,7 @@ def create_loan_application(**kwargs):
 	"""
 	lead_id = kwargs.get("lead_id")
 	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+	assert_can_work_lead()
 	frappe.has_permission("A2C Loan Application", "create", throw=True)
 	lead_doc = _get_lead(lead_id)
 

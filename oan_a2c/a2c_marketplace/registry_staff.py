@@ -130,47 +130,47 @@ def _save_section(submission_id, section_id, record_id, row: dict):
 	return submission_id, (records[0].get("internal_record_id") if records else record_id)
 
 
-def geo_hierarchy(woreda_area: str) -> dict:
-	"""The registry's `geo_code_hierarchy_json` for an A2C woreda (`woreda-ET010101`)."""
-	area = frappe.db.get_value(
-		"A2C Administrative Area",
-		woreda_area,
-		["name", "area_name", "level_name", "parent_administrative_area"],
-		as_dict=True,
-	)
-	if not area or area.level_name != "Woreda":
+def geo_fields(woreda_area: str) -> dict:
+	"""The Staff record's `geo_*` fields for an A2C woreda (`woreda-ET010101`), written the
+	registry's way, with bare codes (`ET010101`). Its place-name columns are not sent: the
+	registry refuses them from an app, and does not derive them from these."""
+	chain, node = [], woreda_area
+	while node:
+		area = frappe.db.get_value(
+			"A2C Administrative Area",
+			node,
+			["code", "area_name", "level_name", "parent_administrative_area"],
+			as_dict=True,
+		)
+		if not area:
+			break
+		chain.insert(0, area)
+		node = area.parent_administrative_area
+
+	levels = [n.level_name for n in chain]
+	if levels[-3:] != ["Region", "Zone", "Woreda"]:
 		frappe.throw(_("Choose a woreda."), frappe.ValidationError)
 
-	chain, node = [], area
-	while node and node.level_name in ("Woreda", "Zone", "Region"):
-		chain.append(node)
-		parent = node.parent_administrative_area
-		node = (
-			frappe.db.get_value(
-				"A2C Administrative Area",
-				parent,
-				["name", "area_name", "level_name", "parent_administrative_area"],
-				as_dict=True,
-			)
-			if parent
-			else None
-		)
-	chain.reverse()
-	if [n.level_name for n in chain] != ["Region", "Zone", "Woreda"]:
-		frappe.throw(_("Choose a woreda."), frappe.ValidationError)
-	return {
-		"lowest_level_value_id": area.name,
-		"hierarchy": [
-			{
-				"level": n.level_name.lower(),
-				"level_id": f"level-{n.level_name.lower()}",
-				"level_mnemonic": n.level_name.lower(),
-				"level_value_id": n.name,
-				"level_value_mnemonic": n.area_name,
-			}
-			for n in chain
-		],
+	depth = {"Country": 0, "Region": 1, "Zone": 2, "Woreda": 3}
+	woreda = chain[-1]
+	fields = {
+		"geo_lowest_level_value_id": woreda.code,
+		"geo_code_hierarchy_json": {
+			"lowest_level_value_id": woreda.code,
+			"hierarchy": [
+				{
+					"level": n.level_name.lower(),
+					"level_id": f"l{depth[n.level_name]}",
+					"level_mnemonic": n.level_name.lower(),
+					"level_value_id": n.code,
+					"level_value_mnemonic": n.area_name,
+				}
+				for n in chain
+				if n.level_name in depth
+			],
+		},
 	}
+	return fields
 
 
 def add_member(
@@ -190,8 +190,7 @@ def add_member(
 	partner_id = frappe.db.get_value("A2C Participating Bank", bank, "partner_id")
 	bank_row = {"organisation_id": partner_id, "role": REGISTRY_ROLE[role]}
 	if woreda:
-		bank_row["geo_lowest_level_value_id"] = woreda
-		bank_row["geo_code_hierarchy_json"] = geo_hierarchy(woreda)
+		bank_row.update(geo_fields(woreda))
 
 	submission_id, record_id = _save_section(
 		None,

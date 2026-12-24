@@ -192,7 +192,14 @@ def _apply(hit: dict, record_status: str) -> str:
 		# The registry has no country for an organisation (its `country_code` is empty) and A2C
 		# requires one; the marketplace serves Ethiopia.
 		doc = frappe.get_doc(
-			{"doctype": DOCTYPE, "entity_type": "Bank", "registered_country": "Ethiopia", **values}
+			{
+				"doctype": DOCTYPE,
+				"entity_type": "Bank",
+				"registered_country": "Ethiopia",
+				# Registry approval does not open A2C to a bank; a platform admin ticks it.
+				"a2c_enabled": 0,
+				**values,
+			}
 		)
 		doc.insert(ignore_permissions=True)
 		result = "created"

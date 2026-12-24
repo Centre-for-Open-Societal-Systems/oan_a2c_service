@@ -27,6 +27,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 )
 from oan_a2c.a2c_marketplace.lead_status import terminal_lead_statuses
 from oan_a2c.a2c_marketplace.lead_workflow import verify_lead_on_consent
+from oan_a2c.a2c_marketplace.permissions import assert_can_work_lead
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 
 from .bene360 import extract_profile_fields
@@ -272,6 +273,7 @@ def search_farmer(**kwargs):
 
 	if lead_id:
 		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		assert_can_work_lead()
 		_refuse_rejected_lead(lead_id)
 	else:
 		# No lead means the self-service (B2C) entry point: the farmer is doing the
@@ -478,6 +480,7 @@ def request_otp(**kwargs):
 				frappe.ValidationError,
 			)
 		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		assert_can_work_lead()
 		linked_profile = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
 		linked_fayda = (
 			frappe.db.get_value("A2C Farmer Profile", linked_profile, "fayda_id") if linked_profile else None
@@ -681,6 +684,7 @@ def verify_otp(**kwargs):
 	lead_id = _lead_for_consent_request(cr_doc, lead_id)
 	if lead_id:
 		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		assert_can_work_lead()
 		_refuse_rejected_lead(lead_id)
 
 	consent = OpenG2PClient().verify_otp(cr_doc.otp_transaction_id, otp_code)
@@ -740,6 +744,7 @@ def resend_otp(**kwargs):
 	lead_id = _lead_for_consent_request(cr_doc, kwargs.get("lead_id"))
 	if lead_id:
 		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		assert_can_work_lead()
 		_refuse_rejected_lead(lead_id)
 
 	cm_request = OpenG2PClient().resend_otp(cr_doc.otp_transaction_id)
@@ -795,6 +800,7 @@ def upload_evidence(**kwargs):
 	lead_id = _lead_for_consent_request(cr_doc, kwargs.get("lead_id"))
 	if lead_id:
 		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		assert_can_work_lead()
 		_refuse_rejected_lead(lead_id)
 
 	file_content, content_type = _decode_evidence(kwargs["filename"], kwargs["content_base64"])
@@ -837,6 +843,7 @@ def submit_consent(**kwargs):
 	lead_id = _lead_for_consent_request(frappe.get_doc("A2C Consent Request", consent_request), lead_id)
 	if lead_id:
 		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		assert_can_work_lead()
 		# Also on the replay path: its response carries the farmer's name.
 		_refuse_rejected_lead(lead_id)
 

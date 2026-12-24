@@ -78,7 +78,8 @@ to a user who has a User Permission on that Link. With it, an empty `bank` or
 ### Leads: two levels, no hook
 
 1. DocPerm `read` on `A2C Lead` decides who sees leads at all.
-2. Of those, whoever may also `write` leads (helpdesks, bank admins, admins) sees every lead. Agents, who
+2. Of those, whoever may also `write` leads (helpdesks, admins) sees every lead, and so does a Bank Admin, who only views
+   them (no write on leads, visits or credit information; lead actions are refused). Agents, who
    read without writing, hold a User Permission (`allow` = `User`, `for_value` = themselves,
    `applicable_for` = `A2C Lead`) that narrows the Link field `assigned_to` to them; strict
    mode hides unassigned leads from them. `sync_lead_assignment_permission` (a `User`
@@ -128,11 +129,11 @@ scope applies on top of these.
 | A2C Term Relationship             | RWCD  | RWCD   | RWCD    | RWCD    | —      | —     | —      | —      | —         |
 | A2C Term Tag                      | RWCD  | RWCD   | R       | —       | —      | —     | —      | —      | —         |
 | A2C Consent Request               | RWCD  | RWCD   | —       | RWC     | RWC    | RWC   | RWC    | RWC\*  | —         |
-| A2C Credit Information            | RWCD  | RWCD   | —       | RWC     | RWC    | RWC   | RWC    | —      | —         |
+| A2C Credit Information            | RWCD  | RWCD   | R       | RWC     | RWC    | RWC   | RWC    | —      | —         |
 | A2C Farmer Profile                | RWCD  | RWCD   | —       | RWC     | RWC    | RWC   | RWCD   | RW     | —         |
-| A2C Lead                          | RWCD  | RWCD   | RWC     | R       | RWC    | RWC   | R      | —      | —         |
+| A2C Lead                          | RWCD  | RWCD   | R       | R       | RWC    | RWC   | R      | —      | —         |
 | A2C Lead Audit Event              | RWCD  | RWCD   | —       | RC      | RC     | RC    | RC     | —      | —         |
 | A2C Loan Application              | RWCD  | RWCD   | R       | R       | —      | —     | RWC    | RWC    | —         |
 | A2C Loan Application Audit Event  | RWCD  | RWCD   | R       | R       | —      | —     | RC     | —      | —         |
 | A2C Saved Product                 | RWCD  | RWCD   | RWCD\*  | RWCD\*  | —      | —     | RWCD\* | RWCD\* | —         |
-| A2C Visit Schedule                | RWCD  | RWCD   | —       | RWC     | RWC    | RWC   | RWC    | —      | —         |
+| A2C Visit Schedule                | RWCD  | RWCD   | R       | RWC     | RWC    | RWC   | RWC    | —      | —         |

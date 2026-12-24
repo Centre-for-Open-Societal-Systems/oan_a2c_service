@@ -42,6 +42,7 @@ from oan_a2c.a2c_marketplace.lead_status import (
 )
 from oan_a2c.a2c_marketplace.lead_workflow import log_lead_status_change
 from oan_a2c.a2c_marketplace.permissions import (
+	assert_can_work_lead,
 	assigned_status_for,
 	bank_filters,
 	can_manage_all_leads,
@@ -1246,6 +1247,7 @@ def add_lead_comment(**kwargs):
 
 	# Verify user can reach this specific lead document
 	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+	assert_can_work_lead()
 
 	audit_event = frappe.new_doc("A2C Lead Audit Event")
 	audit_event.lead = lead_id
@@ -1689,6 +1691,7 @@ def update_visit_schedule_status(**kwargs):
 	status = kwargs.get("status")
 
 	lead = None
+	assert_can_work_lead()
 	if frappe.db.exists("A2C Visit Schedule", schedule_id):
 		lead = frappe.db.get_value("A2C Visit Schedule", schedule_id, "lead")
 
@@ -1732,6 +1735,7 @@ def reschedule_visit(**kwargs):
 
 	lead = frappe.db.get_value("A2C Visit Schedule", schedule_id, "lead")
 	frappe.has_permission("A2C Lead", "read", doc=lead, throw=True)
+	assert_can_work_lead()
 	if not lead:
 		frappe.throw(_("A2C Visit Schedule {0} not found").format(schedule_id), frappe.DoesNotExistError)
 

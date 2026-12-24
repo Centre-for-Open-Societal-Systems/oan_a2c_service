@@ -12,6 +12,7 @@
   "brand_name",
   "website",
   "status",
+  "a2c_enabled",
   "registered_email",
   "registered_phone",
   "logo",
@@ -77,6 +78,14 @@
    "in_standard_filter": 1,
    "label": "Status",
    "options": "In Review\nActive\nSuspended"
+  },
+  {
+   "default": "1",
+   "description": "Only a ticked bank can be used through A2C: its products are offered and its staff can sign in.",
+   "fieldname": "a2c_enabled",
+   "fieldtype": "Check",
+   "label": "Enabled for A2C",
+   "permlevel": 1
   },
   {
    "fieldname": "registered_email",
@@ -164,7 +173,7 @@
   }
  ],
  "links": [],
- "modified": "2026-07-31 12:06:42.048439",
+ "modified": "2026-12-24 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "A2C Marketplace",
  "name": "A2C Participating Bank",
@@ -226,6 +235,18 @@
   {
    "create": 1,
    "role": "A2C Bank Applicant"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "A2C Administrator",
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
   }
  ],
  "row_format": "Dynamic",
