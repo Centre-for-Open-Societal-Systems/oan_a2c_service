@@ -14,7 +14,8 @@
   "administrative_area",
   "notes",
   "status",
-  "scheduled_by"
+  "scheduled_by",
+  "da_visit_id"
  ],
  "fields": [
   {
@@ -74,12 +75,19 @@
    "label": "Scheduled By",
    "options": "User",
    "read_only": 1
+  },
+  {
+   "fieldname": "da_visit_id",
+   "fieldtype": "Data",
+   "label": "DA Visit ID",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "is_submittable": 0,
  "links": [],
- "modified": "2026-06-05 10:00:00.000000",
+ "modified": "2026-12-23 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "OpenAgriNet Access to Credit",
  "name": "A2C Visit Schedule",
