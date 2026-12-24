@@ -43,6 +43,7 @@ from oan_a2c.a2c_marketplace.lead_status import (
 from oan_a2c.a2c_marketplace.lead_workflow import log_lead_status_change
 from oan_a2c.a2c_marketplace.permissions import (
 	assigned_status_for,
+	bank_filters,
 	can_manage_all_leads,
 	get_user_bank,
 	is_platform_admin,
@@ -183,7 +184,7 @@ class ScheduleVisitSchema(BaseModel):
 
 
 class GetVisitSchedulesSchema(BaseModel):
-	lead_id: str | None = None
+	lead_id: str = Field(..., min_length=1, max_length=140)
 	fayda_id: str | None = Field(None, max_length=140)
 	start_date: SafeDate = None
 	end_date: SafeDate = None
@@ -1328,12 +1329,18 @@ def _extract_loan_audit_status(
 
 
 def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
-	"""Return loan application audit events for all loan applications linked to a lead."""
-	apps = frappe.get_list(
-		"A2C Loan Application",
-		filters={"lead_id": lead_id},
-		fields=["name", "external_id", "bank", "status", "stage_label"],
-	)
+	"""Return loan application audit events for all loan applications linked to a lead.
+
+	The caller has been checked against the lead. A helpdesk reads that history but not the
+	applications, so only what labels an event is looked up for it.
+	"""
+	fields = ["name", "external_id", "bank", "status", "stage_label"]
+	if frappe.has_permission("A2C Loan Application", "read"):
+		apps = frappe.get_list("A2C Loan Application", filters={"lead_id": lead_id}, fields=fields)
+	else:
+		apps = frappe.get_all(  # bank-scope-exempt: bank_filters applies the caller's bank
+			"A2C Loan Application", filters=bank_filters(base={"lead_id": lead_id}), fields=fields
+		)
 	if not apps:
 		return []
 
@@ -1575,7 +1582,8 @@ def schedule_visit(**kwargs):
 @api_doc(summary="List scheduled visits", tags=["CRM - Leads & Field Ops"])
 def get_visit_schedules(**kwargs):
 	"""
-	Retrieves a paginated list of visit schedules.
+	Retrieves a paginated list of one lead's visit schedules; only who can read the lead
+	sees them.
 	- Enforces JWT session validation.
 	- Enforces read permissions on A2C Visit Schedule.
 	- Utilizes frappe.get_list for RBAC & user permission isolation.
@@ -1589,12 +1597,9 @@ def get_visit_schedules(**kwargs):
 	page_length = kwargs.get("page_length") if kwargs.get("page_length") is not None else 20
 
 	frappe.has_permission("A2C Visit Schedule", "read", throw=True)
-	if lead_id:
-		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 
-	filters = []
-	if lead_id:
-		filters.append(["lead", "=", lead_id])
+	filters = [["lead", "=", lead_id]]
 	if fayda_id:
 		farmer_leads = frappe.get_all(
 			"A2C Lead",

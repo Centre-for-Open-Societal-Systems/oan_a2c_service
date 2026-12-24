@@ -2715,10 +2715,11 @@ operations:
       parameters:
       - name: lead_id
         in: query
-        required: false
+        required: true
         schema:
           type: string
-          nullable: true
+          minLength: 1
+          maxLength: 140
         description: ''
       - name: start_date
         in: query
@@ -8189,12 +8190,7 @@ components:
           type: string
           nullable: true
           maxLength: 140
-          description: Defaults to the farmer's latest lead, found by farmer_id.
-        bank:
-          type: string
-          nullable: true
-          maxLength: 140
-          description: Defaults to the caller's bank.
+          description: Used only if it is this farmer's lead; else the farmer's latest lead is used.
         loan_details:
           $ref: '#/components/schemas/LoanStatusDetails'
         status:

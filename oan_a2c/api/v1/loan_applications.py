@@ -47,6 +47,8 @@ from oan_a2c.api.v1.consent.bene360 import extract_identifier
 from oan_a2c.api.v1.consent.registry_view import build_registry_view
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
 	get_application_registry_data,
+	get_lead_consent,
+	get_lead_data_consent,
 	get_profile_data_consent,
 	get_registry_data,
 )
@@ -71,12 +73,6 @@ class LoanApplicationIDSchema(BaseModel):
 
 class LeadIDSchema(BaseModel):
 	lead_id: str = Field(..., min_length=1, max_length=140)
-
-
-class CreateLoanApplicationSchema(LeadIDSchema):
-	consent_id: str | None = Field(
-		None, max_length=140, description="Defaults to the consent on the farmer's profile, then the lead's."
-	)
 
 
 class GetAllLoansSchema(BaseModel):
@@ -379,15 +375,7 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 
 		profile_name = lead_doc.farmer_profile
 
-		# The lead caches its latest consent attempt, so this is a field read rather than
-		# a sort over every consent request raised for the lead. Falls back to that scan
-		# for leads whose cache predates backfill_lead_consent_id.
-		consent_id = lead_doc.consent_id or frappe.db.get_value(
-			"A2C Consent Request",
-			{"reference_doctype": "A2C Lead", "reference_name": lead_id},
-			"name",
-			order_by="creation desc",
-		)
+		consent_id = get_lead_consent(lead_id)
 
 		if not profile_name and not consent_id:
 			frappe.throw(_("Farmer Profile not found for this lead"), frappe.ValidationError)
@@ -441,7 +429,6 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 				else None,
 			}
 		)
-		consent_id = profile.consent_id or consent_id
 
 	if lead_id:
 		data["status_label"] = assigned_status_label(
@@ -474,7 +461,9 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 		data["consent_request"] = None
 
 	if profile:
-		raw_data = get_registry_data(get_profile_data_consent(profile.name) or consent_id)
+		# Staff see only what was consented to on this lead; a farmer sees their own.
+		data_consent = get_lead_data_consent(lead_id) if lead_id else get_profile_data_consent(profile.name)
+		raw_data = get_registry_data(data_consent or consent_id)
 		profile_fayda_id = profile.fayda_id
 		data["farmer_data"], data["registry_view"] = _farmer_data_for_caller(
 			raw_data, profile_fayda_id, consent_fayda_id
@@ -1150,15 +1139,15 @@ def delete_supporting_document(**kwargs):
 	summary="Convert a lead into a loan application",
 	tier="crm-internal",
 )
-@validate_request(CreateLoanApplicationSchema)
+@validate_request(LeadIDSchema)
 @handle_api_errors
 @api_doc(summary="Convert a lead into a loan application", tags=["Loan Underwriting"])
 def create_loan_application(**kwargs):
 	"""
 	Creates an A2C Loan Application by copying data from the Lead's linked Farmer Profile and Credit Information.
 
-	The application is linked to a consent request: the one named, else the farmer
-	profile's, else the lead's. An application with none is refused.
+	The application is linked to the consent request raised for this lead. A lead with none
+	is refused; the caller cannot name another.
 	"""
 	lead_id = kwargs.get("lead_id")
 	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
@@ -1246,7 +1235,7 @@ def create_loan_application(**kwargs):
 	if not loan_app.phone_number:
 		loan_app.phone_number = lead_doc.get("phone_number")
 
-	consent_id = kwargs.get("consent_id") or loan_app.consent_id or lead_doc.get("consent_id")
+	consent_id = get_lead_data_consent(lead_id) or get_lead_consent(lead_id)
 	if not consent_id:
 		frappe.throw(_("A consent request is required to create a loan application."), frappe.MandatoryError)
 	frappe.has_permission("A2C Consent Request", "read", doc=consent_id, throw=True)

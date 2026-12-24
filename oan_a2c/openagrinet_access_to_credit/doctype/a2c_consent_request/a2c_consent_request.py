@@ -59,13 +59,40 @@ def get_profile_data_consent(profile):
 	return None
 
 
+def get_lead_consent(lead_id):
+	"""The lead's latest consent attempt, approved or not; None if it has none."""
+	return frappe.db.get_value("A2C Lead", lead_id, "consent_id") or frappe.db.get_value(
+		"A2C Consent Request",
+		{"reference_doctype": "A2C Lead", "reference_name": lead_id},
+		"name",
+		order_by="creation desc",
+	)
+
+
+def get_lead_data_consent(lead_id):
+	"""The newest consent raised for this lead that delivered data; None if none.
+
+	Never matched by Fayda ID: a consent given for one lead does not open the farmer's
+	data on another. A later attempt still pending leaves the earlier data in place.
+	"""
+	consent = frappe.db.get_value(
+		"A2C Consent Request",
+		{**CONSENT_WITH_DATA, "reference_doctype": "A2C Lead", "reference_name": lead_id},
+		"name",
+		order_by="data_fetched_at desc",
+	)
+	if consent:
+		return consent
+	current = frappe.db.get_value("A2C Lead", lead_id, "consent_id")
+	return current if has_farmer_data(current) else None
+
+
 def get_application_registry_data(application):
 	"""The registry record behind a loan application: that of its own consent, and only when
-	it names none (an agent's draft, before submission) that of its farmer's newest consent
-	with data."""
+	it names none that of a consent raised for its lead."""
 	consent = application.get("consent_id")
-	if not consent and application.get("farmer_profile"):
-		consent = get_profile_data_consent(application.farmer_profile)
+	if not consent and application.get("lead_id"):
+		consent = get_lead_data_consent(application.get("lead_id"))
 	return get_registry_data(consent)
 
 
