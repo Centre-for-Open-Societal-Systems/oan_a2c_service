@@ -361,6 +361,7 @@ services:
     - /v1/banks/me/products/:product_id
     - /v1/banks/me/products/:product_id/audit-log
     - /v1/banks/me/team
+    - /v1/banks/me/team/:email
     - /v1/consent/allowed-fields
     - /v1/consent/farmers
     - /v1/consent/partners/me/allowed-field-ids
