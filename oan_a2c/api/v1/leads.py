@@ -1338,7 +1338,7 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	if frappe.has_permission("A2C Loan Application", "read"):
 		apps = frappe.get_list("A2C Loan Application", filters={"lead_id": lead_id}, fields=fields)
 	else:
-		apps = frappe.get_all(
+		apps = frappe.get_all(  # bank-scope-exempt: bank_filters applies the caller's bank
 			"A2C Loan Application", filters=bank_filters(base={"lead_id": lead_id}), fields=fields
 		)
 	if not apps:

@@ -114,14 +114,11 @@ def _assert_consent_usable(consent_id, user):
 
 
 def _unused_consent(user):
-	"""The farmer's newest consent that no application is linked to yet; None if none.
-
-	One with data is preferred over a later attempt still waiting for its OTP.
-	"""
+	"""The farmer's newest consent attempt no application is linked to yet; None if none."""
 	consents = frappe.get_all(
 		"A2C Consent Request",
 		filters={"owner": user, "status": ("in", ["Pending OTP", "Approved"])},
-		fields=["name", "status", "data_fetched_at"],
+		pluck="name",
 		order_by="creation desc",
 	)
 	if not consents:
@@ -129,14 +126,11 @@ def _unused_consent(user):
 	used = set(
 		frappe.get_all(  # bank-scope-exempt: the farmer's own consents, whichever bank holds them
 			"A2C Loan Application",
-			filters={"consent_id": ("in", [c.name for c in consents])},
+			filters={"consent_id": ("in", consents)},
 			pluck="consent_id",
 		)
 	)
-	unused = [c for c in consents if c.name not in used]
-	with_data = [c for c in unused if c.status == "Approved" and c.data_fetched_at]
-	best = with_data or unused
-	return best[0].name if best else None
+	return next((c for c in consents if c not in used), None)
 
 
 def _assert_consent_is_own_fayda_id(consent_id, user):

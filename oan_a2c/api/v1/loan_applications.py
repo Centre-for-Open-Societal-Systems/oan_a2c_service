@@ -390,17 +390,20 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 			)
 		consent_id = None
 		if profile_name:
-			first_name = frappe.db.get_value("A2C Farmer Profile", profile_name, "first_name")
+			consent_id, first_name = frappe.db.get_value(
+				"A2C Farmer Profile", profile_name, ["consent_id", "first_name"]
+			)
 			# A2C-563: the empty profile a first Fayda lookup creates is not the
 			# farmer's data yet; the client polls farmer_profile_created for that.
 			if not is_filled_profile(first_name):
 				profile_name = None
-		consent_id = frappe.db.get_value(
-			"A2C Consent Request",
-			{"owner": user},
-			"name",
-			order_by="creation desc",
-		)
+		if not consent_id:
+			consent_id = frappe.db.get_value(
+				"A2C Consent Request",
+				{"owner": user},
+				"name",
+				order_by="creation desc",
+			)
 
 	data = {"farmer_profile_created": bool(profile_name)}
 
