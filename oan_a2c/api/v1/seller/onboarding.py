@@ -786,8 +786,6 @@ def invite_team_member(
 	The registry makes the person's sign-in and mails them a link to set their own
 	password; no user or password is created here.
 	"""
-	role = assert_can_assign(role)
-
 	user = frappe.session.user
 	bank = frappe.db.get_value(
 		"User Permission", {"user": user, "allow": "A2C Participating Bank"}, "for_value"
@@ -1032,7 +1030,6 @@ def _update_through_registry(
 	if role is not None or woreda:
 		fields = {}
 		if role is not None:
-			assert_can_assign(role)
 			if role not in registry_staff.REGISTRY_ROLE:
 				frappe.throw(
 					_("A Bank Admin can set Bank Agent or Bank Helpdesk only."), frappe.ValidationError

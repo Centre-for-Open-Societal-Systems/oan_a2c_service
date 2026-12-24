@@ -1,9 +1,12 @@
+from typing import get_args
+
 import frappe
 from frappe.installer import install_app, update_site_config
 
 from oan_a2c.a2c_marketplace.lead_workflow import install_lead_workflow
 from oan_a2c.a2c_marketplace.loan_workflow import install_loan_workflow
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_APPLICANT_ROLE, FARMER_ROLE
+from oan_a2c.api.utils import GenderValue
 from oan_a2c.setup.administrative_areas import seed_administrative_areas
 from oan_a2c.setup.bell_notifications import seed_bell_notifications
 from oan_a2c.setup.custom_fields import setup_custom_fields
@@ -43,6 +46,17 @@ def setup_desk_home_page():
 		frappe.db.set_default("desktop:home_page", "workspace")
 
 
+def setup_genders():
+	"""Create the Gender records the API accepts.
+
+	Frappe creates them in the setup wizard, which a site created by a job never runs, so
+	every gender would be refused as unsupported.
+	"""
+	for gender in get_args(GenderValue):
+		if not frappe.db.exists("Gender", gender):
+			frappe.get_doc({"doctype": "Gender", "gender": gender}).insert(ignore_permissions=True)
+
+
 def setup_strict_user_permissions():
 	"""Hide a record whose Link is empty from a user with a User Permission on that Link.
 
@@ -56,6 +70,7 @@ def setup_strict_user_permissions():
 def after_install():
 	setup_roles()
 	setup_strict_user_permissions()
+	setup_genders()
 	# Patches do not run on a fresh install. Call both explicitly because doc_events hooks
 	# are not yet loaded during after_install (frappe.local.doc_events_hooks is reset after).
 	install_loan_workflow()
@@ -79,6 +94,7 @@ def after_migrate():
 	ensure_messaging_app()
 	setup_roles()
 	setup_strict_user_permissions()
+	setup_genders()
 	ensure_partner_service_user()
 	setup_custom_fields()
 	setup_self_registerable_roles()
