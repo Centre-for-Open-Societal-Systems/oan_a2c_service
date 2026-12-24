@@ -1,0 +1,91 @@
+# Values for the oan-a2c-service chart (helm/oan-a2c-service) on UAT: ATI's oan-cluster.
+# Release `a2c`, namespace `a2c`. Installed by ci/deploy-helm-uat.sh.
+#
+# Not set here: frappe.image. UAT installs the chart staging tested, which names its own image. Which version that is:
+# environments/ati/oan-a2c-service.chart in oan-helm, the UAT release file.
+#
+# Needed in namespace a2c before an install (ci/deploy-helm-uat.sh checks the first two):
+# - ecr-creds: private ECR; ATI's ecr-creds-refresh CronJob writes it
+# - oan-frappe-common-db (key `password`): the `postgres` password of ATI's service-db
+# - oan-a2c-openg2p-partner, oan-a2c-openg2p-staff, oan-a2c-messaging: optional, see the chart's values.yaml
+
+global:
+  baseDomain: ati.gov.et
+
+# ATI's web addresses are <name>-oan.ati.gov.et, the form its *.ati.gov.et certificate covers. The chart defaults are
+# <name>.<baseDomain>, so every host is repeated here.
+iamServices:
+- key: agent
+  label: Agent
+  enabled: 1
+  sort_order: 20
+  base_url: "https://staff-iam-oan.{{ .Values.global.baseDomain }}"
+  provider_id: 1
+  issuer: "https://keycloak-oan.{{ .Values.global.baseDomain }}/realms/staff"
+  client_id: staff-portal
+  application: a2c-service
+# eSignet and its IAM portal do not run on ATI: the option is written disabled, so the login page does not offer it.
+- key: beneficiary
+  label: National ID (eSignet)
+  enabled: 0
+  sort_order: 30
+  base_url: "https://bene-iam-oan.{{ .Values.global.baseDomain }}"
+  provider_id: 11
+  issuer: "https://esignet-oan.{{ .Values.global.baseDomain }}"
+  default_roles:
+  - A2C Farmer
+
+# An empty value is skipped by the site-settings Job: the DB keeps what it has.
+openg2pSettings:
+  keycloak_url: "https://keycloak-oan.{{ .Values.global.baseDomain }}"
+  consent_manager_url: "https://consent-manager-oan.{{ .Values.global.baseDomain }}"
+  agent_api_url: "https://staff-farmer-oan.{{ .Values.global.baseDomain }}"
+  # `staff-da` on ATI, `staff-da-registry` on the other environments.
+  da_registry_api_url: "https://staff-da-oan.{{ .Values.global.baseDomain }}"
+  # Not on ATI: neither the Agri Stack composite nor the Aggregation API (farmer data after consent), nor the
+  # Participant Registry (bank agents, banks). Set them once they run there.
+  composite_url: ""
+  participant_registry_api_url: ""
+
+mdsGeography:
+  mds_base_url: "https://master-data-oan.{{ .Values.global.baseDomain }}"
+
+frappe:
+  # ATI nodes have no ECR role.
+  imagePullSecrets:
+  - name: ecr-creds
+
+  # ATI's service-db VM (PostgreSQL 16) through the database proxy.
+  dbHost: service-db.db-proxy.svc.cluster.local
+  dbPort: 5432
+  dbRootUser: postgres
+
+  nginx:
+    environment:
+      # The site name, not the public address: see createSite.siteName.
+      frappeSiteNameHeader: a2c-service.oan.ati.gov.et
+      # Trust X-Forwarded-For from the RKE2 pod network.
+      upstreamRealIPAddress: 10.42.0.0/16
+
+  persistence:
+    worker:
+      # ReadWriteMany: every Frappe Pod mounts the sites volume. Cannot change on an installed release.
+      storageClass: harvester-rwx
+
+  siteConfig:
+    values:
+      # The public address, for the links Frappe builds.
+      host_name: https://a2c-service-oan.ati.gov.et
+    # No demo data on UAT.
+    seed:
+      enabled: false
+
+  # APISIX runs in this cluster and reaches the Frappe Services directly: no node port.
+  gatewayAccess:
+    enabled: false
+
+  jobs:
+    createSite:
+      # The name the UAT site was created with (its folder and database). Not a web address: do not rename it to match
+      # the public host, that would create a second, empty site.
+      siteName: a2c-service.oan.ati.gov.et
