@@ -22,7 +22,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	bank_scoped,
 	get_user_bank,
 )
-from oan_a2c.api.auth import _SYNTHETIC_USER_DOMAIN, resolve_user_emails
+from oan_a2c.api.auth import _SYNTHETIC_USER_DOMAINS, resolve_user_emails
 from oan_a2c.api.v1.seller.taxonomy import LOAN_TYPE_REQUIRED, add_product_terms, assert_terms_exist
 
 route = prefixed("/api")
@@ -568,7 +568,7 @@ def get_product_comment(**kwargs):
 		if raw_performer:
 			if raw_performer in performer_map:
 				event["performed_by"] = performer_map[raw_performer]
-			elif raw_performer.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN):
+			elif raw_performer.strip().lower().endswith(_SYNTHETIC_USER_DOMAINS):
 				event["performed_by"] = None
 
 	return success_response(data={"comment": events})
