@@ -1159,11 +1159,14 @@ def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
 	)
 
 
-def apply_pending_assignments(user: str) -> None:
-	"""On `user`'s sign-in, hand them the leads held for their DA-ID (username) or email."""
+def apply_pending_assignments(user: str) -> bool:
+	"""On `user`'s sign-in, hand them the leads held for their DA-ID (username) or email.
+
+	Returns whether any lead was handed over.
+	"""
 	row = frappe.db.get_value("User", user, ["username", "email", "oan_login_email"], as_dict=True)
 	if not row:
-		return
+		return False
 	emails = {e.strip().lower() for e in (row.email, row.oan_login_email) if e}
 	held = []
 	if row.username:
@@ -1182,6 +1185,7 @@ def apply_pending_assignments(user: str) -> None:
 		)
 	for lead_id in set(held):
 		_apply_assignment(lead_id, user, ignore_permissions=True)
+	return bool(held)
 
 
 @route("/v1/leads/<lead_id>/comments", methods=("POST",), summary="Add a comment to a lead")

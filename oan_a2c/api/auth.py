@@ -140,7 +140,8 @@ def on_delegated_login(user: str, principal: dict, login_option: str) -> bool:
 	if login_option != FARMER_LOGIN_OPTION:
 		# A held lead never blocks a sign-in; it is tried again at the next one.
 		try:
-			apply_pending_assignments(user)
+			# Reported as a change, or the sign-in's GET request rolls the hand-over back.
+			changed = apply_pending_assignments(user) or changed
 		except Exception:
 			frappe.log_error(frappe.get_traceback(), f"Pending lead assignments for {user}")
 	return changed
