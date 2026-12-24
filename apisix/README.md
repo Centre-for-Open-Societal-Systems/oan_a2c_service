@@ -14,8 +14,8 @@ adc sync -f apisix/adc.yaml --label-selector app=oan-a2c
 ```
 
 Shared logic lives in `oan_auth_service/gateway_apisix.py`, so the generator runs in a bench
-that has `oan_auth_service` installed. The throttling tiers and the `(method, path) -> tier`
-table are `TIERS` and `TIER_OVERRIDES` in the generator. The generator refuses to run while an
+that has `oan_auth_service` installed. The throttling tiers are `TIERS` in the generator, and
+each endpoint names its own with `@route(tier=...)`. The generator refuses to run while an
 operation has no tier.
 
 Manage a gateway with either the Ingress Controller or `adc sync`, never both. Each one
@@ -42,6 +42,7 @@ environment:
 | ---------------------------------- | ------------------------------------------------------------------------------------------- |
 | `A2C_FRAPPE_SERVICE_AUTHORIZATION` | `token <api_key>:<api_secret>` of the login-disabled Frappe service user for partner routes |
 | `A2C_OPENG2P_CONSENT_WEBHOOK_KEY`  | Partner API key                                                                             |
+| `A2C_BANK_LOAN_STATUS_WEBHOOK_KEY` | Bank loan status webhook API key                                                            |
 | `OAN_IVR_VENDOR_KEY`               | Telco IVR vendor API key, shared with grievance                                             |
 | `A2C_OAN_DASHBOARDS_KEY`           | OAN dashboards API key                                                                      |
 

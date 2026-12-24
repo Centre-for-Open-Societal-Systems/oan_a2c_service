@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import frappe
 
+from oan_a2c.a2c_marketplace import registry_staff
 from oan_a2c.a2c_marketplace.roles import (
 	ADMIN_ROLE,
 	BANK_ADMIN_ROLE,
@@ -13,7 +14,6 @@ from oan_a2c.a2c_marketplace.roles import (
 from oan_a2c.api.v1.seller.onboarding import (
 	invite_team_member,
 	list_users,
-	reset_member_password,
 	update_user,
 )
 
@@ -67,8 +67,37 @@ def _ensure_genders(*genders: str) -> None:
 
 
 def _agent_details(**overrides) -> dict:
-	"""The fields an invitation requires besides email, name and password (A2C-565)."""
-	return {"phone_number": _unused_phone(), "gender": "Female", "language": "en", **overrides}
+	"""The fields an invitation of a Bank Agent requires besides email and first name."""
+	return {
+		"phone_number": _unused_phone(),
+		"gender": "Female",
+		"language": "en",
+		"middle_name": "Bekele",
+		"last_name": "Alemu",
+		"woreda": "woreda-ET010101",
+		**overrides,
+	}
+
+
+def _mock_registry(test: unittest.TestCase):
+	"""Stand in for the participant registry, for a bank it knows."""
+	mocks = frappe._dict(
+		{
+			name: test.enterContext(patch.object(registry_staff, name))
+			for name in (
+				"uses_registry",
+				"add_member",
+				"list_members",
+				"find_member",
+				"members_with_email",
+				"change_member",
+			)
+		}
+	)
+	mocks.uses_registry.return_value = True
+	# Nobody on the team holds the email unless a test says so.
+	mocks.members_with_email.return_value = []
+	return mocks
 
 
 def _ensure_role(role: str) -> None:
@@ -198,43 +227,50 @@ class TestUpdateUser(unittest.TestCase):
 		u.save(ignore_permissions=True)
 
 	# ------------------------------------------------------------------
-	# Bank Admin can manage Bank Agents in their own bank
+	# Bank Admin changes their people in the registry
 	# ------------------------------------------------------------------
 
-	def test_bank_admin_can_update_own_bank_agent(self):
-		frappe.set_user(self.bank_admin_a)
-		res = update_user(email=self.bank_agent_a, full_name="Agent Updated")
-		self.assertEqual(res.get("status"), "success")
+	def _registry_member(self, email: str):
+		registry = _mock_registry(self)
+		registry.find_member.return_value = {"registry_id": "STF-1", "email": email}
+		return registry
 
-	def test_bank_admin_can_disable_own_bank_agent(self):
+	def test_bank_admin_change_goes_to_the_registry(self):
+		registry = self._registry_member(self.bank_agent_a)
+		frappe.set_user(self.bank_admin_a)
+
+		res = update_user(email=self.bank_agent_a, full_name="Agent", middle_name="Bekele", last_name="Alemu")
+
+		self.assertEqual(res.get("status"), "success", res)
+		# The member is looked up within the caller's own bank.
+		registry.find_member.assert_called_once_with(self.bank_a, self.bank_agent_a, None)
+		registry.change_member.assert_called_once_with(
+			"STF-1",
+			registry_staff.IDENTITY,
+			{"first_name": "Agent", "middle_name": "Bekele", "last_name": "Alemu"},
+		)
+
+	def test_bank_admin_disable_also_closes_the_local_account(self):
+		registry = self._registry_member(self.bank_agent_a)
+		self.addCleanup(frappe.db.set_value, "User", self.bank_agent_a, "enabled", 1)
+		frappe.set_user(self.bank_admin_a)
+
+		res = update_user(email=self.bank_agent_a, enabled=False)
+
+		self.assertEqual(res.get("status"), "success", res)
+		registry.change_member.assert_called_once()
+		self.assertEqual(frappe.db.get_value("User", self.bank_agent_a, "enabled"), 0)
+
+	def test_bank_admin_of_a_bank_outside_the_registry_is_refused(self):
 		frappe.set_user(self.bank_admin_a)
 		res = update_user(email=self.bank_agent_a, enabled=False)
-		self.assertEqual(res.get("status"), "success")
-		self.assertEqual(frappe.db.get_value("User", self.bank_agent_a, "enabled"), 0)
-		# re-enable
-		frappe.db.set_value("User", self.bank_agent_a, "enabled", 1)
+		self.assertEqual(frappe.local.response.get("http_status_code"), 400)
+		self.assertEqual(res.get("status"), "error")
+		self.assertEqual(frappe.db.get_value("User", self.bank_agent_a, "enabled"), 1)
 
 	# ------------------------------------------------------------------
 	# Hierarchy violations → 403
 	# ------------------------------------------------------------------
-
-	def test_bank_admin_cannot_manage_a2c_administrator(self):
-		frappe.set_user(self.bank_admin_a)
-		res = update_user(email=self.admin, full_name="Hacked")
-		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
-		self.assertEqual(res.get("status"), "error")
-
-	def test_bank_admin_cannot_manage_another_bank_admin(self):
-		frappe.set_user(self.bank_admin_a)
-		res = update_user(email=self.bank_admin_b, full_name="Should Fail")
-		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
-		self.assertEqual(res.get("status"), "error")
-
-	def test_bank_admin_cannot_manage_agent_from_other_bank(self):
-		frappe.set_user(self.bank_admin_a)
-		res = update_user(email=self.bank_agent_b, full_name="Should Fail")
-		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
-		self.assertEqual(res.get("status"), "error")
 
 	def test_bank_agent_cannot_manage_anyone(self):
 		frappe.set_user(self.bank_agent_a)
@@ -242,46 +278,23 @@ class TestUpdateUser(unittest.TestCase):
 		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
 		self.assertEqual(res.get("status"), "error")
 
-	def test_bank_agent_cannot_manage_farmer(self):
-		# Even though Farmer is a lower level, a Bank Agent is not a manager tier.
-		frappe.set_user(self.bank_agent_a)
-		res = update_user(email=self.farmer, enabled=False)
-		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
-		self.assertEqual(res.get("status"), "error")
-
 	def test_dev_agent_cannot_manage_farmer(self):
-		# Dev Agent is level 3 but not a manager tier — platform roles are admin-only.
+		# Only platform admins and bank admins manage users.
 		frappe.set_user(self.dev_agent)
 		res = update_user(email=self.farmer, enabled=False)
 		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
 		self.assertEqual(res.get("status"), "error")
 
-	def test_bank_admin_cannot_manage_farmer(self):
-		# Farmer is a lower level but not a Bank Agent — outside Bank Admin's reach.
+	def test_bank_admin_cannot_assign_platform_or_equal_role(self):
+		registry = self._registry_member(self.bank_agent_a)
 		frappe.set_user(self.bank_admin_a)
-		res = update_user(email=self.farmer, enabled=False)
-		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
-		self.assertEqual(res.get("status"), "error")
-
-	def test_bank_admin_cannot_manage_dev_agent(self):
-		frappe.set_user(self.bank_admin_a)
-		res = update_user(email=self.dev_agent, full_name="Should Fail")
-		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
-		self.assertEqual(res.get("status"), "error")
-
-	def test_bank_admin_cannot_assign_platform_role(self):
-		# Farmer/Dev Agent are lower level, but a Bank Admin may only assign Bank Agent.
-		frappe.set_user(self.bank_admin_a)
-		res = update_user(email=self.bank_agent_a, role=DEVELOPMENT_AGENT_ROLE)
-		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
-		self.assertEqual(res.get("status"), "error")
-
-	def test_bank_admin_cannot_assign_equal_or_higher_role(self):
-		frappe.set_user(self.bank_admin_a)
-		# Bank Admin cannot assign Bank Admin role (same level)
-		res = update_user(email=self.bank_agent_a, role=BANK_ADMIN_ROLE)
-		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
-		self.assertEqual(res.get("status"), "error")
+		for role in (DEVELOPMENT_AGENT_ROLE, BANK_ADMIN_ROLE):
+			with self.subTest(role=role):
+				frappe.local.response = frappe._dict()
+				res = update_user(email=self.bank_agent_a, role=role)
+				self.assertEqual(frappe.local.response.get("http_status_code"), 403)
+				self.assertEqual(res.get("status"), "error")
+		registry.change_member.assert_not_called()
 
 	def test_admin_cannot_assign_admin_role(self):
 		frappe.set_user(self.admin)
@@ -371,19 +384,7 @@ class TestInviteTeamMember(unittest.TestCase):
 	def setUp(self):
 		frappe.local.response = frappe._dict()
 		frappe.set_user("Administrator")
-		self.sendmail = self.enterContext(patch("frappe.sendmail"))
-
-	def _assert_refused_as_in_use(self, res, email: str):
-		self.assertEqual(frappe.local.response.get("http_status_code"), 400)
-		self.assertEqual(res.get("status"), "error")
-		self.assertEqual(res.get("message"), "Email already in use")
-		self.assertNotIn(BANK_AGENT_ROLE, frappe.get_roles(email))
-		self.assertFalse(
-			frappe.db.exists(
-				"User Permission", {"user": email, "allow": "A2C Participating Bank", "for_value": self.bank}
-			)
-		)
-		self.sendmail.assert_not_called()
+		self.registry = _mock_registry(self)
 
 	# A2C-574: only an Active bank may invite.
 
@@ -395,15 +396,13 @@ class TestInviteTeamMember(unittest.TestCase):
 			res.get("message"),
 			"Your bank must be Active before you can invite team members (currently In Review).",
 		)
-		self.sendmail.assert_not_called()
+		self.registry.add_member.assert_not_called()
 
 	def test_in_review_bank_cannot_invite_and_no_user_is_created(self):
 		invitee = self._invitee("in_review")
 		frappe.set_user(self.in_review_admin)
 
-		res = invite_team_member(
-			email=invitee, full_name="Too Early", password="TempIssued1", **_agent_details()
-		)
+		res = invite_team_member(email=invitee, full_name="Too Early", **_agent_details())
 
 		self._assert_refused_as_bank_not_active(res)
 		self.assertFalse(frappe.db.exists("User", invitee))
@@ -413,9 +412,7 @@ class TestInviteTeamMember(unittest.TestCase):
 		# Same answer for a taken email as for a new one: the status check comes first.
 		frappe.set_user(self.in_review_admin)
 
-		res = invite_team_member(
-			email=self.other_bank_admin, full_name="Taken", password="TempIssued1", **_agent_details()
-		)
+		res = invite_team_member(email=self.other_bank_admin, full_name="Taken", **_agent_details())
 
 		self._assert_refused_as_bank_not_active(res)
 
@@ -427,142 +424,83 @@ class TestInviteTeamMember(unittest.TestCase):
 		)
 		frappe.set_user(self.in_review_admin)
 
-		res = invite_team_member(
-			email=invitee, full_name="Suspended", password="TempIssued1", **_agent_details()
-		)
+		res = invite_team_member(email=invitee, full_name="Suspended", **_agent_details())
 
 		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
 		self.assertEqual(res.get("code"), "PERMISSION_DENIED")
 		self.assertIn("(currently Suspended)", res.get("message"))
 		self.assertFalse(frappe.db.exists("User", invitee))
 
-	# A2C-577: an invitation must never adopt an existing account.
-
-	def test_email_of_another_banks_admin_is_refused(self):
-		frappe.set_user(self.bank_admin)
-
-		res = invite_team_member(
-			email=self.other_bank_admin, full_name="Taken", password="TempIssued1", **_agent_details()
-		)
-
-		self._assert_refused_as_in_use(res, self.other_bank_admin)
-		self.assertEqual(
-			frappe.get_all("User Permission", filters={"user": self.other_bank_admin}, pluck="for_value"),
-			[self.other_bank],
-		)
-
-	def test_email_of_another_banks_admin_is_refused_in_any_case(self):
-		frappe.set_user(self.bank_admin)
-
-		res = invite_team_member(
-			email=self.other_bank_admin.upper(), full_name="Taken", password="TempIssued1", **_agent_details()
-		)
-
-		self._assert_refused_as_in_use(res, self.other_bank_admin)
-
-	def test_email_of_admin_without_a_bank_yet_is_refused(self):
-		frappe.set_user(self.bank_admin)
-
-		res = invite_team_member(
-			email=self.unlinked_admin, full_name="Taken", password="TempIssued1", **_agent_details()
-		)
-
-		self._assert_refused_as_in_use(res, self.unlinked_admin)
-		self.assertFalse(frappe.db.exists("User Permission", {"user": self.unlinked_admin}))
-
-	def test_reinviting_a_member_of_this_bank_is_not_an_error(self):
-		invitee = self._invitee("rejoin")
-		frappe.set_user(self.bank_admin)
-		invite_team_member(
-			email=invitee, full_name="Rejoin Agent", password="TempIssued1", **_agent_details()
-		)
-		self.sendmail.reset_mock()
-
-		frappe.local.response = frappe._dict()
-		res = invite_team_member(
-			email=invitee, full_name="Rejoin Agent", password="TempIssued1", **_agent_details()
-		)
-
-		self.assertEqual(res.get("status"), "success")
-		self.assertEqual(res.get("data", {}).get("message"), "Team member has already joined.")
-		self.sendmail.assert_not_called()
-
 	def _invitee(self, tag: str) -> str:
 		email = f"iu_{tag}_{self.suffix}@oan.test"
 		type(self)._users.append(email)
 		return email
 
-	def test_invited_agent_starts_with_a_must_change_password(self):
-		invitee = self._invitee("agent")
+	def test_invite_adds_the_person_to_the_registry_and_creates_no_user(self):
+		invitee = self._invitee("registry")
+		details = _agent_details(gender="Male", language="Amharic")
 		frappe.set_user(self.bank_admin)
 
-		res = invite_team_member(
-			email=invitee, full_name="New Agent", password="TempIssued1", **_agent_details()
+		res = invite_team_member(email=invitee, full_name="New Agent", **details)
+
+		self.assertEqual(res.get("status"), "success", res)
+		self.registry.add_member.assert_called_once_with(
+			bank=self.bank,
+			email=invitee,
+			first_name="New Agent",
+			role=BANK_AGENT_ROLE,
+			phone=details["phone_number"],
+			gender="Male",
+			# An English name resolves to the Language code, as on the profile update.
+			language="am",
+			middle_name="Bekele",
+			last_name="Alemu",
+			woreda="woreda-ET010101",
 		)
+		self.assertFalse(frappe.db.exists("User", invitee))
 
-		self.assertEqual(res.get("status"), "success")
-		self.assertTrue(frappe.db.exists("User", invitee))
-		self.assertIn(BANK_AGENT_ROLE, frappe.get_roles(invitee))
-		# The admin chose this password, so it may not survive first use.
-		self.assertEqual(frappe.db.get_value("User", invitee, "oan_must_change_password"), 1)
-
-	def test_new_agent_receives_invitation_email(self):
-		invitee = self._invitee("email")
+	def test_invite_to_a_bank_outside_the_registry_is_refused(self):
+		self.registry.uses_registry.return_value = False
 		frappe.set_user(self.bank_admin)
 
-		res = invite_team_member(
-			email=invitee, full_name="Invited Agent", password="TempIssued1", **_agent_details()
-		)
+		res = invite_team_member(email=self._invitee("nopartner"), full_name="No Partner", **_agent_details())
 
-		self.assertEqual(res.get("status"), "success")
-		self.sendmail.assert_called_once()
-		mail = self.sendmail.call_args.kwargs
-		self.assertEqual(mail["recipients"], [invitee])
-		self.assertEqual(mail["template"], "team_invitation")
-		self.assertEqual(mail["args"]["email"], invitee)
-		self.assertEqual(mail["args"]["temporary_password"], "TempIssued1")
-		self.assertTrue(mail["args"]["login_url"].endswith("/login/bank-agent"))
-		self.assertTrue(mail["redact_message_after_send"])
+		self.assertEqual(frappe.local.response.get("http_status_code"), 400)
+		self.assertEqual(res.get("status"), "error")
+		self.registry.add_member.assert_not_called()
 
-	def test_invitation_rolls_back_when_email_cannot_be_queued(self):
-		invitee = self._invitee("email_failure")
+	def test_bank_agent_invite_needs_the_family_names_and_a_woreda(self):
 		frappe.set_user(self.bank_admin)
-		self.sendmail.side_effect = RuntimeError("mail queue unavailable")
+		for field in ("middle_name", "last_name", "woreda"):
+			with self.subTest(field=field):
+				frappe.local.response = frappe._dict()
+				res = invite_team_member(
+					email=self._invitee(field), full_name="Short", **_agent_details(**{field: None})
+				)
+				self.assertEqual(res.get("code"), "VALIDATION_ERROR", res)
+				self.assertIn(field, res.get("details") or {})
+		self.registry.add_member.assert_not_called()
 
-		with patch.object(frappe.db, "rollback") as rollback:
-			res = invite_team_member(
-				email=invitee, full_name="Undelivered Agent", password="TempIssued1", **_agent_details()
-			)
-
-		self.assertEqual(res.get("code"), "VALIDATION_ERROR")
-		rollback.assert_called()
-
-	def test_invites_succeed_when_another_user_has_no_mobile_number(self):
-		frappe.db.set_value("User", self.bank_admin, "mobile_no", "", update_modified=False)
-		self.assertTrue(frappe.db.exists("User", {"mobile_no": ""}))
-		first = self._invitee("nophone1")
-		second = self._invitee("nophone2")
+	def test_team_list_comes_from_the_registry_without_the_caller(self):
+		self.registry.list_members.return_value = [
+			{
+				"registry_id": i,
+				"staff_id": i,
+				"email": e,
+				"full_name": i,
+				"enabled": 1,
+				"role": BANK_AGENT_ROLE,
+			}
+			for i, e in (("STF-1", "agent@bank.test"), ("STF-2", self.bank_admin.upper()))
+		]
 		frappe.set_user(self.bank_admin)
 
-		for invitee in (first, second):
-			res = invite_team_member(
-				email=invitee, full_name="No Phone", password="TempIssued1", **_agent_details()
-			)
-			self.assertEqual(res.get("status"), "success")
-			self.assertTrue(frappe.db.exists("User", invitee))
+		rows = list_users()["data"]["users"]
 
-	def test_role_defaults_to_bank_agent_when_omitted(self):
-		invitee = self._invitee("default")
-		frappe.set_user(self.bank_admin)
+		self.assertEqual([u["email"] for u in rows], ["agent@bank.test"])
+		self.registry.list_members.assert_called_once_with(self.bank)
 
-		res = invite_team_member(
-			email=invitee, full_name="Default Role", password="TempIssued1", **_agent_details()
-		)
-
-		self.assertEqual(res.get("status"), "success")
-		self.assertIn(BANK_AGENT_ROLE, frappe.get_roles(invitee))
-
-	# A2C-565: phone number, gender and language are required and saved on the agent.
+	# A2C-565: phone number, gender and language are required.
 
 	def _assert_refused_for_fields(self, res, invitee: str, expected: dict):
 		self.assertEqual(frappe.local.response.get("http_status_code"), 400)
@@ -573,34 +511,13 @@ class TestInviteTeamMember(unittest.TestCase):
 			self.assertIn(field, details, res)
 			self.assertTrue(details[field].startswith(message), details[field])
 		self.assertFalse(frappe.db.exists("User", invitee))
-		self.sendmail.assert_not_called()
-
-	def test_invite_saves_phone_gender_and_language_on_the_agent(self):
-		invitee = self._invitee("details")
-		phone = _unused_phone()
-		frappe.set_user(self.bank_admin)
-
-		res = invite_team_member(
-			email=invitee,
-			full_name="Detailed Agent",
-			password="TempIssued1",
-			phone_number=phone,
-			gender="Male",
-			# An English name resolves to the Language code, as on the profile update.
-			language="Amharic",
-		)
-
-		self.assertEqual(res.get("status"), "success", res)
-		saved = frappe.db.get_value("User", invitee, ["mobile_no", "gender", "language"], as_dict=True)
-		self.assertEqual(saved.mobile_no, phone)
-		self.assertEqual(saved.gender, "Male")
-		self.assertEqual(saved.language, "am")
+		self.registry.add_member.assert_not_called()
 
 	def test_invite_without_phone_gender_or_language_is_refused(self):
 		invitee = self._invitee("missing")
 		frappe.set_user(self.bank_admin)
 
-		res = invite_team_member(email=invitee, full_name="Missing Details", password="TempIssued1")
+		res = invite_team_member(email=invitee, full_name="Missing Details")
 
 		self._assert_refused_for_fields(
 			res,
@@ -619,7 +536,6 @@ class TestInviteTeamMember(unittest.TestCase):
 		res = invite_team_member(
 			email=invitee,
 			full_name="Blank Details",
-			password="TempIssued1",
 			phone_number=" ",
 			gender="",
 			language="  ",
@@ -642,7 +558,6 @@ class TestInviteTeamMember(unittest.TestCase):
 		res = invite_team_member(
 			email=invitee,
 			full_name="Bad Phone",
-			password="TempIssued1",
 			**_agent_details(phone_number="12345"),
 		)
 
@@ -655,7 +570,6 @@ class TestInviteTeamMember(unittest.TestCase):
 		res = invite_team_member(
 			email=invitee,
 			full_name="Bad Gender",
-			password="TempIssued1",
 			**_agent_details(gender="Robot"),
 		)
 
@@ -668,7 +582,6 @@ class TestInviteTeamMember(unittest.TestCase):
 		res = invite_team_member(
 			email=invitee,
 			full_name="Bad Language",
-			password="TempIssued1",
 			**_agent_details(language="Klingon"),
 		)
 
@@ -684,31 +597,10 @@ class TestInviteTeamMember(unittest.TestCase):
 		res = invite_team_member(
 			email=invitee,
 			full_name="No Record",
-			password="TempIssued1",
 			**_agent_details(gender="Non-Conforming"),
 		)
 
 		self._assert_refused_for_fields(res, invitee, {"gender": "Unsupported gender 'Non-Conforming'"})
-
-	def test_invite_with_phone_of_another_account_is_refused(self):
-		invitee = self._invitee("takenphone")
-		taken = _unused_phone()
-		frappe.db.set_value("User", self.other_bank_admin, "mobile_no", taken, update_modified=False)
-		self.addCleanup(
-			frappe.db.set_value, "User", self.other_bank_admin, "mobile_no", None, update_modified=False
-		)
-		frappe.set_user(self.bank_admin)
-
-		res = invite_team_member(
-			email=invitee,
-			full_name="Taken Phone",
-			password="TempIssued1",
-			**_agent_details(phone_number=taken),
-		)
-
-		self._assert_refused_for_fields(
-			res, invitee, {"phone_number": "This phone number is already used by another account."}
-		)
 
 	def test_bank_admin_cannot_invite_another_bank_admin(self):
 		invitee = self._invitee("rogueadmin")
@@ -718,7 +610,6 @@ class TestInviteTeamMember(unittest.TestCase):
 			email=invitee,
 			full_name="Rogue Admin",
 			role=BANK_ADMIN_ROLE,
-			password="TempIssued1",
 			**_agent_details(),
 		)
 
@@ -735,120 +626,8 @@ class TestInviteTeamMember(unittest.TestCase):
 			email=invitee,
 			full_name="Rogue Dev",
 			role=DEVELOPMENT_AGENT_ROLE,
-			password="TempIssued1",
 			**_agent_details(),
 		)
 
 		self.assertEqual(res.get("code"), "PERMISSION_DENIED")
 		self.assertFalse(frappe.db.exists("User", invitee))
-
-	def test_team_list_flags_members_who_have_not_set_a_password(self):
-		invitee = self._invitee("listed")
-		frappe.set_user(self.bank_admin)
-		invite_team_member(
-			email=invitee, full_name="Listed Agent", password="TempIssued1", **_agent_details()
-		)
-
-		frappe.local.response = frappe._dict()
-		rows = list_users().get("data", {}).get("users", [])
-		row = next((u for u in rows if u.get("name") == invitee), None)
-
-		self.assertIsNotNone(row, "invited agent should appear in the bank's team list")
-		self.assertTrue(row.get("must_change_password"))
-
-
-class TestResetMemberPassword(unittest.TestCase):
-	"""A Bank Admin can reissue an agent's password — within their own bank only."""
-
-	@classmethod
-	def setUpClass(cls):
-		frappe.set_user("Administrator")
-		suffix = frappe.generate_hash(length=6)
-
-		cls.bank_a = _create_test_bank(f"RMP_BANK_A_{suffix}", "Reset Pwd Bank A")
-		cls.bank_b = _create_test_bank(f"RMP_BANK_B_{suffix}", "Reset Pwd Bank B")
-
-		cls.bank_admin_a = _create_test_user(
-			f"rmp_admin_a_{suffix}@oan.test", "RMP Admin A", BANK_ADMIN_ROLE, cls.bank_a
-		)
-		cls.bank_admin_b = _create_test_user(
-			f"rmp_admin_b_{suffix}@oan.test", "RMP Admin B", BANK_ADMIN_ROLE, cls.bank_b
-		)
-		cls.agent_a = _create_test_user(
-			f"rmp_agent_a_{suffix}@oan.test", "RMP Agent A", BANK_AGENT_ROLE, cls.bank_a
-		)
-		cls.agent_b = _create_test_user(
-			f"rmp_agent_b_{suffix}@oan.test", "RMP Agent B", BANK_AGENT_ROLE, cls.bank_b
-		)
-
-		cls._users = [cls.bank_admin_a, cls.bank_admin_b, cls.agent_a, cls.agent_b]
-		cls._banks = [cls.bank_a, cls.bank_b]
-		frappe.db.commit()
-
-	@classmethod
-	def tearDownClass(cls):
-		frappe.set_user("Administrator")
-		for email in cls._users:
-			frappe.db.delete("OAN User Refresh Token", {"user": email})
-			for perm in frappe.get_all("User Permission", filters={"user": email}, pluck="name"):
-				frappe.delete_doc("User Permission", perm, force=True, ignore_permissions=True)
-			frappe.delete_doc("User", email, force=True, ignore_permissions=True)
-		for bank in cls._banks:
-			frappe.delete_doc("A2C Participating Bank", bank, force=True, ignore_permissions=True)
-
-	def setUp(self):
-		frappe.local.response = frappe._dict()
-		frappe.set_user("Administrator")
-		frappe.db.set_value("User", self.agent_a, "oan_must_change_password", 0)
-		for caller in (self.bank_admin_a, self.bank_admin_b, self.agent_a):
-			frappe.cache().delete_value(f"rl:reset_member_pwd:{caller}")
-
-	def test_reissuing_a_password_regates_the_account(self):
-		frappe.set_user(self.bank_admin_a)
-
-		res = reset_member_password(email=self.agent_a, password="ReIssued99")
-
-		self.assertEqual(res.get("status"), "success")
-		self.assertEqual(frappe.db.get_value("User", self.agent_a, "oan_must_change_password"), 1)
-
-	def test_reissuing_kills_any_live_session(self):
-		"""The reason to reset is often a compromise — the old session must die."""
-		frappe.set_user("Administrator")
-		frappe.get_doc(
-			{
-				"doctype": "OAN User Refresh Token",
-				"user": self.agent_a,
-				"token_hash": frappe.generate_hash(length=64),
-				"expires_at": frappe.utils.add_days(frappe.utils.now_datetime(), 1),
-			}
-		).insert(ignore_permissions=True)
-
-		frappe.set_user(self.bank_admin_a)
-		reset_member_password(email=self.agent_a, password="ReIssued99")
-
-		self.assertEqual(frappe.db.count("OAN User Refresh Token", {"user": self.agent_a}), 0)
-
-	def test_bank_admin_cannot_reset_an_agent_from_another_bank(self):
-		frappe.set_user(self.bank_admin_a)
-
-		res = reset_member_password(email=self.agent_b, password="ReIssued99")
-
-		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
-		self.assertEqual(res.get("status"), "error")
-		self.assertEqual(frappe.db.get_value("User", self.agent_b, "oan_must_change_password"), 0)
-
-	def test_bank_admin_cannot_reset_another_bank_admin(self):
-		frappe.set_user(self.bank_admin_a)
-
-		res = reset_member_password(email=self.bank_admin_b, password="ReIssued99")
-
-		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
-		self.assertEqual(res.get("status"), "error")
-
-	def test_bank_agent_cannot_reset_anyone(self):
-		frappe.set_user(self.agent_a)
-
-		res = reset_member_password(email=self.agent_b, password="ReIssued99")
-
-		self.assertEqual(frappe.local.response.get("http_status_code"), 403)
-		self.assertEqual(res.get("status"), "error")

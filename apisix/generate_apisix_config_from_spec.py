@@ -6,8 +6,7 @@ Generates the ADC gateway configuration (adc.yaml) and the APISIX Ingress Contro
 resources (k8s/templates, the oan-a2c-gateway Helm chart) for the A2C REST API directly
 from openapi_v1.public.yaml. Shared logic lives in oan_auth_service/gateway_apisix.py.
 
-The throttling tiers and the `(method, path) -> tier` table are TIERS and TIER_OVERRIDES
-below.
+The throttling tiers are TIERS below; each endpoint names its own with `@route(tier=...)`.
 
 Usage:
     python3 apisix/generate_apisix_config_from_spec.py
@@ -22,6 +21,8 @@ from oan_auth_service import gateway_apisix as gw
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
 SPEC_PATH = REPO_ROOT / "openapi" / "openapi_v1.public.yaml"
+# The internal spec keeps `x-gateway-tier`, which the public contract drops.
+INTERNAL_SPEC_PATH = REPO_ROOT / "openapi" / "openapi_v1.yaml"
 OUTPUT_PATH = SCRIPT_DIR / "adc.yaml"
 K8S_DIR = SCRIPT_DIR / "k8s" / "templates"
 APP = "oan-a2c"
@@ -100,14 +101,13 @@ TIERS = {
 		"cache misses and this can be tightened.",
 	},
 	"public-dashboards": {
-		"limit_by": "consumer",
+		"limit_by": "ip",
 		"minute": 600,
 		"hour": 20000,
 		"policy": "redis",
-		"note": "Programme dashboard charts: aggregate-only reads by the OAN dashboards, the one "
-		"consumer holding a dashboard key. It calls on behalf of every viewer and caches each chart "
-		"for 15 minutes, so its steady load is low. Same number as RATE_LIMIT_PER_MINUTE in "
-		"oan_a2c/api/v1/dashboard.py.",
+		"note": "Programme dashboard charts: aggregate-only reads by the OAN dashboards, "
+		"authenticated by the viewer's Bearer token and role check in Frappe. Same number as "
+		"RATE_LIMIT_PER_MINUTE in oan_a2c/api/v1/dashboard.py.",
 	},
 	"uploads": {
 		"limit_by": "consumer",
@@ -119,9 +119,10 @@ TIERS = {
 	},
 }
 
-# Tier of each operation, keyed by (METHOD, PATH) exactly as openapi_v1.public.yaml spells them.
-TIER_OVERRIDES = {
-	# Domain 01: Identity & Access
+# Tier of each operation, keyed by (METHOD, PATH) as openapi_v1.public.yaml spells them. This
+# app's own routes declare theirs with `@route(tier=...)`; these are oan_auth_service's endpoints
+# that the spec also publishes.
+MIRRORED_TIERS = {
 	("POST", "/v1/auth/register"): "public-auth",
 	("POST", "/v1/auth/login"): "public-auth",
 	("POST", "/v1/auth/refresh"): "public-auth",
@@ -132,132 +133,26 @@ TIER_OVERRIDES = {
 	# Tiers of oan_auth_service (gw.AUTH_TIERS), as the other OAN apps throttle them.
 	("GET", "/v1/auth/iam/providers"): "auth-public-read",
 	("POST", "/v1/auth/iam/login"): "auth-credentials",
-	("PATCH", "/v1/me/password"): "authenticated-core",
 	("GET", "/v1/auth/me"): "authenticated-core",
-	("GET", "/v1/me/profile"): "authenticated-core",
-	("PATCH", "/v1/me/profile"): "authenticated-core",
-	# Domain 02: Bank Onboarding & Administration
-	("POST", "/v1/banks"): "bank-partner-standard",
-	("GET", "/v1/banks/me"): "bank-partner-standard",
-	("PATCH", "/v1/banks/me"): "bank-partner-standard",
-	("PATCH", "/v1/banks/me/status"): "bank-partner-standard",
-	("POST", "/v1/banks/me/kyc-documents"): "uploads",
-	# Download is a read, not an upload: same tier as the other bank-partner reads,
-	# matching GET /v1/loan-applications/{id}/documents/{docId}/content, which sits on
-	# its own domain's read tier rather than "uploads".
-	("GET", "/v1/banks/me/kyc-documents"): "bank-partner-standard",
-	("POST", "/v1/images"): "uploads",
-	("PUT", "/v1/banks/me/contacts"): "bank-partner-standard",
-	("GET", "/v1/banks/me/team"): "bank-partner-standard",
-	("POST", "/v1/banks/me/team"): "bank-partner-standard",
-	("PATCH", "/v1/banks/me/team/{email}"): "bank-partner-standard",
-	("POST", "/v1/banks/me/team/{email}/password-reset"): "bank-partner-standard",
-	("GET", "/v1/banks/me/dashboard/stats"): "bank-partner-standard",
-	# Domain 03: Bank Cataloging
-	("POST", "/v1/banks/me/products"): "bank-partner-standard",
-	("GET", "/v1/banks/me/products"): "bank-partner-standard",
-	("GET", "/v1/banks/me/products/{product_id}"): "bank-partner-standard",
-	("PATCH", "/v1/banks/me/products/{product_id}"): "bank-partner-standard",
-	("PATCH", "/v1/banks/me/products/{product_id}/status"): "bank-partner-standard",
-	("GET", "/v1/banks/me/products/{product_id}/audit-log"): "bank-partner-standard",
-	("PUT", "/v1/banks/me/products/{product_id}/categories"): "bank-partner-standard",
-	("PUT", "/v1/banks/me/products/{product_id}/tags"): "bank-partner-standard",
-	("PUT", "/v1/banks/me/products/{product_id}/attributes"): "bank-partner-standard",
-	("GET", "/v1/taxonomy/categories"): "authenticated-core",
-	# Public area lookup for the onboarding forms.
-	("GET", "/v1/administrative-areas"): "auth-public-read",
-	("GET", "/v1/taxonomy/tags"): "authenticated-core",
-	("GET", "/v1/taxonomy/attributes"): "authenticated-core",
-	("POST", "/v1/admin/taxonomy/categories"): "crm-internal",
-	("POST", "/v1/admin/taxonomy/tags"): "crm-internal",
-	("POST", "/v1/admin/taxonomy/attribute-terms"): "crm-internal",
-	("GET", "/v1/banks/me/pipeline-stages"): "bank-partner-standard",
-	("POST", "/v1/banks/me/pipeline-stages"): "bank-partner-standard",
-	("PUT", "/v1/banks/me/pipeline-stages"): "bank-partner-standard",
-	# Domain 04: Catalog Discovery
-	("GET", "/v1/catalog/products"): "farmer-app",
-	("GET", "/v1/catalog/banks/{bank}"): "farmer-app",
-	("GET", "/v1/catalog/facets"): "farmer-app",
-	("GET", "/v1/catalog/saved-products"): "farmer-app",
-	("PUT", "/v1/catalog/saved-products/{loan_product}"): "farmer-app",
-	("DELETE", "/v1/catalog/saved-products/{loan_product}"): "farmer-app",
-	("GET", "/v1/me/dashboard"): "farmer-app",
-	# Domain 05: Applications (Farmer self-service)
-	("POST", "/v1/applications"): "farmer-app",
-	("GET", "/v1/applications"): "farmer-app",
-	("GET", "/v1/applications/{application_id}"): "farmer-app",
-	("PATCH", "/v1/applications/{application_id}"): "farmer-app",
-	("POST", "/v1/applications/{application_id}/submit"): "farmer-app",
-	# Domain 06: CRM - Leads & Field Ops
-	("POST", "/v1/leads"): "crm-internal",
-	("GET", "/v1/leads"): "crm-internal",
-	("GET", "/v1/leads/summary"): "crm-internal",
-	("GET", "/v1/leads/metadata"): "crm-internal",
-	("GET", "/v1/leads/assignable-users"): "crm-internal",
-	("PATCH", "/v1/leads/{lead_id}/status"): "crm-internal",
-	("PATCH", "/v1/leads/{lead_id}/assignment"): "crm-internal",
-	("POST", "/v1/leads/{lead_id}/comments"): "crm-internal",
-	("GET", "/v1/leads/{lead_id}/timeline"): "crm-internal",
-	("GET", "/v1/leads/{lead_id}/call-logs"): "crm-internal",
-	("GET", "/v1/leads/{lead_id}/credit-info"): "crm-internal",
-	("POST", "/v1/leads/{lead_id}/credit-info"): "crm-internal",
-	("PATCH", "/v1/leads/{lead_id}/credit-info/{credit_info_id}"): "crm-internal",
-	("GET", "/v1/visit-schedules"): "crm-internal",
-	("POST", "/v1/visit-schedules"): "crm-internal",
-	("PATCH", "/v1/visit-schedules/{schedule_id}/status"): "crm-internal",
-	# Domain 07: Loan Underwriting
-	("POST", "/v1/loan-applications"): "crm-internal",
-	("GET", "/v1/loan-applications"): "bank-partner-standard",
-	("GET", "/v1/loan-applications/summary"): "bank-partner-standard",
-	("GET", "/v1/loan-applications/metadata"): "bank-partner-standard",
-	("GET", "/v1/loan-applications/basic-profile"): "crm-internal",
-	("PATCH", "/v1/loan-applications/basic-profile"): "crm-internal",
-	("GET", "/v1/loan-applications/{application_id}/full-profile"): "bank-partner-standard",
-	("GET", "/v1/loan-applications/{lead_id}/basic-profile"): "crm-internal",
-	("PATCH", "/v1/loan-applications/{lead_id}/basic-profile"): "crm-internal",
-	("PATCH", "/v1/loan-applications/{application_id}/status"): "bank-partner-standard",
-	("PATCH", "/v1/loan-applications/{application_id}/step"): "crm-internal",
-	("PATCH", "/v1/loan-applications/{application_id}/officer"): "crm-internal",
-	("GET", "/v1/loan-applications/{application_id}/documents"): "crm-internal",
-	("POST", "/v1/loan-applications/{application_id}/documents"): "uploads",
-	("GET", "/v1/loan-applications/{application_id}/documents/{file_id}/content"): "crm-internal",
-	("DELETE", "/v1/loan-applications/{application_id}/documents/{file_id}"): "crm-internal",
-	# Domain 08: Consent Management
-	("GET", "/v1/consent/farmers"): "bank-partner-standard",
-	("GET", "/v1/consent/reasons"): "bank-partner-standard",
-	("GET", "/v1/consent/allowed-fields"): "bank-partner-standard",
-	("GET", "/v1/consent/partners/me/allowed-field-ids"): "bank-partner-standard",
-	("POST", "/v1/consent/otp"): "bank-partner-standard",
-	("POST", "/v1/consent/otp/verify"): "bank-partner-standard",
-	("POST", "/v1/consent/otp/resend"): "bank-partner-standard",
-	("POST", "/v1/consent/requests"): "bank-partner-standard",
-	("GET", "/v1/consent/requests/{consentRequestId}"): "bank-partner-standard",
-	("POST", "/v1/consent/requests/{consentRequestId}/verify-otp"): "bank-partner-standard",
-	("POST", "/v1/consent/requests/{consentRequestId}/resend-otp"): "bank-partner-standard",
-	("POST", "/v1/consent/requests/{consentRequestId}/farmer-data"): "bank-partner-standard",
-	("POST", "/v1/consent/requests/{consentRequestId}/evidence"): "bank-partner-standard",
-	("POST", "/v1/webhooks/consent-data"): "webhooks-inbound",
-	# Domain 09: Notifications
 	("GET", "/v1/notifications"): "authenticated-core",
 	("PATCH", "/v1/notifications"): "authenticated-core",
 	("DELETE", "/v1/notifications"): "authenticated-core",
 	("GET", "/v1/notifications/{notification_id}"): "authenticated-core",
 	("PATCH", "/v1/notifications/{notification_id}"): "authenticated-core",
 	("DELETE", "/v1/notifications/{notification_id}"): "authenticated-core",
-	# Domain 10: Inbound Webhooks
-	("POST", "/v1/webhooks/leads"): "webhooks-inbound",
-	# Programme Dashboards (public)
-	("GET", "/v1/charts/{chart_id}"): "public-dashboards",
 }
 
 # Spec security scheme -> auth label. Every other operation is bearer or public.
-KEY_AUTH_SCHEMES = {"PartnerApiKeyAuth": "partner-key", "DashboardKeyAuth": "dashboard-key"}
+KEY_AUTH_SCHEMES = {"PartnerApiKeyAuth": "partner-key"}
 
 # Key-auth consumers, prefixed with the app because consumer names are global in APISIX.
 # Keys are secret references resolved by APISIX from its own
 # environment, never literals in this repo. In Kubernetes each key comes from the
 # Secret named after the consumer instead (see gateway_apisix.to_crd_consumer).
-PARTNER_CONSUMERS = {"a2c-openg2p-consent-webhook": "A2C_OPENG2P_CONSENT_WEBHOOK_KEY"}
+PARTNER_CONSUMERS = {
+	"a2c-openg2p-consent-webhook": "A2C_OPENG2P_CONSENT_WEBHOOK_KEY",
+	"a2c-bank-loan-status-webhook": "A2C_BANK_LOAN_STATUS_WEBHOOK_KEY",
+}
 # The telco IVR vendor also calls grievance with the same key, so its consumer is shared
 # (gateway_apisix.SHARED_CONSUMERS) and not created by this app's chart.
 PARTNER_SHARED_CONSUMERS = [gw.IVR_VENDOR_CONSUMER]
@@ -268,7 +163,6 @@ PARTNER_ENDPOINTS = {
 	"/v1/webhooks/consent-data": "a2c-openg2p-consent-webhook",
 	"/v1/webhooks/leads": gw.IVR_VENDOR_CONSUMER,
 }
-DASHBOARD_CONSUMERS = {"a2c-oan-dashboards": "A2C_OAN_DASHBOARDS_KEY"}
 
 # Partner routes reach Frappe as a dedicated, login-disabled service user: the gateway
 # replaces whatever Authorization the partner sent with `token <api_key>:<api_secret>`.
@@ -312,6 +206,20 @@ def spec_routes(spec: dict) -> list[dict]:
 	return routes
 
 
+def route_tiers(internal_spec: dict) -> dict[tuple[str, str], str]:
+	"""(method, public path) -> tier, from `x-gateway-tier`, which only the internal spec keeps.
+
+	Not `openapi_generator.tier_overrides`: that module needs frappe, and the gateway deploy
+	runs this script without it.
+	"""
+	return {
+		(method.upper(), gw.public_path(path)): op["x-gateway-tier"]
+		for path, item in internal_spec["paths"].items()
+		for method, op in item.items()
+		if "x-gateway-tier" in op
+	}
+
+
 def by_consumer(limit: dict) -> dict:
 	"""A key-auth route knows its caller, so each consumer gets its own bucket."""
 	limit = copy.deepcopy(limit)
@@ -323,22 +231,17 @@ def by_consumer(limit: dict) -> dict:
 def add_key_auth(service: dict) -> None:
 	rewrite = service["plugins"]["proxy-rewrite"]
 	for route in service["routes"]:
-		auth = route["labels"]["auth"]
-		if auth not in ("partner-key", "dashboard-key"):
+		if route["labels"]["auth"] != "partner-key":
 			continue
 		plugins = route["plugins"]
 		plugins["limit-count"] = by_consumer(plugins["limit-count"])
 		plugins["key-auth"] = {"header": "apikey", "hide_credentials": True}
-		if auth == "partner-key":
-			plugins["ip-restriction"] = {"whitelist": list(WEBHOOK_ALLOWED_CIDRS)}
-			# A route-level proxy-rewrite replaces the service's, so repeat its uri rewrite.
-			plugins["proxy-rewrite"] = {
-				**copy.deepcopy(rewrite),
-				"headers": {"set": {"Authorization": FRAPPE_SERVICE_AUTHORIZATION}},
-			}
-		else:
-			# Frappe treats the dashboard routes as public: this key is the only check.
-			plugins["consumer-restriction"] = {"whitelist": sorted(DASHBOARD_CONSUMERS)}
+		plugins["ip-restriction"] = {"whitelist": list(WEBHOOK_ALLOWED_CIDRS)}
+		# A route-level proxy-rewrite replaces the service's, so repeat its uri rewrite.
+		plugins["proxy-rewrite"] = {
+			**copy.deepcopy(rewrite),
+			"headers": {"set": {"Authorization": FRAPPE_SERVICE_AUTHORIZATION}},
+		}
 
 
 def split_partner_routes(service: dict) -> None:
@@ -411,7 +314,6 @@ def route_files_to_nginx(path: Path) -> None:
 
 
 def consumers() -> list[dict]:
-	keys = {**PARTNER_CONSUMERS, **DASHBOARD_CONSUMERS}
 	return [
 		*(
 			{
@@ -419,7 +321,7 @@ def consumers() -> list[dict]:
 				"labels": {"app": APP},
 				"plugins": {"key-auth": {"key": f"$env://{env_name}"}},
 			}
-			for name, env_name in sorted(keys.items())
+			for name, env_name in sorted(PARTNER_CONSUMERS.items())
 		),
 		*(gw.shared_consumer(name, APP) for name in PARTNER_SHARED_CONSUMERS),
 	]
@@ -445,7 +347,8 @@ def auth_admin_routes(routes):
 
 def main():
 	spec = gw.load_spec(SPEC_PATH)
-	routes = gw.reconcile(spec_routes(spec), TIER_OVERRIDES)
+	tiers = {**MIRRORED_TIERS, **route_tiers(gw.load_spec(INTERNAL_SPEC_PATH))}
+	routes = gw.reconcile(spec_routes(spec), tiers)
 	routes += auth_admin_routes(routes)
 	doc = gw.build_document(
 		routes,
@@ -466,7 +369,7 @@ def main():
 	provenance = [
 		f"Source Spec: {spec['info']['title']} v{spec['info']['version']}",
 		"Generated by generate_apisix_config_from_spec.py -- do not hand-edit;",
-		"change the OpenAPI spec or TIER_OVERRIDES and re-run.",
+		"change an endpoint's `@route(tier=...)` or TIERS and re-run.",
 	]
 	gw.write_document(doc, OUTPUT_PATH, ["A2C ADC config (adc lint|validate|diff|sync)", *provenance])
 	gw.write_helm_templates(

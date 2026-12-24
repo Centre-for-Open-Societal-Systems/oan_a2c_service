@@ -2,90 +2,30 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from oan_a2c.a2c_marketplace.permissions import is_platform_admin
-from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
-	CONSENT_WITH_DATA,
-)
+from oan_a2c.a2c_marketplace.lead_status import locked_statuses
+from oan_a2c.a2c_marketplace.permissions import can_manage_all_leads, check_lead_assignee
 
 
 class A2CLead(Document):
-	# Committed/terminal states are read-only via a normal save. Legitimate status
-	# changes run through the workflow (apply_status_transition -> apply_workflow),
-	# which bypasses before_save, so any before_save hit on these states is an
-	# unintended field edit and is rejected.
-	LOCKED_STATUSES = ("Processed", "Granted", "Rejected")
-	# From verification onward the lead's inputs are settled: no new credit information
-	# and no new consent request may be added to it (A2C-561).
-	VERIFIED_OR_LATER_STATUSES = ("Verified", *LOCKED_STATUSES)
-
 	def before_save(self):
-		if not self.is_new():
-			db_status = self.get_db_value("status")
-			# apply_workflow saves the doc for draft -> draft moves (Processed -> Granted /
-			# Rejected), so the transition itself lands here. apply_status_transition flags
-			# it after the workflow has already checked legality and role.
-			if db_status in self.LOCKED_STATUSES and not self.flags.in_workflow_transition:
-				frappe.throw(
-					_("Lead cannot be edited because it is {0}.").format(_(db_status)),
-					frappe.ValidationError,
-				)
-			# Guard the transition *into* Verified: only fire when the status is
-			# actually changing to Verified (not on re-saves of an already
-			# Verified lead), so the prerequisites are enforced once, up front.
-			if self.status == "Verified" and db_status != "Verified":
-				self._enforce_verification_prerequisites()
-		if not self.flags.ignore_permissions and not is_platform_admin(frappe.session.user):
-			if self.is_new():
-				if self.assigned_to and self.assigned_to != frappe.session.user:
-					frappe.throw(
-						_("You can only assign unassigned leads to yourself."),
-						frappe.PermissionError,
-					)
-			elif self.has_value_changed("assigned_to"):
-				if self.get_db_value("assigned_to"):
-					frappe.throw(
-						_("Lead is already assigned and cannot be reassigned."),
-						frappe.PermissionError,
-					)
-				if self.assigned_to != frappe.session.user:
-					frappe.throw(
-						_("You can only assign unassigned leads to yourself."),
-						frappe.PermissionError,
-					)
+		self._enforce_assignment_rules()
 		self._enforce_phone_uniqueness()
 		self._enforce_external_id_uniqueness()
 
-	def _enforce_verification_prerequisites(self):
-		"""
-		A lead may only become 'Verified' once both exist and are linked to it:
-		  - at least one A2C Credit Information, and
-		  - an A2C Consent Request with status 'Approved' and the farmer's data fetched, and
-		  - an A2C Visit Schedule with status 'Completed'.
-		This guarantees credit info and an approved consent are in place before
-		verification, on every path (API, Desk, bulk edit).
-		"""
-		has_credit = frappe.db.exists("A2C Credit Information", {"lead": self.name})
-		has_approved_consent = frappe.db.exists(
-			"A2C Consent Request",
-			{"reference_doctype": "A2C Lead", "reference_name": self.name, **CONSENT_WITH_DATA},
-		)
-		has_completed_visit = frappe.db.exists(
-			"A2C Visit Schedule", {"lead": self.name, "status": "Completed"}
-		)
+	def _enforce_assignment_rules(self):
+		"""Only whoever manages leads assigns them, and only to an agent they may reach.
 
-		missing = []
-		if not has_credit:
-			missing.append(_("credit information"))
-		if not has_approved_consent:
-			missing.append(_("an approved consent request"))
-		if not has_completed_visit:
-			missing.append(_("a completed visit"))
-
-		if missing:
-			frappe.throw(
-				_("Lead cannot be Verified until {0} exists.").format(f" {_('and')} ".join(missing)),
-				frappe.ValidationError,
-			)
+		An agent creating a lead takes it for themselves; nothing else lets an agent assign.
+		"""
+		if self.flags.ignore_permissions or not self.assigned_to:
+			return
+		if not self.is_new() and not self.has_value_changed("assigned_to"):
+			return
+		caller = frappe.session.user
+		if can_manage_all_leads(caller):
+			check_lead_assignee(caller, self.assigned_to)
+		elif not (self.is_new() and self.assigned_to == caller):
+			frappe.throw(_("Only a helpdesk can assign leads."), frappe.PermissionError)
 
 	def after_insert(self):
 		self._clear_number_card_cache()
@@ -103,9 +43,8 @@ class A2CLead(Document):
 
 		Runs from on_trash, which Frappe calls before its link check. The lead and
 		its consent request point at each other (A2C Lead.consent_id and the consent
-		request's reference_name), and a Processed/Granted/Rejected lead cannot be
-		saved, so the link could never be cleared and neither record could go. The
-		pointers are cleared with db.set_value, which skips the save-time lock.
+		request's reference_name), so neither record could go while the other still
+		pointed at it. The pointers are cleared with db.set_value, which skips saving.
 
 		A lead with a loan application is a committed record, so nothing is removed
 		and the standard link check refuses the delete. Delete permission on the
@@ -189,12 +128,11 @@ class A2CLead(Document):
 		if not self.phone_number:
 			return
 
-		active_statuses = ("Active", "Verified")
 		existing = frappe.db.get_value(
 			"A2C Lead",
 			{
 				"phone_number": self.phone_number,
-				"status": ("in", active_statuses),
+				"status": ("not in", locked_statuses()),
 				"name": ("!=", self.name or ""),
 			},
 			"name",

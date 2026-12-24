@@ -5,6 +5,23 @@ import frappe
 from oan_a2c.api.v1.webhooks import lead_inbound
 
 
+def _ensure_test_admin_area():
+	"""Return an active A2C Administrative Area name, creating one if needed."""
+	existing = frappe.db.get_value("A2C Administrative Area", {"is_active": 1}, "name")
+	if existing:
+		return existing
+	area = frappe.get_doc(
+		{
+			"doctype": "A2C Administrative Area",
+			"code": f"TEST-AREA-{frappe.generate_hash(length=6)}",
+			"area_name": "Test Region",
+			"level_name": "Region",
+			"is_active": 1,
+		}
+	).insert(ignore_permissions=True)
+	return area.name
+
+
 def _make_lead_verifiable(lead_id):
 	"""Create fresh prerequisites for lead verification and return a cleanup list.
 
@@ -71,10 +88,7 @@ def _make_lead_verifiable(lead_id):
 			"lead": lead_id,
 			"visit_date": "2026-01-01",
 			"visit_time": "09:00:00",
-			"region": "Oromia",
-			"zone": "West Hararghe",
-			"woreda": "Chiro",
-			"kebele": "01",
+			"administrative_area": _ensure_test_admin_area(),
 			"status": "Completed",
 		}
 	).insert(ignore_permissions=True)
@@ -156,11 +170,11 @@ class TestA2CLead(unittest.TestCase):
 			duplicate.insert()
 
 	def test_3_processed_lead_allows_new_lead_same_phone(self):
-		"""A new lead for the same phone is allowed when the prior lead is Processed."""
+		"""A new lead for the same phone is allowed when the prior lead is closed (Loan Disbursed)."""
 		lead = frappe.new_doc("A2C Lead")
 		lead.phone_number = self.TEST_PHONE
 		lead.lead_source = "Missed Call"
-		lead.status = "Processed"
+		lead.status = "Loan Disbursed"
 		lead.insert()
 
 		new_lead = frappe.new_doc("A2C Lead")
@@ -171,9 +185,9 @@ class TestA2CLead(unittest.TestCase):
 
 		self.assertTrue(new_lead.name.startswith(("LD-", "LEAD-")))
 
-		# Verify that updating/saving the Processed lead raises ValidationError
+		# Verify that updating/saving the closed lead raises ValidationError / DuplicateEntryError
 		lead.email = "updated_processed_email@example.com"
-		with self.assertRaises(frappe.ValidationError):
+		with self.assertRaises((frappe.ValidationError, frappe.DuplicateEntryError)):
 			lead.save()
 
 	# ------------------------------------------------------------------
@@ -184,8 +198,8 @@ class TestA2CLead(unittest.TestCase):
 		"""A first-time inbound call should create a new Open lead."""
 		response = lead_inbound(
 			phone_number=self.TEST_PHONE,
-			lead_source="Missed Call",
-			external_ref_id="TELCO-001",
+			source="Missed Call",
+			external_id="TELCO-001",
 			timestamp="2026-05-19T10:00:00Z",
 		)
 
@@ -201,16 +215,16 @@ class TestA2CLead(unittest.TestCase):
 		"""A second call for the same active phone must update, not duplicate."""
 		r1 = lead_inbound(
 			phone_number=self.TEST_PHONE,
-			lead_source="Missed Call",
-			external_ref_id="TELCO-001",
+			source="Missed Call",
+			external_id="TELCO-001",
 			timestamp="2026-05-19T10:00:00Z",
 		)
 		lead_id = r1["data"]["lead_id"]
 
 		r2 = lead_inbound(
 			phone_number=self.TEST_PHONE,
-			lead_source="IVR",
-			external_ref_id="TELCO-002",
+			source="IVR",
+			external_id="TELCO-002",
 			timestamp="2026-05-19T10:05:00Z",
 		)
 
@@ -231,14 +245,14 @@ class TestA2CLead(unittest.TestCase):
 		self.assertEqual(res["code"], "VALIDATION_ERROR")
 
 	def test_6b_webhook_accepts_separate_country_code(self):
-		"""Webhook should combine local phone_number with numeric or ISO country_code into E.164."""
-		r1 = lead_inbound(phone_number="0911000001", country_code="+251", external_ref_id="TELCO-CC-1")
+		"""Webhook should combine local phone_number with a numeric country_code into E.164."""
+		r1 = lead_inbound(phone_number="0911000001", country_code="+251", external_id="TELCO-CC-1")
 		self.assertEqual(r1["status"], "success")
 		self.assertEqual(
 			frappe.db.get_value("A2C Lead", r1["data"]["lead_id"], "phone_number"), self.TEST_PHONE
 		)
 
-		r2 = lead_inbound(phone_number="911000002", country_code="ET", external_ref_id="TELCO-CC-2")
+		r2 = lead_inbound(phone_number="911000002", country_code="251", external_id="TELCO-CC-2")
 		self.assertEqual(r2["status"], "success")
 		self.assertEqual(
 			frappe.db.get_value("A2C Lead", r2["data"]["lead_id"], "phone_number"), self.TEST_PHONE_2
@@ -252,7 +266,7 @@ class TestA2CLead(unittest.TestCase):
 
 	def test_6d_webhook_accepts_phone_without_country_code(self):
 		"""Webhook must accept phone_number without country_code and skip E.164 validation."""
-		res = lead_inbound(phone_number="0911000003", external_ref_id="TELCO-NO-CC")
+		res = lead_inbound(phone_number="0911000003", external_id="TELCO-NO-CC")
 		self.assertEqual(res["status"], "success")
 		lead_id = res["data"]["lead_id"]
 		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "phone_number"), "0911000003")
@@ -315,19 +329,19 @@ class TestLeadListAPI(unittest.TestCase):
 				"phone_number": "+251922000003",
 				"external_id": "TEL-LIST-003",
 				"lead_source": "SMS",
-				"status": "Granted",
+				"status": "Loan Approved",
 			},
 			{
 				"phone_number": "+251922000004",
 				"external_id": "",
 				"lead_source": "Agent Entry",
-				"status": "Processed",
+				"status": "Loan Disbursed",
 			},
 			{
 				"phone_number": "+251922000005",
 				"external_id": "TEL-LIST-005",
 				"lead_source": "Missed Call",
-				"status": "Processed",
+				"status": "Loan Disbursed",
 			},
 		]
 		for data in lead_data:
@@ -412,10 +426,10 @@ class TestLeadListAPI(unittest.TestCase):
 		"""Verifies applying status and lead_source filters works."""
 		from oan_a2c.api.v1.leads import get_leads
 
-		# Filter by Granted status (new status)
-		res_status = get_leads(status="Granted", search_query="+251922000")
+		# Filter by Loan Approved status
+		res_status = get_leads(status="Loan Approved", search_query="+251922000")
 		self.assertEqual(res_status["pagination"]["total"], 1)
-		self.assertEqual(res_status["data"][0]["status"], "Granted")
+		self.assertEqual(res_status["data"][0]["status"], "Loan Approved")
 
 		# Filter by Lead Source
 		res_source = get_leads(lead_source="Missed Call", search_query="+251922000")
@@ -536,9 +550,9 @@ class TestLeadListAPI(unittest.TestCase):
 		by_status = res["data"]["by_status"]
 		self.assertEqual(by_status["Active"], 1)
 		self.assertEqual(by_status["Verified"], 1)
-		self.assertEqual(by_status["Granted"], 1)
+		self.assertEqual(by_status["Loan Approved"], 1)
 		self.assertEqual(by_status["Rejected"], 0)
-		self.assertEqual(by_status["Processed"], 2)
+		self.assertEqual(by_status["Loan Disbursed"], 2)
 
 	def test_get_lead_metadata(self):
 		"""Verifies get_lead_metadata dynamically parses Select field options."""
@@ -573,6 +587,79 @@ class TestLeadListAPI(unittest.TestCase):
 		)
 		self.assertIsNotNone(found_comment)
 		self.assertEqual(found_comment["event_description"], "Test comment from field officer.")
+
+	def test_get_lead_loan_application_audit(self):
+		"""Verifies loan application audit events for a lead are returned in get_lead_timeline."""
+		from oan_a2c.api.v1.leads import get_lead_timeline
+
+		target_lead = self.leads[0]
+
+		# Empty when lead has no linked loan applications
+		empty_res = get_lead_timeline(lead_id=target_lead)
+		self.assertEqual(empty_res["status"], "success")
+		self.assertEqual(empty_res["data"]["loan_application_audit"], [])
+
+		bank_row = frappe.db.get_value(
+			"A2C Participating Bank", {}, ["name", "bank_code", "bank_name"], as_dict=True
+		)
+		if bank_row:
+			bank_name_id = bank_row["name"]
+			expected_code = bank_row.get("bank_code") or bank_name_id
+			expected_name = bank_row.get("bank_name") or bank_name_id
+		else:
+			bank = frappe.get_doc(
+				{
+					"doctype": "A2C Participating Bank",
+					"bank_name": "Audit Test Bank",
+					"bank_code": "ATB",
+					"entity_type": "Commercial Bank",
+					"registered_email": "audit_bank_lead@test.com",
+					"registered_phone": "+251911000099",
+					"registered_region": "Oromia",
+					"registered_country": "Ethiopia",
+					"status": "Active",
+				}
+			)
+			bank.flags.ignore_links = True
+			bank.db_insert()
+			bank_name_id = bank.name
+			expected_code = "ATB"
+			expected_name = "Audit Test Bank"
+
+		app = frappe.get_doc(
+			{
+				"doctype": "A2C Loan Application",
+				"lead_id": target_lead,
+				"bank": bank_name_id,
+				"first_name": "Abebe",
+				"last_name": "Kebede",
+				"phone_number": "+251911000001",
+				"requested_amount": 10000,
+				"loan_amount": 10000,
+				"status": "Submitted",
+			}
+		).insert(ignore_permissions=True)
+
+		ev = frappe.get_doc(
+			{
+				"doctype": "A2C Loan Application Audit Event",
+				"loan_application": app.name,
+				"bank": bank_name_id,
+				"event_type": "Status Changed",
+				"event_title": "Status Updated",
+				"event_description": "Changed to Loan Approved (Approved)\nReason: Good credit",
+			}
+		).insert(ignore_permissions=True)
+
+		res = get_lead_timeline(lead_id=target_lead)
+		self.assertEqual(res["status"], "success")
+		self.assertEqual(res["data"]["lead_id"], target_lead)
+		events = res["data"]["loan_application_audit"]
+		self.assertEqual(len(events), 1)
+		self.assertEqual(events[0]["name"], ev.name)
+		self.assertEqual(events[0]["bank_code"], expected_code)
+		self.assertEqual(events[0]["bank_name"], expected_name)
+		self.assertEqual(events[0]["status_label"], "Loan Approved")
 
 	def test_get_lead_call_logs(self):
 		"""Verifies that call notes are correctly retrieved and parsed into structured call logs."""
@@ -736,14 +823,12 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		"""Verifies that schedule_visit successfully creates a visit schedule, promotes lead status, and logs timeline."""
 		from oan_a2c.api.v1.leads import schedule_visit
 
+		area = _ensure_test_admin_area()
 		res = schedule_visit(
 			lead_id=self.lead_id,
 			visit_date="2026-06-10",
 			visit_time="14:30:00",
-			region="Oromia",
-			zone="East Shewa",
-			woreda="Ada'ama",
-			kebele="Kebele 02",
+			administrative_area=area,
 			meeting_location="Cooperative Office",
 			notes="Bring farm certificates",
 		)
@@ -757,10 +842,7 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		schedule = frappe.get_doc("A2C Visit Schedule", schedule_id)
 		self.assertEqual(schedule.lead, self.lead_id)
 		self.assertEqual(str(schedule.visit_date), "2026-06-10")
-		self.assertEqual(schedule.region, "Oromia")
-		self.assertEqual(schedule.zone, "East Shewa")
-		self.assertEqual(schedule.woreda, "Ada'ama")
-		self.assertEqual(schedule.kebele, "Kebele 02")
+		self.assertEqual(schedule.administrative_area, area)
 		self.assertEqual(schedule.status, "Scheduled")
 
 		# Verify Lead status remains Active after scheduling (since the visit is only Scheduled, not Completed yet)
@@ -776,16 +858,9 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		lead_status = frappe.db.get_value("A2C Lead", self.lead_id, "status")
 		self.assertEqual(lead_status, "Active")
 
-		# Manually promote Lead status to Verified (simulating manual UI action).
-		# Verification requires credit info + an approved consent to be in place.
-		from oan_a2c.api.v1.leads import update_lead_status
-
-		self._verifiable_cleanup = _make_lead_verifiable(self.lead_id)
-		update_lead_status(lead_id=self.lead_id, status="Verified")
-
-		# Verify Lead status is now Verified
+		# Manually promoting Lead status to Verified is no longer allowed (automatic on consent+data).
 		lead_status = frappe.db.get_value("A2C Lead", self.lead_id, "status")
-		self.assertEqual(lead_status, "Verified")
+		self.assertEqual(lead_status, "Active")
 
 		# Verify system timeline comment is created
 		comments = frappe.get_all(
@@ -798,23 +873,18 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		from oan_a2c.api.v1.leads import get_visit_schedules, schedule_visit
 
 		# Create two schedules
+		area = _ensure_test_admin_area()
 		schedule_visit(
 			lead_id=self.lead_id,
 			visit_date="2026-06-10",
 			visit_time="10:00:00",
-			region="Oromia",
-			zone="East Shewa",
-			woreda="Ada'ama",
-			kebele="01",
+			administrative_area=area,
 		)
 		schedule_visit(
 			lead_id=self.lead_id,
 			visit_date="2026-06-11",
 			visit_time="15:00:00",
-			region="Oromia",
-			zone="East Shewa",
-			woreda="Ada'ama",
-			kebele="02",
+			administrative_area=area,
 		)
 
 		# Fetch all schedules
@@ -837,10 +907,7 @@ class TestVisitScheduleAPI(unittest.TestCase):
 			lead_id=self.lead_id,
 			visit_date="2026-06-10",
 			visit_time="10:00:00",
-			region="Oromia",
-			zone="East Shewa",
-			woreda="Ada'ama",
-			kebele="01",
+			administrative_area=_ensure_test_admin_area(),
 		)
 		schedule_id = res["data"]["schedule_id"]
 
@@ -866,10 +933,7 @@ class TestVisitScheduleAPI(unittest.TestCase):
 			lead_id=self.lead_id,
 			visit_date="2026-06-10",
 			visit_time="10:00:00",
-			region="Oromia",
-			zone="East Shewa",
-			woreda="Ada'ama",
-			kebele="01",
+			administrative_area=_ensure_test_admin_area(),
 		)
 		schedule_id_2 = res2["data"]["schedule_id"]
 
@@ -929,55 +993,39 @@ class TestLeadStatusUpdateAPI(unittest.TestCase):
 		frappe.db.commit()
 
 	def test_verify_requires_completed_visit(self):
-		"""A Scheduled (not yet Completed) visit must not satisfy the verification prerequisite."""
+		"""Manual Verified transition is rejected because verification is automatic."""
 		from oan_a2c.api.v1.leads import update_lead_status
 
-		# setUp resets status only; earlier tests can leave workflow_state at Processed/Rejected.
 		frappe.db.set_value("A2C Lead", self.lead_id, {"status": "Active", "workflow_state": "Active"})
-		self._verifiable_cleanup = _make_lead_verifiable(self.lead_id)
-		visit_name = next(
-			name for doctype, name in self._verifiable_cleanup if doctype == "A2C Visit Schedule"
-		)
-		frappe.db.set_value("A2C Visit Schedule", visit_name, "status", "Scheduled")
-
 		res = update_lead_status(lead_id=self.lead_id, status="Verified")
 		self.assertEqual(res["status"], "error")
 		self.assertEqual(res["code"], "VALIDATION_ERROR")
-		self.assertIn("completed visit", res["message"])
 		self.assertEqual(frappe.db.get_value("A2C Lead", self.lead_id, "status"), "Active")
 
-		frappe.db.set_value("A2C Visit Schedule", visit_name, "status", "Completed")
-		update_lead_status(lead_id=self.lead_id, status="Verified")
-		self.assertEqual(frappe.db.get_value("A2C Lead", self.lead_id, "status"), "Verified")
-
 	def test_1_update_status_success(self):
-		"""Verifies that update_lead_status successfully updates status and records the reason as a timeline comment."""
+		"""Verifies that update_lead_status successfully rejects a lead and records the reason as a timeline comment."""
 		from oan_a2c.api.v1.leads import update_lead_status
-
-		# A lead can only move Active -> Verified once credit info + an approved
-		# consent exist (enforced by the workflow gate).
-		self._verifiable_cleanup = _make_lead_verifiable(self.lead_id)
 
 		res = update_lead_status(
 			lead_id=self.lead_id,
-			status="Verified",
-			reason="Conducted discovery call and verified information.",
+			status="Rejected",
+			reason="Conducted discovery call and rejected lead.",
 		)
 
 		self.assertEqual(res["status"], "success")
-		self.assertEqual(res["data"]["new_status"], "Verified")
+		self.assertEqual(res["data"]["new_status"], "Rejected")
 
 		# Check DB
 		current_status = frappe.db.get_value("A2C Lead", self.lead_id, "status")
-		self.assertEqual(current_status, "Verified")
+		self.assertEqual(current_status, "Rejected")
 
 		# Check timeline comment
 		comments = frappe.get_all(
 			"A2C Lead Audit Event", filters={"lead": self.lead_id}, fields=["event_description"]
 		)
 		self.assertEqual(len(comments), 1)
-		self.assertIn("Changed to Verified", comments[0]["event_description"])
-		self.assertIn("Conducted discovery call and verified information.", comments[0]["event_description"])
+		self.assertIn("Changed to Rejected", comments[0]["event_description"])
+		self.assertIn("Conducted discovery call and rejected lead.", comments[0]["event_description"])
 		self.assertIn("Administrator", comments[0]["event_description"])
 
 	def test_2_invalid_status_name_throws(self):
@@ -992,34 +1040,33 @@ class TestLeadStatusUpdateAPI(unittest.TestCase):
 		"""Verifies update_lead_status blocks modifications when a lead is in a locked/terminal state."""
 		from oan_a2c.api.v1.leads import update_lead_status
 
-		# 1. Walk the workflow to the terminal Processed state: Active -> Verified
-		#    (requires prerequisites) -> Processed.
-		self._verifiable_cleanup = _make_lead_verifiable(self.lead_id)
-		update_lead_status(lead_id=self.lead_id, status="Verified", reason="Verified before processing.")
-		update_lead_status(
-			lead_id=self.lead_id, status="Processed", reason="Processing lead to loan application."
+		frappe.db.set_value(
+			"A2C Lead",
+			self.lead_id,
+			{"status": "Loan Disbursed", "workflow_state": "Loan Disbursed"},
 		)
-		self.assertEqual(frappe.db.get_value("A2C Lead", self.lead_id, "status"), "Processed")
+		self.assertEqual(frappe.db.get_value("A2C Lead", self.lead_id, "status"), "Loan Disbursed")
 
-		# 2. Attempting to change status again must raise a ValidationError
-		res = update_lead_status(lead_id=self.lead_id, status="Active", reason="Try to make it active again")
+		# Attempting to change status again must fail validation
+		res = update_lead_status(
+			lead_id=self.lead_id, status="Rejected", reason="Try to reject a disbursed lead"
+		)
 		self.assertEqual(res["status"], "error")
 		self.assertEqual(res["code"], "VALIDATION_ERROR")
 
 	def test_4_rejected_lead_status_locked(self):
-		"""Verifies that once lead status is set to Rejected, saving any further status update throws ValidationError."""
-		# Reset lead status to Active, save it, then set to Rejected
-		frappe.db.set_value("A2C Lead", self.lead_id, "status", "Active")
+		"""Verifies that once lead status is set to Rejected, update_lead_status rejects further changes."""
+		from oan_a2c.api.v1.leads import update_lead_status
+
+		frappe.db.set_value("A2C Lead", self.lead_id, {"status": "Active", "workflow_state": "Active"})
 		frappe.db.commit()
 
-		lead = frappe.get_doc("A2C Lead", self.lead_id)
-		lead.status = "Rejected"
-		lead.save()
+		res = update_lead_status(lead_id=self.lead_id, status="Rejected", reason="Closing lead.")
+		self.assertEqual(res["status"], "success")
 
-		# Try to change status to Active and save, should raise ValidationError
-		lead = frappe.get_doc("A2C Lead", self.lead_id)
-		lead.status = "Active"
-		self.assertRaises(frappe.ValidationError, lead.save)
+		res_retry = update_lead_status(lead_id=self.lead_id, status="Verified", reason="Reopen rejected.")
+		self.assertEqual(res_retry["status"], "error")
+		self.assertEqual(res_retry["code"], "VALIDATION_ERROR")
 
 
 class TestLeadAssignmentAPI(unittest.TestCase):
@@ -1242,9 +1289,8 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 	def test_lead_status_reason_sanitization(self):
 		from oan_a2c.api.v1.leads import update_lead_status
 
-		self._verifiable_cleanup = _make_lead_verifiable(self.lead_id)
 		payload = "<iframe src='javascript:alert(1)'></iframe>Reason text"
-		res = update_lead_status(lead_id=self.lead_id, status="Verified", reason=payload)
+		res = update_lead_status(lead_id=self.lead_id, status="Rejected", reason=payload)
 		self.assertEqual(res["status"], "success")
 
 		# Check DB timeline comment
@@ -1281,14 +1327,13 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 		from oan_a2c.api.v1.leads import schedule_visit
 
 		payload = "<a href='javascript:alert(1)'>Click me</a>Visit Notes"
+		# The class shares one lead, which the status reason test leaves Rejected.
+		frappe.db.set_value("A2C Lead", self.lead_id, "status", "Active", update_modified=False)
 		res = schedule_visit(
 			lead_id=self.lead_id,
 			visit_date="2026-06-20",
 			visit_time="11:00:00",
-			region="Oromia",
-			zone="East Shewa",
-			woreda="Ada'ama",
-			kebele="01",
+			administrative_area=_ensure_test_admin_area(),
 			notes=payload,
 		)
 		self.assertEqual(res["status"], "success")
@@ -1311,7 +1356,7 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 			frappe.delete_doc("A2C Lead", name, ignore_permissions=True, force=True)
 
 		res = lead_inbound(
-			phone_number=test_phone, lead_source="Missed Call", external_ref_id=xss_ref, timestamp=xss_time
+			phone_number=test_phone, source="Missed Call", external_id=xss_ref, timestamp=xss_time
 		)
 		self.assertEqual(res["status"], "success")
 		lead_id = res["data"]["lead_id"]
@@ -1397,56 +1442,46 @@ class TestLeadAssignmentPermissions(unittest.TestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 
-	def test_agent_can_claim_unassigned_lead_once_only(self):
+	def test_agent_cannot_assign_or_reassign_lead(self):
 		from oan_a2c.api.v1.leads import assign_lead
 
 		lead_id = self._make_lead("+251977110001")
 		frappe.set_user(self.self_agent)
 
-		# Cannot assign an unassigned lead to someone else.
+		# Cannot assign an unassigned lead to someone else or themselves.
 		res_other = assign_lead(lead_id=lead_id, assigned_to=self.other_agent)
 		self.assertEqual(res_other["status"], "error")
 		self.assertEqual(res_other["code"], "PERMISSION_DENIED")
 
-		# Can assign an unassigned lead to themselves.
 		res_self = assign_lead(lead_id=lead_id, assigned_to=self.self_agent)
-		self.assertEqual(res_self["status"], "success")
-		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "assigned_to"), self.self_agent)
+		self.assertEqual(res_self["status"], "error")
+		self.assertEqual(res_self["code"], "PERMISSION_DENIED")
+		self.assertIsNone(frappe.db.get_value("A2C Lead", lead_id, "assigned_to"))
 
-		# Once assigned, cannot reassign to someone else.
+		# Even on their own assigned lead, an agent cannot reassign it.
+		frappe.set_user(self.admin_user)
+		assign_lead(lead_id=lead_id, assigned_to=self.self_agent)
+		frappe.set_user(self.self_agent)
 		res_reassign = assign_lead(lead_id=lead_id, assigned_to=self.other_agent)
 		self.assertEqual(res_reassign["status"], "error")
 		self.assertEqual(res_reassign["code"], "PERMISSION_DENIED")
 
-	def test_agent_cannot_insert_lead_assigned_to_another_agent(self):
+	def test_agent_cannot_insert_a_lead(self):
 		frappe.set_user(self.self_agent)
-		doc = frappe.get_doc(
-			{
-				"doctype": "A2C Lead",
-				"first_name": "Perm",
-				"last_name": "Insert",
-				"phone_number": "+251977110004",
-				"lead_source": "Missed Call",
-				"status": "Active",
-				"assigned_to": self.other_agent,
-			}
-		)
-		with self.assertRaises(frappe.PermissionError):
-			doc.insert()
-
-		# Inserting unassigned or self-assigned is allowed.
-		doc_self = frappe.get_doc(
-			{
-				"doctype": "A2C Lead",
-				"first_name": "Perm",
-				"last_name": "SelfInsert",
-				"phone_number": "+251977110005",
-				"lead_source": "Missed Call",
-				"status": "Active",
-				"assigned_to": self.self_agent,
-			}
-		).insert()
-		self.assertEqual(doc_self.assigned_to, self.self_agent)
+		for assignee in (self.other_agent, self.self_agent, None):
+			doc = frappe.get_doc(
+				{
+					"doctype": "A2C Lead",
+					"first_name": "Perm",
+					"last_name": "Insert",
+					"phone_number": "+251977110004",
+					"lead_source": "Missed Call",
+					"status": "Active",
+					"assigned_to": assignee,
+				}
+			)
+			with self.assertRaises(frappe.PermissionError):
+				doc.insert()
 
 	def test_agent_cannot_edit_another_agents_lead_but_can_edit_own(self):
 		lead_id = self._make_lead("+251977110002", assigned_to=self.other_agent)
@@ -1456,10 +1491,8 @@ class TestLeadAssignmentPermissions(unittest.TestCase):
 		self.assertFalse(frappe.has_permission("A2C Lead", "write", doc=doc))
 
 		frappe.set_user(self.other_agent)
-		self.assertTrue(frappe.has_permission("A2C Lead", "write", doc=doc))
-		doc.first_name = "Updated"
-		doc.save()
-		self.assertEqual(frappe.db.get_value("A2C Lead", lead_id, "first_name"), "Updated")
+		self.assertTrue(frappe.has_permission("A2C Lead", "read", doc=doc))
+		self.assertFalse(frappe.has_permission("A2C Lead", "write", doc=doc))
 
 	def test_admin_can_assign_edit_and_reassign_any_lead(self):
 		from oan_a2c.api.v1.leads import assign_lead
@@ -1490,4 +1523,4 @@ class TestLeadAssignmentPermissions(unittest.TestCase):
 		frappe.set_user(self.self_agent)
 		agent_res = get_assignable_users(page_length=100)
 		self.assertEqual(agent_res["status"], "success")
-		self.assertEqual([u["email"] for u in agent_res["data"]], [self.self_agent])
+		self.assertEqual(agent_res["data"], [])

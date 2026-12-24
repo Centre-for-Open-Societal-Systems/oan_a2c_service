@@ -1,0 +1,254 @@
+"""The A2C Lead Workflow: the lead's states and the moves between them, as data.
+
+People take two kinds of action on a lead, and only the helpdesks and platform admins may:
+assigning it (once verified, to a bank's agent or to a Development Agent) and rejecting it. Every other
+move is the system's, made as it follows consent (Verify) and the loan application
+(the "Loan <state>" statuses); those are allowed to System Manager and made through
+set_lead_status, which acts as Administrator.
+
+The loan statuses are one per A2C Loan Application Workflow state after the draft, so the
+workflow is rebuilt whenever the loan workflow is saved (`on_workflow_update`, a
+doc_events hook) and a state added to the loan shows up on the lead. Change the funnel
+moves here, then run `install_lead_workflow` (the migration does).
+"""
+
+import frappe
+from frappe import _
+
+from oan_a2c.a2c_marketplace.lead_status import (
+	ACTIVE,
+	ASSIGNED_BANK_AGENT,
+	ASSIGNED_DEVELOPMENT_AGENT,
+	ASSIGNED_STATUSES,
+	REJECTED,
+	VERIFIED,
+	VERIFIED_STATUSES,
+	lead_status_for_loan,
+	lead_statuses,
+	loan_statuses,
+)
+from oan_a2c.a2c_marketplace.loan_workflow import DOCTYPE as LOAN_DOCTYPE
+from oan_a2c.a2c_marketplace.loan_workflow import move_action, pipeline_states, terminal_states
+from oan_a2c.api.utils import apply_status_transition
+from oan_a2c.oan_messaging.bell import notify_bell
+
+WORKFLOW_NAME = "A2C Lead Workflow"
+SYSTEM_ROLE = "System Manager"
+# Who may assign or reject a lead: whoever holds write on it.
+HELPDESK_ROLES = ("A2C Bank Helpdesk", "A2C ATI Helpdesk", "A2C Administrator", SYSTEM_ROLE)
+
+FUNNEL_STYLES = {
+	ACTIVE: "Primary",
+	ASSIGNED_BANK_AGENT: "Info",
+	ASSIGNED_DEVELOPMENT_AGENT: "Info",
+	VERIFIED: "Info",
+	REJECTED: "Danger",
+}
+
+# (from states, action, to state, roles allowed to take it)
+_FUNNEL_MOVES = (
+	(
+		(VERIFIED, ASSIGNED_DEVELOPMENT_AGENT),
+		"Assign to Bank Agent",
+		ASSIGNED_BANK_AGENT,
+		HELPDESK_ROLES,
+	),
+	(
+		(VERIFIED, ASSIGNED_BANK_AGENT),
+		"Assign to Development Agent",
+		ASSIGNED_DEVELOPMENT_AGENT,
+		HELPDESK_ROLES,
+	),
+	(ASSIGNED_STATUSES, "Unassign", VERIFIED, HELPDESK_ROLES),
+	((ACTIVE, *VERIFIED_STATUSES), "Reject", REJECTED, HELPDESK_ROLES),
+	((ACTIVE,), "Verify", VERIFIED, (SYSTEM_ROLE,)),
+)
+
+
+def _moves() -> list[tuple]:
+	"""The funnel moves, then one per loan status: from a verified lead, or from a loan
+	status the loan can still move on from, to every other loan status."""
+	terminal = {lead_status_for_loan(state) for state in terminal_states()}
+	loan = [lead_status_for_loan(state) for state in pipeline_states()]
+	moves = list(_FUNNEL_MOVES)
+	for to_state in loan:
+		sources = (*VERIFIED_STATUSES, *(s for s in loan if s != to_state and s not in terminal))
+		moves.append((sources, move_action(to_state), to_state, (SYSTEM_ROLE,)))
+	return moves
+
+
+def install_lead_workflow() -> None:
+	"""Create or replace the A2C Lead Workflow, with the states and actions it names."""
+	loan_styles = {
+		lead_status_for_loan(state): frappe.db.get_value("Workflow State", state, "style") or "Primary"
+		for state in pipeline_states()
+	}
+	for state in lead_statuses():
+		if not frappe.db.exists("Workflow State", state):
+			frappe.get_doc(
+				{
+					"doctype": "Workflow State",
+					"workflow_state_name": state,
+					"style": FUNNEL_STYLES.get(state) or loan_styles[state],
+				}
+			).insert(ignore_permissions=True)
+
+	moves = _moves()
+	for action in dict.fromkeys(action for _states, action, _to, _roles in moves):
+		if not frappe.db.exists("Workflow Action Master", action):
+			frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": action}).insert(
+				ignore_permissions=True
+			)
+
+	if frappe.db.exists("Workflow", WORKFLOW_NAME):
+		frappe.delete_doc("Workflow", WORKFLOW_NAME, ignore_permissions=True, force=True)
+
+	workflow = frappe.new_doc("Workflow")
+	workflow.workflow_name = WORKFLOW_NAME
+	workflow.document_type = "A2C Lead"
+	workflow.is_active = 1
+	workflow.workflow_state_field = "workflow_state"
+	workflow.send_email_alert = 0
+	# Nobody edits a lead by hand, only the platform.
+	for state in lead_statuses():
+		workflow.append("states", {"state": state, "doc_status": "0", "allow_edit": "A2C Administrator"})
+	for states, action, to_state, roles in moves:
+		for state in states:
+			for role in roles:
+				workflow.append(
+					"transitions", {"state": state, "action": action, "next_state": to_state, "allowed": role}
+				)
+	workflow.insert(ignore_permissions=True)
+
+
+def on_workflow_update(doc, method=None) -> None:
+	"""Rebuild the lead workflow when the loan workflow changes, so the lead keeps one
+	"Loan <state>" status per loan state."""
+	if doc.document_type != LOAN_DOCTYPE or not doc.is_active:
+		return
+	# The loan workflow's definition is cached by its modified time, which this save moved.
+	install_lead_workflow()
+
+
+def log_lead_status_change(lead_id, status, reason=None):
+	"""Add the "Changed to <status>" event to a lead's timeline."""
+	from oan_a2c.api.auth import user_display_email
+
+	description = _("Changed to {0}").format(status)
+	if reason:
+		description += f"\nReason: {reason}"
+	actor_label = user_display_email(frappe.session.user)
+	if actor_label:
+		description += f"\nUpdated by: {actor_label}"
+
+	audit_event = frappe.new_doc("A2C Lead Audit Event")
+	audit_event.lead = lead_id
+	audit_event.event_type = "Status Changed"
+	audit_event.event_title = "Status Updated"
+	audit_event.event_description = description
+	audit_event.insert(ignore_permissions=True)
+
+
+def set_lead_status(lead_id, status, reason=None):
+	"""Move a lead to `status` as the system, through the A2C Lead Workflow, and log it.
+
+	The system's moves (Verify and the loan statuses) are allowed to System Manager, which
+	the person behind the request rarely holds, so the move runs as Administrator. A move
+	the workflow has no transition for raises. No-op if the lead is already there.
+	"""
+	lead = frappe.get_doc("A2C Lead", lead_id)
+	if (lead.get("workflow_state") or lead.status) == status:
+		return False
+
+	actor = frappe.session.user
+	form_dict = frappe.local.form_dict
+	frappe.set_user("Administrator")  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
+	try:
+		apply_status_transition(lead, status)
+	finally:
+		frappe.set_user(actor)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
+		frappe.local.form_dict = form_dict
+
+	log_lead_status_change(lead_id, status, reason)
+	return True
+
+
+def verify_lead_on_consent(lead_id):
+	"""Verify a lead whose consent is approved and whose farmer data is fetched.
+
+	Called when the data is fetched. A lead already verified, rejected or on a loan stays
+	where it is. A lead that already has an agent (one they created, or a helpdesk gave it
+	before verification) goes on to the assigned status for that agent.
+	"""
+	from oan_a2c.a2c_marketplace.permissions import assigned_status_for
+
+	status, assigned_to = frappe.db.get_value("A2C Lead", lead_id, ["status", "assigned_to"])
+	if status != ACTIVE:
+		return
+	set_lead_status(lead_id, VERIFIED, reason=_("consent approved and farmer data fetched"))
+	if assigned_to:
+		set_lead_status(
+			lead_id, assigned_status_for(assigned_to), reason=_("assigned to {0}").format(assigned_to)
+		)
+
+
+def sync_lead_with_loan(loan_doc, method=None):
+	"""Move the lead behind a loan to "Loan <the loan's workflow state>".
+
+	A doc_events hook on A2C Loan Application's on_update (hooks.py), so the lead follows
+	the loan however the loan is saved.
+
+	The bank or Development Agent decides on the loan, so the lead follows it instead of
+	taking a second call. The lead has one loan status per loan workflow state after the
+	draft (lead_workflow.py), so a state added to the loan workflow is followed too. A lead
+	that is not verified or already on a loan (rejected by a helpdesk, say) is left alone,
+	and so is one on a loan status that no longer moves (a decided loan).
+
+	Best-effort: a missing record or a failed write is logged and never fails the loan
+	decision itself.
+	"""
+	lead_id = loan_doc.get("lead_id")
+	if not lead_id:
+		return
+
+	if loan_doc.workflow_state not in pipeline_states():
+		return
+	target = lead_status_for_loan(loan_doc.workflow_state)
+	if frappe.db.get_value("A2C Lead", lead_id, "status") not in (*VERIFIED_STATUSES, *loan_statuses()):
+		return
+
+	frappe.db.savepoint("lead_sync")
+	try:
+		set_lead_status(
+			lead_id,
+			target,
+			reason=_("loan application {0} is {1}").format(
+				loan_doc.name, loan_doc.stage_label or loan_doc.workflow_state
+			),
+		)
+	except Exception:
+		frappe.db.rollback(save_point="lead_sync")
+		frappe.log_error(
+			title=f"Lead sync failed | {lead_id}",
+			message=f"Loan {loan_doc.name} is {loan_doc.workflow_state}; lead {lead_id} stayed put.\n"
+			+ frappe.get_traceback(),
+		)
+
+
+def notify_lead_event(lead_id, event, notification_type="Alert", **fields):
+	"""Ring the bell of the lead's assigned agent for a lead-related webhook event.
+
+	The wording is the bell Notification for `event` (see `oan_messaging/bell.py`). An
+	unassigned lead has no one to tell, so it is a no-op. Best-effort, never raises, so an
+	inbound webhook is not failed just because a notification could not be created.
+	"""
+	try:
+		if not lead_id:
+			return
+		for_user = frappe.db.get_value("A2C Lead", lead_id, "assigned_to")
+		if not for_user:
+			return
+		notify_bell(event, [for_user], frappe.get_doc("A2C Lead", lead_id), fields, notification_type)
+	except Exception:
+		# Notifications are non-critical; log and move on.
+		frappe.logger().warning(f"Could not create Notification Log for lead {lead_id}")

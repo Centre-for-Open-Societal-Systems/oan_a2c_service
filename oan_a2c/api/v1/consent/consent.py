@@ -1,6 +1,5 @@
 import base64
 import binascii
-import json
 import re
 from datetime import timedelta
 from typing import Literal
@@ -26,8 +25,10 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	is_same_fayda_id,
 	refuse_not_own_fayda_id,
 )
+from oan_a2c.a2c_marketplace.lead_status import terminal_lead_statuses
+from oan_a2c.a2c_marketplace.lead_workflow import verify_lead_on_consent
+from oan_a2c.a2c_marketplace.permissions import assert_can_work_lead
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
-from oan_a2c.openagrinet_access_to_credit.doctype.a2c_lead.a2c_lead import A2CLead
 
 from .bene360 import extract_profile_fields
 from .openg2p_client import OpenG2PClient
@@ -251,7 +252,12 @@ def _lookup_own_record(fayda_id) -> dict:
 
 
 # 1 ───────────────────────────────────────────────────────────────────────────
-@route("/v1/consent/farmers", methods=("GET",), summary="Look up farmer by Fayda ID")
+@route(
+	"/v1/consent/farmers",
+	methods=("GET",),
+	summary="Look up farmer by Fayda ID",
+	tier="bank-partner-standard",
+)
 @validate_request(SearchFarmerSchema)
 @handle_api_errors
 @api_doc(
@@ -267,6 +273,7 @@ def search_farmer(**kwargs):
 
 	if lead_id:
 		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		assert_can_work_lead()
 		_refuse_rejected_lead(lead_id)
 	else:
 		# No lead means the self-service (B2C) entry point: the farmer is doing the
@@ -312,6 +319,7 @@ def search_farmer(**kwargs):
 	"/v1/consent/partners/me/allowed-field-ids",
 	methods=("GET",),
 	summary="List partner allowed data field IDs",
+	tier="bank-partner-standard",
 )
 @handle_api_errors
 @api_doc(summary="List partner allowed data field IDs", tags=["Consent Management"])
@@ -442,7 +450,12 @@ def _resolve_consent_options(
 
 
 # 3 ───────────────────────────────────────────────────────────────────────────
-@route("/v1/consent/otp", methods=("POST",), summary="Request OTP for farmer consent")
+@route(
+	"/v1/consent/otp",
+	methods=("POST",),
+	summary="Request OTP for farmer consent",
+	tier="bank-partner-standard",
+)
 @validate_request(RequestOTPSchema)
 @handle_api_errors
 @api_doc(summary="Request OTP for farmer consent", tags=["Consent Management"])
@@ -459,16 +472,18 @@ def request_otp(**kwargs):
 			frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
 		if lead_status == "Rejected":
 			frappe.throw(_(LEAD_REJECTED_MESSAGE), frappe.ValidationError)
-		# A2C-561: once the lead is verified its consent is settled; no new consent request.
-		if lead_status in A2CLead.VERIFIED_OR_LATER_STATUSES:
+		# Consent remains allowed until the lead is rejected or its loan application is
+		# Disbursed/Rejected (terminal states).
+		if lead_status in terminal_lead_statuses():
 			frappe.throw(
 				_("Cannot request new consent because the lead is already {0}.").format(_(lead_status)),
 				frappe.ValidationError,
 			)
-		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		assert_can_work_lead()
 		linked_profile = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
 		linked_fayda = (
-			frappe.db.get_value("A2C Farmer Profile", linked_profile, "id_number") if linked_profile else None
+			frappe.db.get_value("A2C Farmer Profile", linked_profile, "fayda_id") if linked_profile else None
 		)
 		if linked_fayda and not is_same_fayda_id(fayda_id, linked_fayda):
 			frappe.throw(
@@ -647,7 +662,12 @@ def request_otp(**kwargs):
 
 
 # 4 ───────────────────────────────────────────────────────────────────────────
-@route("/v1/consent/otp/verify", methods=("POST",), summary="Verify OTP and grant consent")
+@route(
+	"/v1/consent/otp/verify",
+	methods=("POST",),
+	summary="Verify OTP and grant consent",
+	tier="bank-partner-standard",
+)
 @validate_request(VerifyOTPSchema)
 @handle_api_errors
 @api_doc(summary="Verify OTP and grant consent", tags=["Consent Management"])
@@ -663,7 +683,8 @@ def verify_otp(**kwargs):
 	cr_doc = _lock_consent_request(consent_request, "Pending OTP")
 	lead_id = _lead_for_consent_request(cr_doc, lead_id)
 	if lead_id:
-		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		assert_can_work_lead()
 		_refuse_rejected_lead(lead_id)
 
 	consent = OpenG2PClient().verify_otp(cr_doc.otp_transaction_id, otp_code)
@@ -707,7 +728,9 @@ def verify_otp(**kwargs):
 
 
 # 4b ──────────────────────────────────────────────────────────────────────────
-@route("/v1/consent/otp/resend", methods=("POST",), summary="Resend consent OTP")
+@route(
+	"/v1/consent/otp/resend", methods=("POST",), summary="Resend consent OTP", tier="bank-partner-standard"
+)
 @validate_request(ResendOTPSchema)
 @handle_api_errors
 @api_doc(summary="Resend consent OTP", tags=["Consent Management"])
@@ -720,7 +743,8 @@ def resend_otp(**kwargs):
 	cr_doc = _lock_consent_request(consent_request, "Pending OTP")
 	lead_id = _lead_for_consent_request(cr_doc, kwargs.get("lead_id"))
 	if lead_id:
-		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		assert_can_work_lead()
 		_refuse_rejected_lead(lead_id)
 
 	cm_request = OpenG2PClient().resend_otp(cr_doc.otp_transaction_id)
@@ -775,7 +799,8 @@ def upload_evidence(**kwargs):
 	cr_doc = _lock_consent_request(consent_request, "Pending OTP")
 	lead_id = _lead_for_consent_request(cr_doc, kwargs.get("lead_id"))
 	if lead_id:
-		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		assert_can_work_lead()
 		_refuse_rejected_lead(lead_id)
 
 	file_content, content_type = _decode_evidence(kwargs["filename"], kwargs["content_base64"])
@@ -817,7 +842,8 @@ def submit_consent(**kwargs):
 	# and the live path are checked identically.
 	lead_id = _lead_for_consent_request(frappe.get_doc("A2C Consent Request", consent_request), lead_id)
 	if lead_id:
-		frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+		assert_can_work_lead()
 		# Also on the replay path: its response carries the farmer's name.
 		_refuse_rejected_lead(lead_id)
 
@@ -938,16 +964,20 @@ def submit_consent(**kwargs):
 			}
 			try:
 				lead = frappe.get_doc("A2C Lead", lead_id)
-				lead.consent_data = json.dumps(consent_payload, indent=2, ensure_ascii=False)
 				lead.first_name = farmer_preview["given_name"]
 				if farmer_preview["family_name"]:
 					lead.last_name = farmer_preview["family_name"]
 				if mobile and not lead.phone_number:
 					lead.phone_number = mobile
-				# ignore_permissions=False is required here for row-level permission enforcement.
-				lead.save(ignore_permissions=False)
+				# The agent reads the lead but holds no write on it, so the system saves it; the
+				# read check at the top of this endpoint is the access control.
+				lead.flags.ignore_permissions = True
+				lead.save()
 			except Exception as e:
 				frappe.logger().warning(f"Could not save farmer fields to lead {lead_id}: {e}")
+
+			# Approved consent with the farmer's data fetched: the lead is verified.
+			verify_lead_on_consent(lead_id)
 
 	except Exception as e:
 		# The consent stays granted upstream and the request stays Approved with no
@@ -971,7 +1001,7 @@ def submit_consent(**kwargs):
 
 
 # 6 ───────────────────────────────────────────────────────────────────────────
-@route("/v1/consent/reasons", methods=("GET",), summary="List consent reasons")
+@route("/v1/consent/reasons", methods=("GET",), summary="List consent reasons", tier="bank-partner-standard")
 @handle_api_errors
 @api_doc(summary="List consent reasons", tags=["Consent Management"])
 def get_consent_reasons():
@@ -984,7 +1014,12 @@ def get_consent_reasons():
 
 
 # 7 ───────────────────────────────────────────────────────────────────────────
-@route("/v1/consent/allowed-fields", methods=("GET",), summary="List allowed consent data fields")
+@route(
+	"/v1/consent/allowed-fields",
+	methods=("GET",),
+	summary="List allowed consent data fields",
+	tier="bank-partner-standard",
+)
 @validate_request(GetConsentAllowedFieldsSchema)
 @handle_api_errors
 @api_doc(summary="List allowed consent data fields", tags=["Consent Management"])
@@ -1034,7 +1069,12 @@ def _from_path(kwargs):
 	return kwargs
 
 
-@route("/v1/consent/requests", methods=("POST",), summary="Open a consent request and send OTP")
+@route(
+	"/v1/consent/requests",
+	methods=("POST",),
+	summary="Open a consent request and send OTP",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="Open a consent request and send OTP", tags=["Consent Management"])
 def create_consent_request(**kwargs):
@@ -1049,14 +1089,24 @@ def create_consent_request(**kwargs):
 	return request_otp(**kwargs)
 
 
-@route("/v1/consent/requests/<consentRequestId>/verify-otp", methods=("POST",), summary="Verify consent OTP")
+@route(
+	"/v1/consent/requests/<consentRequestId>/verify-otp",
+	methods=("POST",),
+	summary="Verify consent OTP",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="Verify consent OTP", tags=["Consent Management"])
 def verify_consent_otp(**kwargs):
 	return verify_otp(**_from_path(kwargs))
 
 
-@route("/v1/consent/requests/<consentRequestId>/resend-otp", methods=("POST",), summary="Resend consent OTP")
+@route(
+	"/v1/consent/requests/<consentRequestId>/resend-otp",
+	methods=("POST",),
+	summary="Resend consent OTP",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="Resend consent OTP", tags=["Consent Management"])
 def resend_consent_otp(**kwargs):
@@ -1064,7 +1114,10 @@ def resend_consent_otp(**kwargs):
 
 
 @route(
-	"/v1/consent/requests/<consentRequestId>/evidence", methods=("POST",), summary="Upload consent evidence"
+	"/v1/consent/requests/<consentRequestId>/evidence",
+	methods=("POST",),
+	summary="Upload consent evidence",
+	tier="bank-partner-standard",
 )
 @handle_api_errors
 @api_doc(summary="Upload consent evidence", tags=["Consent Management"])
@@ -1076,6 +1129,7 @@ def upload_consent_evidence(**kwargs):
 	"/v1/consent/requests/<consentRequestId>/farmer-data",
 	methods=("POST",),
 	summary="Fetch farmer data for an approved consent",
+	tier="bank-partner-standard",
 )
 @handle_api_errors
 @api_doc(summary="Fetch farmer data for an approved consent", tags=["Consent Management"])
@@ -1083,7 +1137,12 @@ def fetch_consent_farmer_data(**kwargs):
 	return submit_consent(**_from_path(kwargs))
 
 
-@route("/v1/consent/requests/<consentRequestId>", methods=("GET",), summary="Get consent request state")
+@route(
+	"/v1/consent/requests/<consentRequestId>",
+	methods=("GET",),
+	summary="Get consent request state",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="Get consent request state", tags=["Consent Management"])
 def get_consent_request(**kwargs):

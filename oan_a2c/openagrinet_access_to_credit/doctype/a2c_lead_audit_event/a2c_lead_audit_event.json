@@ -26,7 +26,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Event Type",
-   "options": "Created\nContacted\nAssigned\nStatus Changed\nVisit Scheduled\nCredit Info Added\nCredit Info Updated\nCommented",
+   "options": "Created\nContacted\nAssigned\nStatus Changed\nVisit Scheduled\nVisit Rescheduled\nCredit Info Added\nCredit Info Updated\nCommented",
    "reqd": 1
   },
   {
@@ -45,7 +45,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-23 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "OpenAgriNet Access to Credit",
  "name": "A2C Lead Audit Event",
@@ -85,6 +85,46 @@
    "role": "A2C Administrator",
    "share": 1,
    "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "A2C Bank Agent",
+   "share": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "A2C Bank Helpdesk",
+   "share": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "A2C ATI Helpdesk",
+   "share": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "A2C Bank Admin",
+   "share": 1
   }
  ],
  "row_format": "Dynamic",

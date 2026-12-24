@@ -43,23 +43,17 @@ class A2CParticipatingBank(Document):
 			self.set(field, getattr(checked, field))
 
 	def after_insert(self):
-		# Seed default stages for the newly created bank
-		default_stages = [
-			{"label": "Submitted", "archetype_state": "In Transition", "sequence": 1},
-			{"label": "Processed", "archetype_state": "In Transition", "sequence": 2},
-			{"label": "Verified", "archetype_state": "In Transition", "sequence": 3},
-			{"label": "Approved", "archetype_state": "In Transition", "sequence": 4},
-			{"label": "Disbursed", "archetype_state": "Completed", "sequence": 5},
-			{"label": "Rejected", "archetype_state": "Rejected", "sequence": 6},
-		]
-		for stage in default_stages:
+		# Seed the new bank one stage per loan workflow state after the draft, named after it.
+		from oan_a2c.a2c_marketplace.loan_workflow import pipeline_states
+
+		for sequence, state in enumerate(pipeline_states(), start=1):
 			frappe.get_doc(
 				{
 					"doctype": "A2C Loan Status Stage",
 					"bank": self.name,
-					"label": stage["label"],
-					"archetype_state": stage["archetype_state"],
-					"sequence": stage["sequence"],
+					"label": state,
+					"archetype_state": state,
+					"sequence": sequence,
 				}
 			).insert(ignore_permissions=True)
 
@@ -71,7 +65,9 @@ class A2CParticipatingBank(Document):
 		if not self.has_value_changed("status"):
 			return
 
-		if self.status == "Active":
+		# A bank the registry knows (it has a `partner_id`) was already onboarded there, which owns
+		# its KYC document and contacts; only a bank A2C onboards itself is checked here.
+		if self.status == "Active" and not self.partner_id:
 			if not self.kyc_document:
 				frappe.throw(_("KYC Document is required to activate the bank."))
 			if not self.gro_name or not self.ops_name:

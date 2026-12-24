@@ -35,7 +35,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Event Type",
-   "options": "Status Changed\nDocument Uploaded\nDocument Deleted",
+   "options": "Status Changed\nDetails Updated\nDocument Uploaded\nDocument Deleted",
    "reqd": 1
   },
   {
@@ -54,7 +54,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-08-14 06:52:00.000000",
+ "modified": "2026-12-24 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "OpenAgriNet Access to Credit",
  "name": "A2C Loan Application Audit Event",
@@ -110,6 +110,14 @@
    "read": 1,
    "report": 1,
    "role": "A2C Bank Agent"
+  },
+  {
+   "read": 1,
+   "role": "A2C Bank Helpdesk"
+  },
+  {
+   "read": 1,
+   "role": "A2C ATI Helpdesk"
   }
  ],
  "row_format": "Dynamic",

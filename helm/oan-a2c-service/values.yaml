@@ -55,7 +55,17 @@ iamServices:
   provider_id: 1
   issuer: "https://keycloak.{{ .Values.global.baseDomain }}/realms/staff"
   client_id: staff-portal
-  application: oan-client
+  application: a2c-service
+- key: partner
+  label: Partner
+  enabled: 1
+  sort_order: 25
+  # Partner logins go through the same IAM host as staff; provider 13 is the `partner` realm on it.
+  base_url: "https://staff-iam.{{ .Values.global.baseDomain }}"
+  provider_id: 13
+  issuer: "https://keycloak.{{ .Values.global.baseDomain }}/realms/partner"
+  client_id: partner-portal
+  application: a2c-service
 - key: beneficiary
   label: National ID (eSignet)
   enabled: 1
@@ -84,8 +94,20 @@ openg2pSettings:
   farmer_register_id: "a1a4d25a-1cd4-4356-abac-985a0b3c6bcd"
   # The DA registry staff API, read for the signed-in agent's area (out-of-area warning on the farmer
   # search). Empty turns the warning off.
-  da_registry_api_url: "https://da-registry.{{ .Values.global.baseDomain }}"
+  da_registry_api_url: "https://staff-da-registry.{{ .Values.global.baseDomain }}"
   da_register_id: "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90"
+  # The Participant Registry staff API, read for the Bank Agents of a woreda when a lead is assigned.
+  # Empty turns the Bank agents list off.
+  participant_registry_api_url: "https://staff-participant-registry.{{ .Values.global.baseDomain }}"
+  # Id of the Staff register in the Participant Registry.
+  staff_register_id: "9c4f5a1b-7d0e-4f6a-8b5c-1e8d4b0f6c10"
+  # Id of the Organisation register; its banks are copied into A2C every 15 minutes.
+  organisation_register_id: "8b3e4f0a-6c9d-4e5f-9f4b-0d7c3a9e5b10"
+  # Realm of the one service account (openg2pStaffSecret) that lists agents in the DA and Participant registries.
+  staff_realm: "staff"
+  # DA Services site that field visits are mirrored to, with the openg2pStaffSecret service account.
+  # Empty keeps visits in A2C only.
+  da_services_url: ""
   # Admin levels compared for that warning, broadest first; each is a display_fields name that both the
   # farmer and DA registers return in a search hit. Differs per country.
   location_levels: "woreda_name,kebele_name"
@@ -98,6 +120,13 @@ openg2pSettings:
 # value. Empty name: no credentials from Kubernetes.
 openg2pPartnerSecret:
   name: oan-a2c-openg2p-partner
+
+# Secret with the credentials of the A2C service account in the `staff` Keycloak realm, created by a
+# Keycloak admin once per environment. It needs read access to the DA register and the Staff register.
+# Keys, each optional: client_id, client_secret. A missing key or Secret keeps the DB value. Empty name:
+# no credentials from Kubernetes.
+openg2pStaffSecret:
+  name: oan-a2c-openg2p-staff
 
 # Master Data Service (Geography) fields of `A2C OpenG2P Settings`, written by the same Job on
 # every install and upgrade. Empty: left as set on the desk.

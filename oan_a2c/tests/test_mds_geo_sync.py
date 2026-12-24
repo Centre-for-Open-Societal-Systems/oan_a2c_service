@@ -62,15 +62,6 @@ class TestMdsGeoSync(IntegrationTestCase):
 		self.assertEqual(order, {"country": 0, "region": 1, "zone": 2})
 		self.assertEqual(mds_geo_sync._leaf_levels(_META_V5["levels"]), {"zone"})
 
-	def test_sync_skips_when_version_matches(self):
-		fake_settings = SimpleNamespace(mds_base_url="https://mds.example.org", mds_geo_version=5)
-		with (
-			patch.object(frappe, "get_doc", return_value=fake_settings),
-			patch.object(mds_geo_sync, "_get_json", return_value=_META_V5),
-		):
-			result = mds_geo_sync.sync_from_mds(force=False)
-		self.assertEqual(result, {"skipped": True, "version": 5})
-
 	def test_sync_inserts_parents_before_children_and_updates(self):
 		fake_settings = SimpleNamespace(mds_base_url="https://mds.example.org", mds_geo_version=4)
 
@@ -109,7 +100,7 @@ class TestMdsGeoSync(IntegrationTestCase):
 			patch.object(frappe, "get_cached_doc", return_value=fake_settings),
 			patch.object(frappe, "enqueue", return_value=fake_job) as mock_enqueue,
 		):
-			job_id = mds_geo_sync.enqueue_sync(force=True)
+			job_id = mds_geo_sync.enqueue_sync()
 		self.assertEqual(job_id, "job-123")
 		mock_enqueue.assert_called_once()
 		self.assertEqual(mock_enqueue.call_args.kwargs["queue"], "long")

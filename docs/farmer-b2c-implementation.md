@@ -300,186 +300,12 @@ def execute():
 
 ## 5. Permissions
 
-### 5.1 Do **not** add `FARMER_ROLE` to `BANK_UNBOUND_ROLES`
-
-`BANK_UNBOUND_ROLES` lifts bank scoping on _every_ bank-scoped doctype the role has DocPerm for. Since
-the farmer holds DocPerm on `A2C Loan Application`, making them unbound would let any farmer read
-**every** application in the system. Farmers stay bank-bound; the catalog gets its own branch instead.
-
-### 5.2 `a2c_marketplace/permissions.py` — new helpers
-
-```python
-from oan_a2c.a2c_marketplace.roles import BANK_UNBOUND_ROLES, FARMER_ROLE
-
-
-def is_farmer(user=None):
-	"""True if the user is a marketplace applicant (scoped by ownership, not bank)."""
-	if not user:
-		user = frappe.session.user
-	return FARMER_ROLE in frappe.get_roles(user)
-
-
-def get_user_farmer_profile(user=None):
-	"""The A2C Farmer Profile bound to `user`, or None before consent binds one.
-
-	A registered farmer who has never completed a consent has no profile. That is
-	a normal state, not an error: it means they have nothing to see yet.
-	"""
-	if not user:
-		user = frappe.session.user
-	return frappe.db.get_value("A2C Farmer Profile", {"user": user}, "name")
-```
-
-### 5.3 `loan_application_scope_query` — farmer branch
-
-The farmer branch runs **before** the bank branch, because a farmer has no bank binding and would
-otherwise fall through to `1=0`. It deliberately omits the Draft gate: under D2, `Draft` is the
-farmer's own working stage.
-
-```python
-def loan_application_scope_query(user=None):
-	if not user:
-		user = frappe.session.user
-
-	# Farmers are scoped by ownership, not by bank. Checked first: a farmer has no
-	# A2C Participating Bank binding, so bank_scope_query would fail them closed at
-	# 1=0. No Draft gate here -- Draft is the farmer's own working stage (unlike a
-	# bank user, for whom Draft is the Development Agent's private stage).
-	if is_farmer(user) and not is_bank_unbound(user):
-		profile = get_user_farmer_profile(user)
-		if not profile:
-			return "1=0"
-		return f"`farmer_profile` = {frappe.db.escape(profile)}"
-
-	base = bank_scope_query(user)
-	if is_bank_unbound(user):
-		return base
-
-	draft_gate = "`status` != 'Draft'"
-	return f"({base}) and {draft_gate}" if base else draft_gate
-```
-
-### 5.4 `loan_product_scope_query` — new hook for the catalog
-
-Registered separately for `A2C Loan Product` only, for the same reason
-`loan_application_scope_query` is separate: `status` does not exist on the other bank-scoped
-doctypes, so the shared hook must stay column-agnostic.
-
-```python
-def loan_product_scope_query(user=None):
-	"""permission_query_conditions for A2C Loan Product.
-
-	A farmer browses the marketplace across every bank but only ever sees Active
-	products -- Draft and Archived belong to the owning bank's catalog workspace.
-	Everyone else keeps plain bank scoping.
-	"""
-	if not user:
-		user = frappe.session.user
-
-	if is_farmer(user) and not is_bank_unbound(user):
-		return "`status` = 'Active'"
-
-	return bank_scope_query(user)
-```
-
-### 5.5 `bank_scope_doc` — farmer branch
-
-Frappe's `has_permission` controllers can only _deny_ (`frappe/permissions.py:484`), so this hook
-returning `False` blocks a farmer from their own document unless it is handled here.
-
-```python
-def bank_scope_doc(doc, user=None):
-	if not user:
-		user = frappe.session.user
-
-	if is_bank_unbound(user):
-		return True
-
-	# Mirror of the query hooks above, for single-doc reads (get_doc, has_permission).
-	if is_farmer(user):
-		if doc.doctype == "A2C Loan Product":
-			return doc.get("status") == "Active"
-		if doc.doctype == "A2C Loan Application":
-			profile = get_user_farmer_profile(user)
-			allowed = bool(profile) and doc.get("farmer_profile") == profile
-			if not allowed:
-				frappe.logger("bank_scope").warning(
-					f"Denied cross-farmer access: user={user} profile={profile} "
-					f"{doc.doctype}={doc.name} doc_profile={doc.get('farmer_profile')}"
-				)
-			return allowed
-		return False
-
-	... # existing bank logic unchanged
-```
-
-### 5.6 `A2C Farmer Profile` and `A2C Consent Request` scoping
-
-Neither doctype is in `BANK_SCOPED`, so neither has any query hook today — a farmer with plain `read`
-DocPerm would see **every** farmer profile in the system. Both need an owner-scoped hook registered in
-`hooks.py`:
-
-```python
-def farmer_own_profile_query(user=None):
-	"""permission_query_conditions for A2C Farmer Profile."""
-	if not user:
-		user = frappe.session.user
-	if not is_farmer(user) or is_bank_unbound(user):
-		return ""
-	profile = get_user_farmer_profile(user)
-	return f"`name` = {frappe.db.escape(profile)}" if profile else "1=0"
-
-
-def farmer_own_consent_query(user=None):
-	"""permission_query_conditions for A2C Consent Request."""
-	if not user:
-		user = frappe.session.user
-	if not is_farmer(user) or is_bank_unbound(user):
-		return ""
-	profile = get_user_farmer_profile(user)
-	return f"`farmer` = {frappe.db.escape(profile)}" if profile else "1=0"
-```
-
-> Confirm `A2C Consent Request.farmer` holds the profile name and not a Fayda ID before wiring this —
-> the doctype carries both `farmer` and `farmer_fayda_id`.
-
-### 5.7 `hooks.py` registrations
-
-```python
-permission_query_conditions = {d: "oan_a2c.a2c_marketplace.permissions.bank_scope_query" for d in BANK_SCOPED}
-permission_query_conditions["A2C Loan Application"] = (
-	"oan_a2c.a2c_marketplace.permissions.loan_application_scope_query"
-)
-# A2C Loan Product adds a catalog-visibility branch on top of bank scoping: a farmer
-# browses across banks but only sees Active products. See permissions.py.
-permission_query_conditions["A2C Loan Product"] = (
-	"oan_a2c.a2c_marketplace.permissions.loan_product_scope_query"
-)
-# Neither of these is bank-scoped, so neither had a hook before farmers existed.
-permission_query_conditions["A2C Farmer Profile"] = (
-	"oan_a2c.a2c_marketplace.permissions.farmer_own_profile_query"
-)
-permission_query_conditions["A2C Consent Request"] = (
-	"oan_a2c.a2c_marketplace.permissions.farmer_own_consent_query"
-)
-```
-
-**Assign, never append.** Multiple hooks for one doctype are joined with `AND`
-(`frappe/model/db_query.py:1157`), so registering a farmer hook _alongside_ the bank hook produces
-`farmer_condition AND 1=0` — an empty list with no error.
-
-### 5.8 DocPerms
-
-| Doctype                | `A2C Farmer` grants                                                                                                                                             |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `A2C Loan Application` | `read`, `create`, `write` — `if_owner` is **not** used; scoping is by `farmer_profile` via the hook, because an agent-created application is owned by the agent |
-| `A2C Farmer Profile`   | `read`, `write`                                                                                                                                                 |
-| `A2C Loan Product`     | `read` only                                                                                                                                                     |
-| `A2C Consent Request`  | `read`, `create`                                                                                                                                                |
-| `A2C Saved Product`    | `read`, `create`, `delete`, `if_owner: 1`                                                                                                                       |
-| `A2C Lead`             | None — farmers do not have access to `A2C Lead`                                                                                                                 |
-
----
+Superseded by `docs/roles_and_permissions.md`, which is kept in step with the code. In short:
+a farmer is bound to their `A2C Farmer Profile` by a User Permission (created with the profile
+at their first sign-in), Frappe applies it to the profile and to the loan applications that
+link to it, and `A2C Consent Request` and `A2C Saved Product` use the `if_owner` DocPerm flag.
+The helpers and hooks this section once specified (`is_farmer` by DocPerm, `bank_scope_query`,
+`farmer_own_*_query`) no longer exist in that form.
 
 ## 6. API
 
@@ -697,8 +523,7 @@ SELF_REGISTERABLE_ROLES = {BANK_ADMIN_ROLE, DEVELOPMENT_AGENT_ROLE, FARMER_ROLE}
 
 ### 6.8 Admin password reset (D5)
 
-With no delivery channel, a farmer who forgets their password is locked out permanently. Mirror
-`seller.onboarding.reset_member_password`: an admin sets a temporary password with
+With no delivery channel, a farmer who forgets their password is locked out permanently. An admin sets a temporary password with
 `oan_must_change_password = 1`, and the farmer rotates it through the existing
 oan_auth_service's `POST /v1/auth/password/initial`. Both halves of that handshake already exist and are tested — this is
 a new caller, not a new mechanism.

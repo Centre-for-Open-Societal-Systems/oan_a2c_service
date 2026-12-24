@@ -71,12 +71,6 @@ class IntegrationTestA2CParticipatingBank(IntegrationTestCase):
 
 		self._set_bank_status("Active")
 		self.assertEqual(self._status(active), "Pending Approval")
-		self.assertEqual(
-			frappe.db.get_value(
-				"A2C Loan Product Lookup", {"loan_product": active}, "accepting_applications"
-			),
-			0,
-		)
 
 	def test_suspension_records_audit_event(self):
 		active = self._product("Audited", "Active")

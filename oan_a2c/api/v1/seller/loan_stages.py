@@ -10,13 +10,21 @@ from oan_auth_service.api.utils import (
 )
 from pydantic import BaseModel, Field, field_validator
 
+from oan_a2c.a2c_marketplace.loan_workflow import entry_state, pipeline_states
 from oan_a2c.a2c_marketplace.permissions import (
 	bank_scoped,
 	get_user_bank,
-	is_bank_unbound,
 )
 
 route = prefixed("/api")
+
+
+def _validate_archetype(state: str) -> str:
+	"""A stage is tied to a loan workflow state after the draft."""
+	allowed = pipeline_states()
+	if state not in allowed:
+		raise ValueError(_("Archetype state must be one of: {0}").format(", ".join(allowed)))
+	return state
 
 
 class AddStageSchema(BaseModel):
@@ -29,10 +37,7 @@ class AddStageSchema(BaseModel):
 	@field_validator("archetype_state")
 	@classmethod
 	def validate_archetype(cls, v):
-		allowed = {"In Transition", "Completed", "Rejected"}
-		if v not in allowed:
-			raise ValueError(_("Archetype state must be one of: {0}").format(", ".join(allowed)))
-		return v
+		return _validate_archetype(v)
 
 
 class StageConfigItem(BaseModel):
@@ -46,11 +51,7 @@ class StageConfigItem(BaseModel):
 	@field_validator("archetype_state")
 	@classmethod
 	def validate_archetype(cls, v):
-		if v is not None:
-			allowed = {"In Transition", "Completed", "Rejected"}
-			if v not in allowed:
-				raise ValueError(_("Archetype state must be one of: {0}").format(", ".join(allowed)))
-		return v
+		return v if v is None else _validate_archetype(v)
 
 
 class SyncStagesSchema(BaseModel):
@@ -69,7 +70,7 @@ def _resolve_bank(bank_arg: str | None = None) -> str:
 	behalf.
 	"""
 	user = frappe.session.user
-	if is_bank_unbound(user):
+	if not get_user_bank(user):
 		if bank_arg:
 			return bank_arg
 		frappe.throw(_("Bank parameter is required for platform administrators."), frappe.ValidationError)
@@ -79,7 +80,12 @@ def _resolve_bank(bank_arg: str | None = None) -> str:
 	return user_bank
 
 
-@route("/v1/banks/me/pipeline-stages", methods=("GET",), summary="List the bank's pipeline stages")
+@route(
+	"/v1/banks/me/pipeline-stages",
+	methods=("GET",),
+	summary="List the bank's pipeline stages",
+	tier="bank-partner-standard",
+)
 @handle_api_errors
 @api_doc(summary="List the bank's pipeline stages", tags=["Bank Cataloging"])
 @require_permission("A2C Loan Status Stage", "report")
@@ -124,7 +130,12 @@ def get_stages(bank: str | None = None):
 	)
 
 
-@route("/v1/banks/me/pipeline-stages", methods=("POST",), summary="Add a pipeline stage")
+@route(
+	"/v1/banks/me/pipeline-stages",
+	methods=("POST",),
+	summary="Add a pipeline stage",
+	tier="bank-partner-standard",
+)
 @bank_scoped
 @validate_request(AddStageSchema)
 @handle_api_errors
@@ -180,7 +191,12 @@ def add_stage(bank: str | None = None, **kwargs):
 	)
 
 
-@route("/v1/banks/me/pipeline-stages", methods=("PUT",), summary="Reorder or replace the pipeline")
+@route(
+	"/v1/banks/me/pipeline-stages",
+	methods=("PUT",),
+	summary="Reorder or replace the pipeline",
+	tier="bank-partner-standard",
+)
 @bank_scoped
 @validate_request(SyncStagesSchema)
 @handle_api_errors
@@ -259,7 +275,7 @@ def sync_stages(bank: str | None = None, **kwargs):
 		else:
 			# New stage within sync list
 			if not archetype_state:
-				archetype_state = "In Transition"
+				archetype_state = entry_state()
 			new_doc = frappe.get_doc(
 				{
 					"doctype": "A2C Loan Status Stage",

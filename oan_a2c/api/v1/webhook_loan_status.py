@@ -1,0 +1,465 @@
+"""Loan status updates a bank reports from its own system.
+
+The bank names the application by its own id (`loan_application_id`), which is kept as the
+A2C Loan Application's `external_id`. The first report of an id records the application;
+a later report with anything changed updates it, and every change is written to the
+application's audit trail. The lead behind the application follows its status.
+"""
+
+import frappe
+from frappe import _
+from frappe.utils import sanitize_html
+from oan_auth_service.api.router import prefixed
+from oan_auth_service.api.utils import (
+	api_doc,
+	handle_api_errors,
+	require_permission,
+	success_response,
+	validate_request,
+)
+from pydantic import BaseModel, Field, model_validator
+
+from oan_a2c.a2c_marketplace.doctype_schemas import MAX_QUERY_AMOUNT, MAX_TENURE_MONTHS
+from oan_a2c.a2c_marketplace.farmer_identity import find_profiles_by_fayda_id
+from oan_a2c.a2c_marketplace.lead_status import lead_status_for_loan
+from oan_a2c.a2c_marketplace.loan_workflow import draft_state, entry_state, loan_states
+from oan_a2c.a2c_marketplace.permissions import get_user_bank
+from oan_a2c.a2c_marketplace.stages import resolve_bank_stage
+from oan_a2c.api.auth import user_display_email
+from oan_a2c.api.utils import apply_status_transition
+from oan_a2c.api.v1.consent.openg2p_client import OpenG2PClient
+from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
+	get_lead_consent,
+	get_lead_data_consent,
+)
+
+route = prefixed("/api")
+
+MAX_BULK_UPDATES = 100
+# A status code like LOAN_APPLICATION_IN_REVIEW names the workflow state "In Review".
+STATUS_CODE_PREFIXES = ("LOAN_APPLICATION_", "LOAN_")
+
+
+class LoanDetails(BaseModel):
+	amount: float = Field(..., gt=0, le=MAX_QUERY_AMOUNT)
+	tenure: int | None = Field(None, ge=1, le=MAX_TENURE_MONTHS, description="In months.")
+	# Not MAX_INTEREST_RATE: that bounds what the catalogue offers, and this is the rate the
+	# bank actually lent at.
+	interest: float | None = Field(None, ge=0, le=100, description="Yearly rate, in percent.")
+	purpose: str | None = Field(None, max_length=1000)
+
+
+class LoanStatusUpdate(BaseModel):
+	loan_application_id: str = Field(..., min_length=1, max_length=140, description="The bank's own id.")
+	farmer_id: str = Field(..., min_length=1, max_length=140)
+	lead_id: str | None = Field(
+		None,
+		max_length=140,
+		description="Used only if it is this farmer's lead; else the farmer's latest lead is used.",
+	)
+	loan_details: LoanDetails
+	status: str = Field(
+		...,
+		min_length=1,
+		max_length=140,
+		description=(
+			"A loan workflow state, as a code (LOAN_APPLICATION_IN_REVIEW, LOAN_APPROVED, LOAN_REJECTED, "
+			"LOAN_DISBURSED) or by name, or one of the bank's stages by id, external code or label."
+		),
+	)
+
+
+class LoanStatusUpdateRequest(BaseModel):
+	"""One update as the body itself, or several under `applications`."""
+
+	applications: list[LoanStatusUpdate] = Field(..., min_length=1, max_length=MAX_BULK_UPDATES)
+	single: bool = False
+
+	@model_validator(mode="before")
+	@classmethod
+	def wrap_single_update(cls, data):
+		if isinstance(data, dict) and "applications" not in data:
+			return {"applications": [data], "single": True}
+		return data
+
+
+@route(
+	"/v1/webhooks/loan-applications",
+	methods=("POST",),
+	auth=("jwt", "api_key"),
+	summary="Receive loan application status updates",
+	tier="bank-partner-standard",
+)
+@validate_request(LoanStatusUpdateRequest)
+@handle_api_errors
+@api_doc(summary="Receive loan application status updates", tags=["Inbound Webhooks"])
+@require_permission("A2C Loan Application", "create")
+@require_permission("A2C Loan Application", "write")
+def receive_loan_status(**kwargs):
+	"""
+	Webhook a bank calls to report the status of loan applications from its own system, one
+	or in bulk (up to 100 under `applications`).
+
+	Authentication accepts a Bearer JWT (Keycloak/IAM) or, during transition, the bank
+	service user's Frappe API key/secret (`auth=("jwt", "api_key")`). The caller needs
+	create and write on A2C Loan Application and be bound to a bank by a User Permission; the
+	report is filed for that bank only.
+
+	`status` is resolved against the A2C Loan Application Workflow and the bank's stages, so
+	a state added to the workflow, or a stage the bank adds, is accepted with no change here.
+
+	Unless the reported lead already carries the `farmer_id`, the farmer registry says whose
+	Fayda ID it is, and the profiles holding that Fayda ID take the `farmer_id`. A farmer we
+	hold no profile of is refused if the registry does not have them either. Until the farmer consents, the application carries their name and farmer id,
+	not their Fayda ID or contact details from their profile.
+
+	Each update is matched on (bank, loan_application_id). `farmer_id` comes first: a
+	`lead_id` that is not that farmer's is not used, the application is filed against the
+	farmer's latest lead (else no lead) and the audit trail notes the mismatch.
+	  - new: the application is recorded and moved to the reported status;
+	  - known, something changed: the details and status are updated, and an audit event
+	    records the change. One filed under another farmer is moved to the reported one;
+	  - known, nothing changed: left alone.
+	The lead follows the application to "Loan <state>" (a2c_marketplace.lead_workflow.sync_lead_with_loan).
+
+	Updates are applied one by one: a failed one is reported in its result and does not
+	stop the others. A single update that fails answers with its error.
+	"""
+	# `**kwargs`, not the two names: Frappe passes only the body keys the signature accepts,
+	# so a single update sent as the body itself would arrive empty.
+	applications, single = kwargs["applications"], kwargs.get("single", False)
+	if not get_user_bank():
+		frappe.throw(_("Only a bank's own user can report loan status."), frappe.PermissionError)
+
+	results = []
+	for update in applications:
+		# Frappe commits a POST that returns normally, and handle_api_errors returns the error
+		# envelope without rolling back, so each update's writes go back together.
+		frappe.db.savepoint("loan_status_update")
+		try:
+			results.append({"status": "success", **_apply_update(update)})
+		except Exception as e:
+			frappe.db.rollback(save_point="loan_status_update")
+			if single:
+				raise
+			frappe.local.message_log = []
+			results.append(
+				{
+					"status": "error",
+					"external_id": update["loan_application_id"],
+					"message": str(e) or e.__class__.__name__,
+				}
+			)
+
+	if single:
+		results[0].pop("status")
+		return success_response(data=results[0], message=_("Loan status recorded."))
+
+	failed = sum(r["status"] == "error" for r in results)
+	return success_response(
+		data=results,
+		message=_("{0} of {1} loan status updates recorded.").format(len(results) - failed, len(results)),
+	)
+
+
+def _apply_update(update: dict) -> dict:
+	"""Record or update one bank-reported application, log it, then move it through the workflow."""
+	external_id = update["loan_application_id"]
+	farmer_id = update["farmer_id"]
+
+	bank = get_user_bank()
+
+	# The workflow state the status names (by code or name), else the bank's stage.
+	reported = update["status"].strip()
+	name_from_code = reported.upper()
+	for prefix in STATUS_CODE_PREFIXES:
+		name_from_code = name_from_code.removeprefix(prefix)
+	name_from_code = name_from_code.replace("_", " ").lower()
+	state = next((s for s in loan_states() if s.lower() in (reported.lower(), name_from_code)), None)
+	resolved = resolve_bank_stage(bank, state or reported)
+	state = resolved["archetype_state"]
+	if state == draft_state():
+		frappe.throw(_("A bank cannot report an application as {0}.").format(state), frappe.ValidationError)
+
+	name = frappe.db.get_value(
+		"A2C Loan Application", {"bank": bank, "external_id": external_id}, "name", for_update=True
+	)
+	reported_lead = update.get("lead_id")
+	if reported_lead and not frappe.db.exists("A2C Lead", reported_lead):
+		frappe.throw(_("Lead {0} not found").format(reported_lead), frappe.DoesNotExistError)
+	profiles = _farmer_profiles(farmer_id, reported_lead)
+	# The farmer is known by now, so a lead has to be provably theirs.
+	mismatched = bool(reported_lead) and _lead_farmer_id(reported_lead) != farmer_id
+	lead_id = None if mismatched else reported_lead
+	if not lead_id:
+		lead_id = frappe.db.get_value(
+			"A2C Lead", {"farmer_profile": ("in", profiles)}, "name", order_by="creation desc"
+		)
+
+	if name:
+		doc = frappe.get_doc("A2C Loan Application", name)
+		before = doc.as_dict()
+		# Filed under another farmer: move it, with the personal details, to the reported one.
+		refiled = bool(doc.farmer_id and doc.farmer_id != farmer_id) or bool(
+			doc.lead_id and _lead_farmer_id(doc.lead_id) not in (None, "", farmer_id)
+		)
+		if refiled:
+			doc.update(_farmer_fields(farmer_id, lead_id, profiles, name))
+		probe = frappe._dict(doc.as_dict())
+		_set_details(probe, update, state)
+		changes = [
+			doc.meta.get_label(field)
+			for field in (
+				"farmer_id",
+				"lead_id",
+				"requested_amount",
+				"approved_amount",
+				"tenure_months",
+				"interest_rate",
+				"loan_reason",
+			)
+			if (probe.get(field) or None) != (before.get(field) or None)
+		]
+		status_changed = doc.status != state or doc.stage_label != resolved["stage_label"]
+		if not changes and not status_changed:
+			return _result(doc, "unchanged", mismatched)
+		# An application at a terminal state is submitted.
+		if doc.docstatus != 0:
+			frappe.throw(
+				_("Loan application {0} is already {1} and can no longer change.").format(
+					external_id, doc.stage_label or doc.status
+				),
+				frappe.ValidationError,
+			)
+		outcome = "updated"
+	else:
+		doc = frappe.new_doc("A2C Loan Application")
+		doc.update(
+			{
+				"external_id": external_id,
+				"bank": bank,
+				"status": draft_state(),
+				**_farmer_fields(farmer_id, lead_id, profiles),
+			}
+		)
+		changes = None
+		status_changed = True
+		outcome = "created"
+
+	_set_details(doc, update, state)
+	# The stage is saved before the moves: apply_workflow reloads the document from the db.
+	doc.stage_id = resolved["stage_id"]
+	doc.stage_label = resolved["stage_label"]
+	doc.flags.ignore_permissions = True
+	if name:
+		doc.save()
+	else:
+		doc.insert()
+
+	# The bank decided in its own system, so the workflow's role gates (a bank agent moves
+	# it, a development agent or farmer submits it) are passed as Administrator, the way
+	# set_lead_status moves a lead: submitted first if still a draft, then to the state.
+	actor = frappe.session.user
+	form_dict = frappe.local.form_dict
+	frappe.set_user("Administrator")  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
+	try:
+		if doc.status == draft_state():
+			doc = apply_status_transition(doc, entry_state())
+		doc = apply_status_transition(doc, state)
+	finally:
+		frappe.set_user(actor)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
+		frappe.local.form_dict = form_dict
+
+	# The audit trail: what was received, or what changed.
+	if changes is None:
+		title = _("Application Received")
+		description = _("Reported by the bank as {0}").format(resolved["stage_label"])
+	elif status_changed:
+		title = _("Status Updated")
+		description = _("Changed to {0}").format(resolved["stage_label"])
+		if changes:
+			description += "\n" + _("Also updated {0}").format(", ".join(changes))
+	else:
+		title = _("Details Updated")
+		description = _("Updated {0}").format(", ".join(changes))
+	description += "\n" + _("External ID: {0}").format(external_id)
+	if mismatched:
+		description += "\n" + _("Reported with lead {0}, which is not this farmer's").format(reported_lead)
+	actor_label = user_display_email(frappe.session.user)
+	if actor_label:
+		description += f"\nUpdated by: {actor_label}"
+
+	audit_event = frappe.new_doc("A2C Loan Application Audit Event")
+	audit_event.loan_application = doc.name
+	audit_event.bank = doc.bank
+	audit_event.event_type = "Status Changed" if status_changed else "Details Updated"
+	audit_event.event_title = title
+	audit_event.event_description = description
+	# Append-only audit trail; the service user may not hold create on it.
+	audit_event.insert(ignore_permissions=True)
+
+	return _result(doc, outcome, mismatched)
+
+
+def _lead_farmer_id(lead_id) -> str | None:
+	profile = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
+	return frappe.db.get_value("A2C Farmer Profile", profile, "farmer_id") if profile else None
+
+
+def _registry_farmer(farmer_id: str) -> dict:
+	record = OpenG2PClient().find_farmer_by_farmer_id(farmer_id)
+	if not record:
+		frappe.throw(
+			_("Farmer {0} not found in the farmer registry.").format(farmer_id), frappe.DoesNotExistError
+		)
+	return record
+
+
+def _farmer_profiles(farmer_id: str, reported_lead: str | None) -> list[str]:
+	"""The farmer's profiles, newest first. Unless the reported lead already carries this farmer
+	id, the registry says whose Fayda ID it is, and the profiles holding that Fayda ID are given
+	the farmer id. One with no account or consent is added if there is none."""
+	known = _profiles_numbered(farmer_id)
+	if known and reported_lead and _lead_farmer_id(reported_lead) == farmer_id:
+		return known
+	try:
+		record = _registry_farmer(farmer_id)
+	except Exception:
+		# A farmer already on record does not wait on the registry.
+		if not known:
+			raise
+		frappe.log_error(title="Loan status: farmer registry lookup failed", defer_insert=True)
+		return known
+
+	matches = find_profiles_by_fayda_id(record["fayda_id"])
+	for profile in matches:
+		# An empty id, or the registry's internal record id; another FR- id is left alone.
+		if not str(frappe.db.get_value("A2C Farmer Profile", profile, "farmer_id") or "").startswith("FR-"):
+			# db.set_value: an agent's empty profile would fail its mandatory fields on save.
+			frappe.db.set_value("A2C Farmer Profile", profile, "farmer_id", farmer_id, update_modified=False)
+	profiles = _profiles_numbered(farmer_id)
+	if profiles:
+		return profiles
+
+	# ignore_permissions: a bank records that the farmer exists; it is given no access by it.
+	return [
+		frappe.get_doc(
+			{
+				"doctype": "A2C Farmer Profile",
+				"farmer_id": farmer_id,
+				"fayda_id": record["fayda_id"],
+				"first_name": record["first_name"],
+				"last_name": record["last_name"],
+			}
+		)
+		.insert(ignore_permissions=True, ignore_mandatory=True)
+		.name
+	]
+
+
+def _profiles_numbered(farmer_id: str) -> list[str]:
+	return frappe.get_all(
+		"A2C Farmer Profile", filters={"farmer_id": farmer_id}, order_by="creation desc", pluck="name"
+	)
+
+
+def _farmer_fields(farmer_id: str, lead_id: str | None, profiles: list[str], application=None) -> dict:
+	"""The application's farmer, lead and consent fields. `lead_id` is already known to be
+	this farmer's; `profiles` are the farmer's, newest first, and never empty."""
+	lead = (
+		frappe.db.get_value(
+			"A2C Lead",
+			lead_id,
+			["farmer_profile", "first_name", "last_name", "phone_number", "email"],
+			as_dict=True,
+		)
+		if lead_id
+		else frappe._dict()
+	)
+	profile_name = lead.farmer_profile or profiles[0]
+	profile = frappe.db.get_value(
+		"A2C Farmer Profile",
+		profile_name,
+		["first_name", "last_name", "phone_number", "email", "fayda_id"],
+		as_dict=True,
+	)
+	first_name = profile.first_name or lead.first_name
+	last_name = profile.last_name or lead.last_name
+	if not first_name or not last_name:
+		record = _registry_farmer(farmer_id)
+		first_name = first_name or record["first_name"]
+		last_name = last_name or record["last_name"]
+	if not first_name or not last_name:
+		frappe.throw(
+			_("Farmer {0} has no name on record; complete their profile first.").format(farmer_id),
+			frappe.ValidationError,
+		)
+
+	# Only the consent raised for this lead, and only if no other application has it.
+	consent_id = lead_id and (get_lead_data_consent(lead_id) or get_lead_consent(lead_id))
+	if consent_id and frappe.db.exists(  # one consent per application; bank-scope-exempt
+		"A2C Loan Application", {"consent_id": consent_id, "name": ("!=", application or "")}
+	):
+		consent_id = None
+
+	# The bank reads the application; without a consent it gets no more of the profile than
+	# the farmer's name.
+	shared = profile if consent_id else frappe._dict()
+
+	return {
+		"lead_id": lead_id or None,
+		"farmer_profile": profile_name,
+		"fayda_id": shared.fayda_id,
+		"consent_id": consent_id,
+		"first_name": first_name,
+		"last_name": last_name,
+		"phone_number": shared.phone_number or lead.phone_number,
+		"email": shared.email or lead.email,
+	}
+
+
+def _set_details(doc, update: dict, state: str) -> None:
+	"""Copy the reported loan details onto the application (or a dict standing in for it)."""
+	details = update["loan_details"]
+	doc.farmer_id = update["farmer_id"]
+	doc.loan_amount = doc.requested_amount = details["amount"]
+	# At a Success-styled state (Approved, Disbursed) the amount is the one the bank lends.
+	if frappe.get_cached_value("Workflow State", state, "style") == "Success":
+		doc.approved_amount = details["amount"]
+	if details.get("tenure") is not None:
+		doc.tenure_months = details["tenure"]
+	if details.get("interest") is not None:
+		doc.interest_rate = details["interest"]
+	if details.get("purpose") is not None:
+		doc.loan_reason = sanitize_html(details["purpose"])
+
+
+def _result(doc, outcome: str, lead_id_mismatch: bool = False) -> dict:
+	result = {
+		"outcome": outcome,
+		"lead_id_mismatch": lead_id_mismatch,
+		"external_id": doc.external_id,
+		"loan_application": doc.name,
+		"lead_id": doc.lead_id,
+		"application_status": doc.stage_label or doc.status,
+	}
+	if doc.lead_id:
+		lead_status = frappe.db.get_value("A2C Lead", doc.lead_id, "status")
+		result["lead_status"] = lead_status
+		# The lead follows only once verified; one still in the funnel stays where it is.
+		result["lead_status_updated"] = lead_status == lead_status_for_loan(doc.status)
+
+		sibling_apps = frappe.get_list(
+			"A2C Loan Application",
+			filters={"lead_id": doc.lead_id},
+			fields=["name", "external_id"],
+		)
+		distinct_names = sorted({a["name"] for a in sibling_apps if a.get("name")})
+		distinct_external_ids = sorted({a["external_id"] for a in sibling_apps if a.get("external_id")})
+		has_mismatch = len(distinct_names) > 1 or len(distinct_external_ids) > 1
+		result["application_id_mismatch"] = has_mismatch
+		if has_mismatch:
+			result["conflicting_application_ids"] = sorted(
+				{a["external_id"] or a["name"] for a in sibling_apps if a["name"] != doc.name}
+			)
+	return result

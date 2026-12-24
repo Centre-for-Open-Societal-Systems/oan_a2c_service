@@ -246,7 +246,7 @@ Fetches current identity, active platform roles, and associated bank context.
     "roles": ["A2C Bank Admin"],
     "profiles": {
       "a2c": {
-        "user_type": "bank_admin",
+        "permissions": ["A2C Loan Product:read"],
         "bank": "Example Bank",
         "bank_id": "A2C-BANK-0001",
         "bank_code": "BNK001",
@@ -747,57 +747,49 @@ sequenceDiagram
     actor Admin as Bank Admin
     actor Agent as Bank Agent
     participant API as A2C API
+    participant Registry as Participant Registry
 
-    Admin->>API: POST invite_team_member<br/>(email, name, temp pwd)
-    API-->>Admin: Created with<br/>must_change_password=true
-    Agent->>API: POST auth.login<br/>(email, temp pwd)
-    API-->>Agent: 403<br/>PASSWORD_CHANGE_REQUIRED
-    Agent->>API: POST auth.set_initial_password<br/>(usr, temp pwd, new pwd)
-    API-->>Agent: Password set
-    Agent->>API: POST auth.login<br/>(email, new pwd)
-    API-->>Agent: JWT access token
+    Admin->>API: POST invite_team_member<br/>(email, names, woreda)
+    API->>Registry: Add staff record
+    Registry-->>Agent: Set-password email
+    Agent->>API: Partner sign-in
+    API-->>Agent: A2C user and bank binding
 ```
 
 ### Step 16: Invite Team Member (Bank Agent)
 
 **POST** `/v1/banks/me/team`
 
-Invites a loan officer / agent to join the bank with an initial temporary password.
+Adds a loan officer / agent to the bank in the participant registry, which emails them a link to set their password. A2C creates no user or password; the user and bank binding are made at their first partner sign-in.
 
-> **Security Rules:**
->
-> - Bank Admins can only create users with the role `A2C Bank Agent`.
-> - The invited user is automatically assigned a default `User Permission` binding them to the caller's bank.
-> - The account is created with `must_change_password: 1` flag, forcing the agent to rotate their password at initial sign-in.
+> The bank must be set up in the participant registry (`partner_id`, plus `participant_registry_api_url` and `staff_register_id` in settings).
 
 #### Expected Request Body
 
 ```json
 {
-  "email": "{{email}}",
-  "full_name": "{{full_name}}",
-  "password": "{{password}}",
-  "role": "{{role}}"
+  "email": "agent@bank.com",
+  "full_name": "Tigist",
+  "middle_name": "Bekele",
+  "last_name": "Alemu",
+  "phone_number": "+251911000000",
+  "gender": "Female",
+  "language": "am",
+  "role": "A2C Bank Agent",
+  "woreda": "<A2C Administrative Area name>"
 }
 ```
 
-#### Variables
-
-| Variable        | Type   | Required | Description                                          | Example          |
-| :-------------- | :----- | :------- | :--------------------------------------------------- | :--------------- |
-| `{{email}}`     | string | Yes      | Bank Agent corporate email                           | `agent@bank.com` |
-| `{{full_name}}` | string | Yes      | Bank Agent full name                                 | `Tigist Bekele`  |
-| `{{password}}`  | string | Yes      | Temporary password (min 8 chars, 1 letter, 1 number) | `TempPass123`    |
-| `{{role}}`      | string | No       | Must be `A2C Bank Agent` (default: `A2C Bank Agent`) | `A2C Bank Agent` |
+`middle_name` is the father's name and `last_name` the grandfather's. `woreda` is required for a Bank Agent.
 
 #### Success Response
 
 ```json
 {
   "status": "success",
-  "message": "Team member invited successfully.",
+  "message": "Invitation sent. Tigist will get an email to set a password.",
   "data": {
-    "message": "Team member invited successfully."
+    "message": "Invitation sent. Tigist will get an email to set a password."
   }
 }
 ```
@@ -810,43 +802,9 @@ The team management interface where administrators invite officers and review us
 
 ---
 
-### Step 17: Agent First-Time Login & Password Initialization
+### Step 17: Agent First Sign-In
 
-**POST** `/v1/auth/password/initial`
-
-When an invited agent attempts to log in with their temporary password, login rejects with `PASSWORD_CHANGE_REQUIRED`. The agent calls this endpoint (no token required) to exchange the temporary password for their permanent credential.
-
-#### Expected Request Body
-
-```json
-{
-  "usr": "{{usr}}",
-  "current_password": "{{current_password}}",
-  "new_password": "{{new_password}}"
-}
-```
-
-#### Variables
-
-| Variable               | Type   | Required | Description                          | Example                   |
-| :--------------------- | :----- | :------- | :----------------------------------- | :------------------------ |
-| `{{usr}}`              | string | Yes      | Agent email address                  | `agent@bank.com`          |
-| `{{current_password}}` | string | Yes      | Temporary password provided by Admin | `TempPass123`             |
-| `{{new_password}}`     | string | Yes      | Permanent complex password           | `MyNewSecurePassword123!` |
-
-#### Success Response
-
-```json
-{
-  "status": "success",
-  "message": "Password set successfully. Please sign in with your new password.",
-  "data": {
-    "message": "Password set successfully. Please sign in with your new password."
-  }
-}
-```
-
-![Pasted image 20260828132650](image/bank_onboarding_workflow/Pasted%20image%2020260828132650.png)
+The agent sets a password from the registry's email, then signs in through the partner login. Forgotten passwords use **Forgot password** on the sign-in page.
 
 ### Step 18: List Bank Team Members
 
@@ -910,37 +868,6 @@ Enables Bank Admins to enable/disable agent accounts, update display names, or m
   }
 }
 ```
-
----
-
-### Step 20: Reset Team Member Password (Admin Intervention)
-
-**POST** `/v1/banks/me/team/{userId}/password-reset`
-
-Issues a new temporary password for a Bank Agent who has forgotten their password or had their account compromised.
-
-#### Expected Request Body
-
-```json
-{
-  "email": "{{email}}",
-  "password": "{{password}}"
-}
-```
-
-#### Success Response
-
-```json
-{
-  "status": "success",
-  "message": "Temporary password issued. The agent must set their own password at next login.",
-  "data": {
-    "message": "Temporary password issued. The agent must set their own password at next login."
-  }
-}
-```
-
-![Pasted image 20260828132715](image/bank_onboarding_workflow/Pasted%20image%2020260828132715.png)
 
 ---
 
@@ -1593,7 +1520,7 @@ Fetches a paginated list of loan applications scoped to the caller's bank.
 
 **GET** `/v1/loan-applications/{id}/full-profile`
 
-Returns the complete underwriting record for one application: applicant identity, household composition, landholding, soil and moisture characteristics, certification, and current pipeline position. This is the endpoint a bank uses to review an applicant — it is keyed on the **application**, not the lead.
+Returns the complete underwriting record for one application: applicant identity and current pipeline position. This is the endpoint a bank uses to review an applicant — it is keyed on the **application**, not the lead.
 
 > **Note:** `get_basic_profile` is keyed on `lead_id` and requires DocPerm on `A2C Lead`, which bank roles do not hold. Use `get_full_profile` instead.
 
@@ -1621,8 +1548,7 @@ The response is a **flat object** — there are no nested `personal` / `farm_det
     "kebele": "Kebele 01",
     "language": "en",
     "phone_number": "+251911223344",
-    "id_type": "Fayda",
-    "id_number": "1234567890",
+    "fayda_id": "1234567890",
     "farmer_id": "FRM-2026-0001",
     "consent_id": "CNS-2026-0001",
     "loan_type": "Crop Loan",
@@ -1638,25 +1564,9 @@ The response is a **flat object** — there are no nested `personal` / `farm_det
     "current_step": 2,
     "loan_officer": "agent@bank.com",
     "creation": "2026-08-28T10:30:00+03:00",
-    "date_of_birth": "1985-04-12",
     "gender": "Male",
     "marital_status": "Married",
-    "size_of_family": 6,
-    "number_of_children": 4,
-    "no_of_females_family": 3,
-    "no_of_males_family": 3,
-    "source_of_income": "Farming",
-    "education_level": "Primary",
-    "family_member_owns_land_independently": false,
-    "total_farmland_size_as_landowner": 2.5,
-    "total_farmland_size_as_crop_sharing": 0.5,
-    "total_farmland_size_as_rented": 0.5,
-    "farmland_size_hectares": 3.5,
-    "land_ownership_status": "Owner",
-    "soil_fertility_minerals": "Clay Loam",
-    "moisture_levels": "Medium",
-    "certification_id": "CERT-0099",
-    "certification_photo_url": "/private/files/cert_0099.jpg"
+    "education_level": "Primary"
   }
 }
 ```
@@ -1858,7 +1768,6 @@ Every endpoint below is callable by a bank user. The **Role** column gives the m
 | **Team**          | `POST`      | `/v1/banks/me/team`                                    | Admin  | Invite Bank Agent team member                                 |
 | **Team**          | `GET`       | `/v1/banks/me/team`                                    | Admin  | List bank team members                                        |
 | **Team**          | `PATCH`     | `/v1/banks/me/team/{userId}`                           | Admin  | Update team member role/status                                |
-| **Team**          | `POST`      | `/v1/banks/me/team/{userId}/password-reset`            | Admin  | Reset agent temporary password                                |
 | **Dashboard**     | `GET`       | `/v1/banks/me/dashboard/stats`                         | Both   | Bank statistics & metric counters                             |
 | **Catalog**       | `POST`      | `/v1/banks/me/products`                                | Both   | Create loan product (single or bulk)                          |
 | **Catalog**       | `PATCH`     | `/v1/banks/me/products/{id}`                           | Both   | Update loan product parameters                                |
@@ -3215,20 +3124,22 @@ Automated lead intake from external telco systems (IVR, missed-call gateways) wi
 ```json
 {
   "phone_number": "{{phone_number}}",
-  "lead_source": "{{lead_source}}",
-  "external_ref_id": "{{external_ref_id}}",
+  "source": "{{source}}",
+  "external_id": "{{external_id}}",
   "timestamp": "{{timestamp}}"
 }
 ```
 
 #### Variables
 
-| Variable              | Type   | Required | Description                                          | Example                |
-| :-------------------- | :----- | :------- | :--------------------------------------------------- | :--------------------- |
-| `{{phone_number}}`    | string | Yes      | Caller phone number                                  | `+251911000000`        |
-| `{{lead_source}}`     | string | No       | `Missed Call`, `IVR`, `SMS` (default: `Missed Call`) | `Missed Call`          |
-| `{{external_ref_id}}` | string | No       | External telco transaction reference ID              | `TELCO-778899`         |
-| `{{timestamp}}`       | string | No       | Caller-reported ISO timestamp                        | `2026-09-14T09:00:00Z` |
+| Variable           | Type   | Required | Description                                          | Example                |
+| :----------------- | :----- | :------- | :--------------------------------------------------- | :--------------------- |
+| `{{phone_number}}` | string | Yes      | Caller phone number                                  | `+251911000000`        |
+| `{{source}}`       | string | No       | `Missed Call`, `IVR`, `SMS` (default: `Missed Call`) | `Missed Call`          |
+| `{{external_id}}`  | string | No       | The lead's id in the sending system (leads-api)      | `leads-778899`         |
+| `{{timestamp}}`    | string | No       | Caller-reported ISO timestamp                        | `2026-09-14T09:00:00Z` |
+
+**Voice note.** An IVR call can bring the caller's recording: send `multipart/form-data` with the fields above and one file, MP3 or WAV, up to 10 MB. The file is checked by its contents, kept privately on the lead, and linked from that call's line in the lead's call history (`voice_note`). A bad file refuses the whole call.
 
 #### Success Response
 
@@ -3692,8 +3603,7 @@ Retrieves the full borrower profile, farm data, and live underwriting pipeline s
     "kebele": "Gudina",
     "language": "om",
     "phone_number": "+251911000000",
-    "id_type": "National ID",
-    "id_number": "NID-992811",
+    "fayda_id": "NID-992811",
     "farmer_id": "FAYDA-ETH-001",
     "consent_id": "CONREQ-2026-0001",
     "loan_type": "Crop Loan",
@@ -3710,16 +3620,8 @@ Retrieves the full borrower profile, farm data, and live underwriting pipeline s
     "current_step": 1,
     "loan_officer": null,
     "creation": "2026-08-20T10:30:00+03:00",
-    "date_of_birth": "1988-04-12",
     "gender": "Male",
-    "marital_status": "Married",
-    "size_of_family": 5,
-    "farmland_size_hectares": "3.0",
-    "land_ownership_status": "Owner",
-    "soil_fertility_minerals": "High",
-    "moisture_levels": "Optimal",
-    "certification_id": "CERT-2026-01",
-    "certification_photo_url": "/private/files/cert.png"
+    "marital_status": "Married"
   }
 }
 ```
@@ -3817,10 +3719,7 @@ Fetches farmer identity summary and recent loan applications for rendering the b
       "farmer_id": "FAYDA-ETH-001",
       "region": "Oromia",
       "woreda": "East Hararge",
-      "kebele": "Gudina",
-      "farmland_size_hectares": "3.0",
-      "land_ownership_status": "Owner",
-      "source_of_income": "Farming"
+      "kebele": "Gudina"
     },
     "recent_applications": [
       {
@@ -3869,7 +3768,6 @@ The complete catalog of all 95 marketplace API endpoints across all platform fun
 | **Team Management**   | `POST`      | `/v1/banks/me/team`                                    | Bank Admin                  | Invite Bank Agent team member             |
 | **Team Management**   | `GET`       | `/v1/banks/me/team`                                    | Bank Admin                  | List bank team members                    |
 | **Team Management**   | `PATCH`     | `/v1/banks/me/team/{userId}`                           | Bank Admin                  | Update team member role/status            |
-| **Team Management**   | `POST`      | `/v1/banks/me/team/{userId}/password-reset`            | Bank Admin                  | Reset agent temporary password            |
 | **Seller Dashboard**  | `GET`       | `/v1/banks/me/dashboard/stats`                         | Bank Admin / Agent          | Bank statistics & metric counters         |
 | **Product Catalog**   | `POST`      | `/v1/banks/me/products`                                | Bank Admin / Agent          | Create loan product (single or bulk)      |
 | **Product Catalog**   | `PATCH`     | `/v1/banks/me/products/{id}`                           | Bank Admin / Agent          | Update loan product parameters            |

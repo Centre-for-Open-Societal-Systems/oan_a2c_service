@@ -7,14 +7,18 @@ dispatch, status) belongs to ``oan_messaging_service``; see ``notify.py``.
 Event                   Raised by
 ======================  ===================================================================
 application_submitted   ``api/v1/farmer/applications.py`` ``submit_application``
-stage_changed           ``api/v1/loan_applications.py`` ``update_loan_status`` (In Transition)
-application_approved    same, when the bank's stage label is "Approved" (bank-defined)
-application_rejected    same, Reject transition (status Rejected)
-loan_disbursed          same, Complete transition **only** when the stage label is "Disbursed"
-application_completed   same, Complete transition with any other stage label: a neutral
-                        notice, because a bank may complete before paying out
+stage_changed           ``api/v1/loan_applications.py`` ``update_loan_status`` (an undecided state)
+application_approved    same, when the stage label (or the state, with no stage) is "Approved"
+application_rejected    same, to a terminal state styled Danger (Rejected)
+loan_disbursed          same, to a terminal state styled Success **only** when the stage label
+                        (or the state) is "Disbursed"
+application_completed   same, to a terminal Success state under any other label: a neutral
+                        notice, because a bank may close before paying out
 visit_scheduled         A2C Visit Schedule inserted with status Scheduled
 visit_cancelled         A2C Visit Schedule status changed to Cancelled
+lead_assigned           A2C Lead's ``assigned_to`` set, with no upcoming visit; to the agent
+lead_assigned_visit     same with an upcoming visit, or a visit scheduled on an assigned lead;
+                        to the agent. A visit on an unassigned lead sends the agent nothing
 ======================  ===================================================================
 
 The wording is a core Notification per event, seeded by ``setup/notifications.py`` and
@@ -33,16 +37,19 @@ EXPIRY_SAFETY_MARGIN = timedelta(minutes=5)
 def event_for_transition(new_status: str, stage_label: str | None) -> str | None:
 	"""Map an application status or stage change to a farmer event (``None``: no SMS).
 
-	``new_status`` is the application ``status`` after the transition; ``stage_label`` is
-	the bank-defined stage. Banks name their own stages, so "Approved" and "Disbursed"
-	are matched by label, and each bank confirms its labels.
+	``new_status`` is the application's loan workflow state after the transition;
+	``stage_label`` is the bank-defined stage. What the state means is read off the
+	workflow (loan_workflow.py); "Approved" and "Disbursed" are matched by the stage label,
+	or by the state's name when the bank has no stage for it.
 	"""
-	label = (stage_label or "").strip().lower()
-	if new_status == "Rejected":
+	from oan_a2c.a2c_marketplace.loan_workflow import pending_states, rejected_states, successful_states
+
+	label = (stage_label or new_status or "").strip().lower()
+	if new_status in rejected_states():
 		return "application_rejected"
-	if new_status == "Completed":
+	if new_status in successful_states():
 		return "loan_disbursed" if label == "disbursed" else "application_completed"
-	if new_status == "In Transition" and label:
+	if new_status in pending_states():
 		return "application_approved" if label == "approved" else "stage_changed"
 	return None
 

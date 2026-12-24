@@ -72,7 +72,8 @@
    "report": 1,
    "share": 1,
    "write": 1,
-   "role": "A2C Farmer"
+   "role": "A2C Farmer",
+   "if_owner": 1
   },
   {
    "create": 1,
@@ -84,7 +85,8 @@
    "report": 1,
    "share": 1,
    "write": 1,
-   "role": "A2C Bank Agent"
+   "role": "A2C Bank Agent",
+   "if_owner": 1
   },
   {
    "create": 1,
@@ -96,7 +98,8 @@
    "report": 1,
    "share": 1,
    "write": 1,
-   "role": "A2C Development Agent"
+   "role": "A2C Development Agent",
+   "if_owner": 1
   },
   {
    "create": 1,
@@ -108,7 +111,8 @@
    "report": 1,
    "share": 1,
    "write": 1,
-   "role": "A2C Bank Admin"
+   "role": "A2C Bank Admin",
+   "if_owner": 1
   }
  ],
  "row_format": "Dynamic",

@@ -1,4 +1,4 @@
-"""Seed the farmer SMS wording as core Notification records.
+"""Seed the SMS wording as core Notification records.
 
 One Notification per event on core's "Method" trigger: ``oan_messaging/notify.py`` fires
 them explicitly from the code that changes an application or visit, finds them by event
@@ -7,7 +7,7 @@ an event sends at all, is therefore editable on the desk. Existing records are n
 overwritten, so an admin's edits survive a migrate.
 
 Each text must fit one SMS part (160 GSM-7 characters, 70 with any Amharic character) at
-the longest bank name (30), stage (30), place (40) and visit reference A2C substitutes;
+the longest bank name (30), stage (30) and visit address (70) A2C substitutes;
 ``queue_sms`` refuses a longer one and logs it.
 
 No amounts, rejection reasons or other free text typed by bank staff. The consent OTP
@@ -18,6 +18,7 @@ import frappe
 
 LOAN_APPLICATION = "A2C Loan Application"
 VISIT_SCHEDULE = "A2C Visit Schedule"
+LEAD = "A2C Lead"
 
 #: (event code, title, document type, English text, Jinja arguments)
 NOTIFICATION_EVENTS = (
@@ -67,17 +68,38 @@ NOTIFICATION_EVENTS = (
 		"visit_scheduled",
 		"Visit Scheduled",
 		VISIT_SCHEDULE,
-		"OAN Credit: an agent will visit you on {0} at {1}, at {2}. Visit ref {3}.",
-		("date", "time", "place", "visit"),
+		"OAN Credit: an agent will visit you on {0} at {1}, at {2}.",
+		("date", "time", "place"),
 	),
 	(
 		"visit_cancelled",
 		"Visit Cancelled",
 		VISIT_SCHEDULE,
-		"OAN Credit: agent visit {0} on {1} is cancelled. Your agent will contact you to book a new time.",
-		("visit", "date"),
+		"OAN Credit: the agent visit on {0} is cancelled. Your agent will contact you to book a new time.",
+		("date",),
+	),
+	# These two go to the agent a lead is assigned to, not to the farmer.
+	(
+		"lead_assigned",
+		"Lead Assigned",
+		LEAD,
+		"OAN Credit: lead {0} has been assigned to you. Open the app to see the details.",
+		("lead",),
+	),
+	(
+		"lead_assigned_visit",
+		"Lead Assigned With Visit",
+		LEAD,
+		"OAN Credit: visit a farmer interested in a loan on {0} at {1}. Address: {2}",
+		("date", "time", "place"),
 	),
 )
+
+
+def notification_message(code: str, source: str, args: tuple[str, ...]) -> str:
+	"""The Jinja message of an event. The English text is the translation key; the context
+	keeps it stable."""
+	return "{{ _(%r, context=%r).format(%s) }}" % (source, f"A2C SMS {code}", ", ".join(args))
 
 
 def seed_notifications() -> None:
@@ -95,9 +117,7 @@ def seed_notifications() -> None:
 				"event": "Method",
 				"method": code,
 				"channel": "SMS",
-				# The English text is the translation key; the context keeps it stable.
-				"message": "{{ _(%r, context=%r).format(%s) }}"
-				% (source, f"A2C SMS {code}", ", ".join(args)),
+				"message": notification_message(code, source, args),
 				"message_type": "Plain Text",
 				# Not is_standard: a standard Notification loads from a file and refuses
 				# desk edits outside developer mode.

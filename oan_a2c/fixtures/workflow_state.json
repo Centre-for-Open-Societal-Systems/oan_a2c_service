@@ -115,5 +115,59 @@
   "name": "Cancelled",
   "style": "",
   "workflow_state_name": "Cancelled"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow State",
+  "icon": "",
+  "modified": "2026-06-29 13:03:15.924890",
+  "name": "Assigned to Bank Agent",
+  "style": "Info",
+  "workflow_state_name": "Assigned to Bank Agent"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow State",
+  "icon": "",
+  "modified": "2026-06-29 13:03:15.924890",
+  "name": "Assigned to Development Agent",
+  "style": "Info",
+  "workflow_state_name": "Assigned to Development Agent"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow State",
+  "icon": "",
+  "modified": "2026-06-29 13:03:15.924890",
+  "name": "Loan Application In Review",
+  "style": "Warning",
+  "workflow_state_name": "Loan Application In Review"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow State",
+  "icon": "",
+  "modified": "2026-06-29 13:03:15.924890",
+  "name": "Loan Approved",
+  "style": "Success",
+  "workflow_state_name": "Loan Approved"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow State",
+  "icon": "",
+  "modified": "2026-06-29 13:03:15.924890",
+  "name": "Loan Rejected",
+  "style": "Danger",
+  "workflow_state_name": "Loan Rejected"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow State",
+  "icon": "",
+  "modified": "2026-06-29 13:03:15.924890",
+  "name": "Loan Disbursed",
+  "style": "Success",
+  "workflow_state_name": "Loan Disbursed"
  }
 ]

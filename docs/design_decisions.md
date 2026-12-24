@@ -101,7 +101,7 @@ Login, refresh, logout and the password flows, and the middleware that reads the
 **Why.**
 
 - Stable, resource-shaped URLs do not change when a Python file is moved or renamed. The old dotted paths did.
-- An OpenAPI spec and the APISIX config are generated from the declared routes, so documentation and gateway cannot drift from the code.
+- An OpenAPI spec and the APISIX config are generated from the declared routes, and CI fails when the committed files are stale. `openapi/catalog.yaml` adds what the code does not declare; it can describe a route but not add one.
 - Routes marked as guest are also registered as exempt in the JWT middleware from the same declaration, so the two lists cannot drift apart.
 - Partners never hold Frappe credentials. Revoking a partner means removing its gateway key, not rotating a platform secret.
 
@@ -227,7 +227,7 @@ The roles are kept in sync on every migrate. Changing a role's Desk access re-ty
 | `wp_termmeta`            | _(dropped)_               | No use for it yet.                                                                                                                                    |
 | `wp_term_relationships`  | Term Relationship         | Categories and tags only.                                                                                                                             |
 | Attribute taxonomies     | Attribute Lookup          | Attributes (crop, region, farmer type) are written straight to the lookup instead of through the relationship table. One table to filter, no sync.    |
-| `wc_product_meta_lookup` | Loan Product Lookup       | Kept in sync on every product change. Not read by the catalog yet (see 12).                                                                           |
+| `wc_product_meta_lookup` | _(dropped)_               | Nothing read it; the catalog queries the product table directly. Add a lookup when a measured query needs one.                                        |
 | Variable products        | _(dropped)_               | Every product is flat: one set of terms.                                                                                                              |
 | Order item snapshot      | Application Term Snapshot | See 15.                                                                                                                                               |
 
@@ -277,7 +277,7 @@ The roles are kept in sync on every migrate. Changing a role's Desk access re-ty
 **Known gaps.**
 
 - Text search uses `LIKE '%word%'`, which cannot use an index. Fine at today's size.
-- The catalog reads the product table directly, not the Loan Product Lookup. Add lookups when a measured query needs them.
+- The catalog reads the product table directly. Add a lookup table when a measured query needs one.
 
 ---
 

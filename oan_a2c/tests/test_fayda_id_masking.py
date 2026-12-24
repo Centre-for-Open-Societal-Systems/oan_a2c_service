@@ -136,12 +136,15 @@ class TestFaydaIdMaskedForDevelopmentAgent(ApiTestCase):
 				"phone_number": cls.phone,
 				"lead_source": "Agent Entry",
 				"status": "Active",
+				"assigned_to": cls.dev_agent,
 			}
 		).insert(ignore_permissions=True)
 
+		cls.farmer_data = json.dumps(composite_message(cls.fayda, "Abebe", "Kebede", cls.phone))
 		cls.consent = frappe.get_doc(
 			{
 				"doctype": "A2C Consent Request",
+				"raw_consent_data": cls.farmer_data,
 				"farmer": f"openg2p-fm-{cls.h}",
 				"farmer_fayda_id": cls.fayda,
 				"reference_doctype": "A2C Lead",
@@ -152,7 +155,6 @@ class TestFaydaIdMaskedForDevelopmentAgent(ApiTestCase):
 			}
 		).insert(ignore_permissions=True, ignore_mandatory=True)
 
-		cls.farmer_data = json.dumps(composite_message(cls.fayda, "Abebe", "Kebede", cls.phone))
 		cls.profile = frappe.get_doc(
 			{
 				"doctype": "A2C Farmer Profile",
@@ -161,9 +163,7 @@ class TestFaydaIdMaskedForDevelopmentAgent(ApiTestCase):
 				"first_name": "Abebe",
 				"last_name": "Kebede",
 				"phone_number": cls.phone,
-				"id_type": "uid",
-				"id_number": cls.fayda,
-				"farmer_data_json": cls.farmer_data,
+				"fayda_id": cls.fayda,
 			}
 		).insert(ignore_permissions=True, ignore_mandatory=True)
 		frappe.db.set_value(
@@ -196,9 +196,7 @@ class TestFaydaIdMaskedForDevelopmentAgent(ApiTestCase):
 				"last_name": "Kebede",
 				"phone_number": cls.phone,
 				"farmer_id": f"FR-TEST-{cls.h}",
-				"id_type": "uid",
-				"id_number": cls.fayda,
-				"farmer_data_json": cls.farmer_data,
+				"fayda_id": cls.fayda,
 			}
 		).insert(ignore_permissions=True)
 
@@ -254,13 +252,12 @@ class TestFaydaIdMaskedForDevelopmentAgent(ApiTestCase):
 		self.assert_no_full_id(res)
 
 	def test_full_profile_masks_the_profile_data_when_the_application_has_no_id(self):
-		"""The registry data falls back to the profile's copy; the consent's ID still masks it."""
+		"""The registry data falls back to the profile's consent; the consent's ID still masks it."""
 		frappe.db.set_value(
 			"A2C Loan Application",
 			self.app.name,
-			{"id_type": None, "id_number": None, "farmer_data_json": None},
+			{"fayda_id": None, "consent_id": None},
 		)
-		frappe.db.set_value("A2C Farmer Profile", self.profile.name, "farmer_data_json", self.farmer_data)
 		frappe.set_user(self.dev_agent)
 		res = get_full_profile(application_id=self.app.name)
 
@@ -273,7 +270,6 @@ class TestFaydaIdMaskedForDevelopmentAgent(ApiTestCase):
 
 		self.assertIsNotNone(row)
 		self.assertEqual(row["fayda_id"], self.masked)
-		self.assertEqual(row["id_number"], self.masked)
 		self.assert_no_full_id(row)
 
 	def test_agent_can_still_search_the_list_by_fayda_id(self):
@@ -318,9 +314,7 @@ class TestFaydaIdMaskedForDevelopmentAgent(ApiTestCase):
 		self.assert_no_full_id(res)
 
 		frappe.set_user("Administrator")
-		self.assertEqual(
-			frappe.db.get_value("A2C Loan Application", app_id, ["id_type", "id_number"]), ("uid", self.fayda)
-		)
+		self.assertEqual(frappe.db.get_value("A2C Loan Application", app_id, "fayda_id"), self.fayda)
 		frappe.set_user(self.dev_agent)
 		self.assertEqual(get_full_profile(application_id=app_id)["data"]["fayda_id"], self.masked)
 
@@ -336,7 +330,7 @@ class TestFaydaIdMaskedForDevelopmentAgent(ApiTestCase):
 
 			row = self._list_row()
 			self.assertIsNotNone(row, user)
-			self.assertEqual((row["fayda_id"], row["id_number"]), (self.fayda, self.fayda), user)
+			self.assertEqual(row["fayda_id"], self.fayda, user)
 
 	def test_farmer_still_sees_their_own_full_id(self):
 		frappe.set_user(self.farmer)

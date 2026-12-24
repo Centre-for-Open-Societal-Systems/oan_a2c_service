@@ -566,7 +566,7 @@ class TestFarmerApplicationCreation(FarmerB2CFixtures):
 		self.assertEqual(doc.application_source, "Self Service")
 		self.assertFalse(doc.lead_id, "the B2C flow deliberately creates no A2C Lead")
 		self.assertEqual(doc.farmer_profile, self.profile_a.name)
-		self.assertEqual(doc.status, "Active")
+		self.assertEqual(doc.status, "Draft")
 
 	def test_application_syncs_loan_type_and_term_snapshot_from_product(self):
 		"""When an application is created, loan_type and term_snapshot are automatically derived."""
@@ -619,7 +619,6 @@ class TestFarmerApplicationCreation(FarmerB2CFixtures):
 			"gender",
 			"marital_status",
 			"education_level",
-			"total_farmland_size_as_landowner",
 		):
 			self.assertNotIn(removed_field, farmer_app)
 
@@ -997,7 +996,7 @@ class TestFarmerProfileAndConsent(FarmerB2CFixtures):
 				"requested_amount": 200,
 				"loan_amount": 200,
 				"consent_id": cr_approved.name,
-				"status": "Active",
+				"status": "Draft",
 				"current_step": 1,
 				"first_name": "DevSubmitted",
 				"last_name": "DevTest",
@@ -1008,7 +1007,7 @@ class TestFarmerProfileAndConsent(FarmerB2CFixtures):
 		frappe.set_user(self.dev_agent)
 		res = submit_application(application_id=app.name)
 		self.assertEqual(res["status"], "success")
-		self.assertEqual(frappe.db.get_value("A2C Loan Application", app.name, "status"), "In Transition")
+		self.assertEqual(frappe.db.get_value("A2C Loan Application", app.name, "status"), "Submitted")
 
 
 class TestProductDetailPermissions(FarmerB2CFixtures):

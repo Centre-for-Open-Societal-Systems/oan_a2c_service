@@ -25,20 +25,41 @@ from oan_auth_service.api.utils import (
 )
 from pydantic import BaseModel, Field, model_validator
 
+from oan_a2c.a2c_marketplace import registry_agents
+from oan_a2c.a2c_marketplace.administrative_area import LOCATION_LEVELS, location_names
 from oan_a2c.a2c_marketplace.farmer_identity import (
 	find_profiles_by_fayda_id,
 	get_or_create_profile_for_fayda_id,
 )
-from oan_a2c.a2c_marketplace.permissions import is_platform_admin
-from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
+from oan_a2c.a2c_marketplace.lead_status import (
+	ACTIVE,
+	ASSIGNED_BANK_AGENT,
+	ASSIGNED_DEVELOPMENT_AGENT,
+	REJECTED,
+	VERIFIED_STATUSES,
+	lead_statuses,
+	terminal_lead_statuses,
+)
+from oan_a2c.a2c_marketplace.lead_workflow import log_lead_status_change
+from oan_a2c.a2c_marketplace.permissions import (
+	assert_can_work_lead,
+	assigned_status_for,
+	bank_filters,
+	can_manage_all_leads,
+	get_user_bank,
+	is_platform_admin,
+	lead_worker_roles,
+	visible_lead_statuses,
+)
 from oan_a2c.api.auth import (
-	_SYNTHETIC_USER_DOMAIN,
+	_SYNTHETIC_USER_DOMAINS,
 	account_email,
 	resolve_user_emails,
 	user_by_email,
 	user_display_email,
 )
-from oan_a2c.api.utils import apply_status_transition
+from oan_a2c.api.utils import apply_status_transition, file_download_response
+from oan_a2c.api.v1 import da_services_client
 
 route = prefixed("/api")
 
@@ -119,7 +140,7 @@ class LeadIDSchema(BaseModel):
 
 class UpdateLeadStatusSchema(BaseModel):
 	lead_id: str = Field(..., min_length=1, max_length=140)
-	status: Literal["Active", "Verified", "Processed", "Granted", "Rejected", "Dormant"]
+	status: Literal["Rejected"]
 	reason: str | None = Field(None, max_length=2000)
 
 
@@ -129,9 +150,20 @@ class GetAssignableUsersSchema(BaseModel):
 	page_length: int | None = Field(None, ge=1, le=100)
 
 
+class GetAssignableAgentsSchema(BaseModel):
+	lead_id: str = Field(..., min_length=1, max_length=140)
+	source: Literal["da", "bank_agent"] | None = None
+	search_query: str | None = Field(None, max_length=140)
+	start: int | None = Field(None, ge=0)
+	page_length: int | None = Field(None, ge=1, le=100)
+
+
 class AssignLeadSchema(BaseModel):
 	lead_id: str = Field(..., min_length=1, max_length=140)
 	assigned_to: str = Field(..., min_length=1, max_length=140)
+	# A registry agent: `assigned_to` is their email (bank agent) or registry ID (DA).
+	agent_kind: Literal["da", "bank_agent"] | None = None
+	agent_id: str | None = Field(None, max_length=140)
 
 
 class AddLeadCommentSchema(BaseModel):
@@ -148,16 +180,13 @@ class ScheduleVisitSchema(BaseModel):
 	lead_id: str = Field(..., min_length=1, max_length=140)
 	visit_date: str = Field(..., min_length=1, max_length=50)
 	visit_time: str = Field(..., min_length=1, max_length=50)
-	region: str = Field(..., min_length=1, max_length=140)
-	zone: str = Field(..., min_length=1, max_length=140)
-	woreda: str = Field(..., min_length=1, max_length=140)
-	kebele: str = Field(..., min_length=1, max_length=140)
+	administrative_area: str = Field(..., min_length=1, max_length=140)
 	meeting_location: str | None = Field(None, max_length=255)
 	notes: str | None = Field(None, max_length=2000)
 
 
 class GetVisitSchedulesSchema(BaseModel):
-	lead_id: str | None = None
+	lead_id: str = Field(..., min_length=1, max_length=140)
 	fayda_id: str | None = Field(None, max_length=140)
 	start_date: SafeDate = None
 	end_date: SafeDate = None
@@ -171,7 +200,7 @@ class UpdateVisitScheduleStatusSchema(BaseModel):
 	status: Literal["Scheduled", "Completed", "Cancelled", "Missed"]
 
 
-@route("/v1/leads", methods=("GET",), summary="List and search leads")
+@route("/v1/leads", methods=("GET",), summary="List and search leads", tier="crm-internal")
 @validate_request(GetLeadsSchema)
 @handle_api_errors
 @api_doc(summary="List and search leads", tags=["CRM - Leads & Field Ops"])
@@ -218,8 +247,7 @@ def get_leads(**kwargs):
 	# Apply Status Filter (single or comma-separated multi-value)
 	# Note: Should we check if the status string is valid and raise a ValidationError if not?
 	if status:
-		allowed_statuses = ("Active", "Verified", "Processed", "Granted", "Rejected", "Dormant")
-		valid_statuses = parse_multi_value(status, allowed_statuses)
+		valid_statuses = parse_multi_value(status, lead_statuses())
 		if valid_statuses:
 			filters.append(["status", "in", valid_statuses])
 
@@ -345,6 +373,7 @@ def get_leads(**kwargs):
 			"status",
 			"assigned_to",
 			"assigned_date",
+			"assignee_name",
 			"farmer_profile",
 			"creation",
 		],
@@ -354,6 +383,21 @@ def get_leads(**kwargs):
 		page_length=page_length,
 		order_by=order_by,
 	)
+
+	# An assigned lead carries only the User link; show that user's name, not their login id.
+	assigned_users = {lead["assigned_to"] for lead in leads if lead.get("assigned_to")}
+	if assigned_users:
+		user_names = dict(
+			frappe.get_all(  # bank-scope-exempt: User is not a bank-scoped doctype
+				"User",
+				filters={"name": ["in", list(assigned_users)]},
+				fields=["name", "full_name"],
+				as_list=True,
+			)
+		)
+		for lead in leads:
+			if lead.get("assigned_to") and not lead.get("assignee_name"):
+				lead["assignee_name"] = user_names.get(lead["assigned_to"]) or None
 
 	# Fetch linked loan_type and loan_amount from Credit Information for each lead in a single query (resolving N+1 query issue)
 	if leads:
@@ -425,12 +469,14 @@ def get_leads(**kwargs):
 			for profile in frappe.get_all(
 				"A2C Farmer Profile",
 				filters={"name": ["in", profile_ids]},
-				fields=["name", "region", "woreda", "kebele"],
+				fields=["name", "administrative_area", "region", "woreda", "kebele"],
 			):
 				profile_map[profile["name"]] = profile
 
 		for lead in leads:
 			profile = profile_map.get(lead.get("farmer_profile"))
+			# The area is what the visit scheduler prefills; the names are for display and filters.
+			lead["administrative_area"] = profile.get("administrative_area") if profile else None
 			lead["region"] = profile.get("region") if profile else None
 			lead["woreda"] = profile.get("woreda") if profile else None
 			lead["kebele"] = profile.get("kebele") if profile else None
@@ -449,7 +495,7 @@ def get_leads(**kwargs):
 	return success_response(data=leads, message="Leads retrieved successfully", pagination=pagination)
 
 
-@route("/v1/leads", methods=("POST",), summary="Create a lead")
+@route("/v1/leads", methods=("POST",), summary="Create a lead", tier="crm-internal")
 @validate_request(CreateLeadSchema)
 @handle_api_errors
 @api_doc(summary="Create a lead", tags=["CRM - Leads & Field Ops"])
@@ -501,11 +547,13 @@ def create_lead(**kwargs):
 	lead.email = email
 	lead.lead_source = lead_source
 	lead.external_id = external_id
-	lead.status = "Active"
-	# A lead belongs to whoever created it: auto-assign to the creator so it shows
-	# up as "my lead" and (per the edit rule) only they can edit it.
-	lead.assigned_to = frappe.session.user
-	lead.assigned_date = frappe.utils.nowdate()
+	lead.status = ACTIVE
+	# A lead an agent creates is theirs: assigned to the creator so it shows up as "my
+	# lead" and they can take its consent. It stays Active until verification, which then
+	# moves it to the assigned status. A helpdesk's stays unassigned, for it to hand out.
+	if not can_manage_all_leads():
+		lead.assigned_to = frappe.session.user
+		lead.assigned_date = frappe.utils.nowdate()
 	lead.insert(ignore_permissions=False)
 
 	audit_event = frappe.new_doc("A2C Lead Audit Event")
@@ -534,7 +582,7 @@ def create_lead(**kwargs):
 	)
 
 
-@route("/v1/leads/summary", methods=("GET",), summary="Get lead counts by status")
+@route("/v1/leads/summary", methods=("GET",), summary="Get lead counts by status", tier="crm-internal")
 @handle_api_errors
 @api_doc(summary="Get lead counts by status", tags=["CRM - Leads & Field Ops"])
 def get_lead_summary():
@@ -545,7 +593,7 @@ def get_lead_summary():
 	# 1. Enforce Role-Based Access Control
 	frappe.has_permission("A2C Lead", "read", throw=True)
 
-	allowed_statuses = ("Active", "Verified", "Processed", "Granted", "Rejected", "Dormant")
+	allowed_statuses = visible_lead_statuses()
 	counts_by_status = {st: 0 for st in allowed_statuses}
 	total_count = 0
 
@@ -591,7 +639,7 @@ def get_lead_summary():
 	)
 
 
-@route("/v1/leads/metadata", methods=("GET",), summary="Get lead form dropdown options")
+@route("/v1/leads/metadata", methods=("GET",), summary="Get lead form dropdown options", tier="crm-internal")
 @handle_api_errors
 @api_doc(summary="Get lead form dropdown options", tags=["CRM - Leads & Field Ops"])
 def get_lead_metadata():
@@ -601,29 +649,23 @@ def get_lead_metadata():
 	"""
 	frappe.has_permission("A2C Lead", "read", throw=True)
 
-	# This payload is derived purely from doctype Select options, which only change on
-	# migrate. Cache it for an hour instead of recomputing meta on every call (this endpoint
-	# fires on every New Lead form mount). The cache key is global (not user-scoped) because
-	# the options are identical for all users; RBAC is still enforced above on every request.
-	cache_key = "a2c_lead_metadata"
-	cached = frappe.cache().get_value(cache_key)
-	if cached:
-		return success_response(data=cached, message="Lead metadata retrieved successfully")
-
-	meta = frappe.get_meta("A2C Lead")
-	status_field = meta.get_field("status")
-	source_field = meta.get_field("lead_source")
-
-	statuses = status_field.options.split("\n") if status_field else []
-	sources = source_field.options.split("\n") if source_field else []
-
-	data = {"statuses": statuses, "sources": sources}
-	frappe.cache().set_value(cache_key, data, expires_in_sec=3600)
+	# The statuses come from the lead workflow (loan states included, see lead_status.py),
+	# read from its cached definition; the sources are the doctype's Select options.
+	source_field = frappe.get_meta("A2C Lead").get_field("lead_source")
+	data = {
+		"statuses": list(visible_lead_statuses()),
+		"sources": source_field.options.split("\n") if source_field else [],
+	}
 
 	return success_response(data=data, message="Lead metadata retrieved successfully")
 
 
-@route("/v1/leads/<lead_id>/credit-info", methods=("POST",), summary="Add credit information for a lead")
+@route(
+	"/v1/leads/<lead_id>/credit-info",
+	methods=("POST",),
+	summary="Add credit information for a lead",
+	tier="crm-internal",
+)
 @validate_request(AddLeadCreditInfoSchema)
 @handle_api_errors
 @api_doc(summary="Add credit information for a lead", tags=["CRM - Leads & Field Ops"])
@@ -633,11 +675,11 @@ def add_lead_credit_info(**kwargs):
 
 	A lead has exactly one credit entry (A2C-561): a second add is refused (edit the
 	existing one with update_lead_credit_info), and so is an add once the lead is
-	Verified or later.
+	rejected or on a loan application.
 
 	Security & Validation:
 	  - Enforces JWT session validation.
-	  - Checks user has 'write' permission on the lead and 'create' permission on A2C Credit Information.
+	  - Checks user has 'read' access to the lead (agents read the leads assigned to them) and 'create' permission on A2C Credit Information.
 	  - Validates and sanitizes parameters.
 	"""
 	lead_id = kwargs.get("lead_id")
@@ -650,11 +692,17 @@ def add_lead_credit_info(**kwargs):
 		purpose_message = strip_html(purpose_message)
 
 	# Verify permissions first to prevent pre-auth resource enumeration
-	frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 	frappe.has_permission("A2C Credit Information", "create", throw=True)
 
-	if not frappe.db.exists("A2C Lead", lead_id):
+	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
+	if not lead_status:
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
+	if lead_status in terminal_lead_statuses():
+		frappe.throw(
+			_("Credit information cannot be added because the lead is already {0}.").format(_(lead_status)),
+			frappe.ValidationError,
+		)
 
 	# The controller checks the one-entry rule, the lead status and the product (its
 	# status, its bank's status and the amount range), and derives the loan type from
@@ -682,7 +730,12 @@ def add_lead_credit_info(**kwargs):
 	)
 
 
-@route("/v1/leads/<lead_id>/credit-info", methods=("GET",), summary="List credit information for a lead")
+@route(
+	"/v1/leads/<lead_id>/credit-info",
+	methods=("GET",),
+	summary="List credit information for a lead",
+	tier="crm-internal",
+)
 @validate_request(LeadIDSchema)
 @handle_api_errors
 @api_doc(summary="List credit information for a lead", tags=["CRM - Leads & Field Ops"])
@@ -719,6 +772,7 @@ def get_lead_credit_infos(**kwargs):
 	"/v1/leads/<lead_id>/credit-info/<credit_info_id>",
 	methods=("PATCH",),
 	summary="Edit a lead's credit information",
+	tier="crm-internal",
 )
 @validate_request(UpdateLeadCreditInfoSchema)
 @handle_api_errors
@@ -736,11 +790,17 @@ def update_lead_credit_info(**kwargs):
 	lead_id = kwargs.get("lead_id")
 	credit_info_id = kwargs.get("credit_info_id")
 
-	frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 	frappe.has_permission("A2C Credit Information", "write", doc=credit_info_id, throw=True)
 
-	if not frappe.db.exists("A2C Lead", lead_id):
+	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
+	if not lead_status:
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
+	if lead_status in terminal_lead_statuses():
+		frappe.throw(
+			_("Credit information cannot be edited because the lead is already {0}.").format(_(lead_status)),
+			frappe.ValidationError,
+		)
 	if frappe.db.get_value("A2C Credit Information", credit_info_id, "lead") != lead_id:
 		frappe.throw(
 			_("Credit Information {0} not found for lead {1}").format(credit_info_id, lead_id),
@@ -783,68 +843,60 @@ def update_lead_credit_info(**kwargs):
 	)
 
 
-@route("/v1/leads/<lead_id>/status", methods=("PATCH",), summary="Update a lead's status")
+@route(
+	"/v1/leads/<lead_id>/status", methods=("PATCH",), summary="Update a lead's status", tier="crm-internal"
+)
 @validate_request(UpdateLeadStatusSchema)
 @handle_api_errors
 @api_doc(summary="Update a lead's status", tags=["CRM - Leads & Field Ops"])
 def update_lead_status(**kwargs):
 	"""
-	Updates the status of an A2C Lead.
+	Rejects an A2C Lead. Rejecting is the only status a person sets: every other status
+	follows the lead's assignment, its consent or its loan application.
 	Enforces:
 	  - JWT authentication.
-	  - Role permissions ('write' on A2C Lead).
-	  - Terminal locking (cannot change status if current status is Processed, Rejected, Granted, or Dormant).
-	  - Inserts the reason/internal notes as a timeline comment.
+	  - 'write' on A2C Lead, which only the helpdesks and platform admins hold.
+	  - The A2C Lead Workflow: a rejected lead, or one on a loan application, cannot be rejected.
+	  - Inserts the reason as part of the status timeline event.
 	"""
 	lead_id = kwargs.get("lead_id")
-	status = kwargs.get("status")
 	reason = kwargs.get("reason")
 
 	if reason:
 		reason = sanitize_html(reason)
 
-	# 1. Enforce Role Permissions before existence check to prevent pre-auth resource enumeration
+	# Enforce permissions before the existence check to prevent pre-auth resource enumeration
 	frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
 
-	if not frappe.db.exists("A2C Lead", lead_id):
+	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
+	if not lead_status:
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
+	if lead_status in terminal_lead_statuses():
+		frappe.throw(
+			_("Lead status cannot be changed because the lead is already {0}.").format(_(lead_status)),
+			frappe.ValidationError,
+		)
 
-	lead_doc = frappe.get_doc("A2C Lead", lead_id)
-
-	# 2. Apply the status change through the A2C Lead Workflow. The workflow enforces legal
-	# transitions, terminal-state locking, and per-role gating declaratively (replacing the
-	# previous imperative checks). Illegal/unauthorised targets raise ValidationError.
-	apply_status_transition(lead_doc, status)
-
-	# 4. Insert Timeline Audit Event
-	description = _("Changed to {0}").format(status)
-	if reason:
-		description += f"\nReason: {reason}"
-	actor_label = user_display_email(frappe.session.user)
-	if actor_label:
-		description += f"\nUpdated by: {actor_label}"
-
-	audit_event = frappe.new_doc("A2C Lead Audit Event")
-	audit_event.lead = lead_id
-	audit_event.event_type = "Status Changed"
-	audit_event.event_title = "Status Updated"
-	audit_event.event_description = description
-	audit_event.insert()
+	# The workflow gates this: only a lead not yet on a loan can be rejected, and only by a
+	# helpdesk or platform admin. A move it has no transition for is refused.
+	apply_status_transition(frappe.get_doc("A2C Lead", lead_id), REJECTED)
+	log_lead_status_change(lead_id, REJECTED, reason)
 
 	return success_response(
-		data={"lead_id": lead_id, "new_status": status}, message="Lead status updated successfully."
+		data={"lead_id": lead_id, "new_status": REJECTED}, message="Lead status updated successfully."
 	)
 
 
-@route("/v1/leads/assignable-users", methods=("GET",), summary="List assignable agents")
+@route("/v1/leads/assignable-users", methods=("GET",), summary="List assignable agents", tier="crm-internal")
 @validate_request(GetAssignableUsersSchema)
 @handle_api_errors
 @api_doc(summary="List assignable agents", tags=["CRM - Leads & Field Ops"])
 def get_assignable_users(**kwargs):
 	"""
-	Retrieves potential lead assignees.
-	- Platform admins see active Users having the 'A2C Development Agent' role.
-	- Non-admin users can only self-assign, so they only see themselves.
+	Retrieves potential lead assignees: active users of the roles that work leads.
+	- Platform admins see all of them.
+	- A helpdesk sees those bound to no bank (Development Agents) and those of its own bank.
+	- Anyone else assigns nothing, so sees no one.
 	Optionally filters by search_query (full_name, name, or email) and supports pagination.
 	"""
 	frappe.has_permission("A2C Lead", "read", throw=True)
@@ -853,19 +905,34 @@ def get_assignable_users(**kwargs):
 	start_idx = kwargs.get("start") or 0
 	page_len = kwargs.get("page_length") or 20
 
-	if is_platform_admin(frappe.session.user):
-		# Fetch Users linked to the 'A2C Development Agent' role.
-		# ignore_permissions=True is required here because standard users (like Bank Agent)
-		# do not have permission to read/query the Has Role doctype.
-		role_users = frappe.get_list(
-			"Has Role",
-			filters={"role": DEVELOPMENT_AGENT_ROLE},
-			pluck="parent",
-			ignore_permissions=True,
+	# Only whoever manages leads assigns them. They reach every agent who works leads and
+	# belongs to no bank, plus the agents of their own bank; platform admins reach all.
+	caller = frappe.session.user
+	role_users = []
+	if can_manage_all_leads(caller):
+		# ignore_permissions=True is required because standard users do not have
+		# permission to read/query the Has Role doctype.
+		role_users = list(
+			set(
+				frappe.get_list(
+					"Has Role",
+					filters={"role": ["in", lead_worker_roles()], "parenttype": "User"},
+					pluck="parent",
+					ignore_permissions=True,
+				)
+			)
 		)
-	else:
-		# Non-admin agents can only self-assign unassigned leads.
-		role_users = [frappe.session.user]
+		if role_users and not is_platform_admin(caller):
+			banks = dict(
+				frappe.get_all(
+					"User Permission",
+					filters={"allow": "A2C Participating Bank", "user": ["in", role_users]},
+					fields=["user", "for_value"],
+					as_list=True,
+				)
+			)
+			caller_bank = get_user_bank(caller)
+			role_users = [u for u in role_users if banks.get(u) in (None, caller_bank)]
 
 	if not role_users:
 		return success_response(
@@ -873,26 +940,6 @@ def get_assignable_users(**kwargs):
 			message="Assignable users retrieved successfully",
 			pagination={"start": start_idx, "page_length": page_len, "total_count": 0, "has_next": False},
 		)
-
-	# Implement tenant/bank isolation: filter users to caller's bank if applicable
-	user_bank = frappe.db.get_value(
-		"User Permission", {"user": frappe.session.user, "allow": "A2C Participating Bank"}, "for_value"
-	)
-	if user_bank:
-		bank_users = frappe.get_all(
-			"User Permission",
-			filters={"allow": "A2C Participating Bank", "for_value": user_bank},
-			pluck="user",
-			ignore_permissions=True,
-		)
-		role_users = list(set(role_users).intersection(set(bank_users)))
-
-		if not role_users:
-			return success_response(
-				data=[],
-				message="Assignable users retrieved successfully",
-				pagination={"start": start_idx, "page_length": page_len, "total_count": 0, "has_next": False},
-			)
 
 	# Construct DB query filters
 	user_filters = {"name": ["in", list(set(role_users))], "enabled": 1}
@@ -938,7 +985,7 @@ def get_assignable_users(**kwargs):
 		agent_id = u.username or f"AG-2024-{zlib.adler32(u.name.encode('utf-8')) % 10000:04d}"
 		# Map user's location as their region, fallback to Oromia if blank
 		region = u.location or "Oromia"
-		login_email = account_email(u) or ("" if u.name.endswith(_SYNTHETIC_USER_DOMAIN) else u.name)
+		login_email = account_email(u) or ("" if u.name.endswith(_SYNTHETIC_USER_DOMAINS) else u.name)
 
 		formatted_results.append(
 			{
@@ -964,7 +1011,67 @@ def get_assignable_users(**kwargs):
 	)
 
 
-@route("/v1/leads/<lead_id>/assignment", methods=("PATCH",), summary="Assign a lead to an agent")
+@route(
+	"/v1/leads/assignable-agents",
+	methods=("GET",),
+	summary="List registry agents for a lead",
+	tier="crm-internal",
+)
+@validate_request(GetAssignableAgentsSchema)
+@handle_api_errors
+@api_doc(summary="List registry agents a lead can be assigned to", tags=["CRM - Leads & Field Ops"])
+def get_assignable_agents(**kwargs):
+	"""
+	Lists the agents of the DA registry (narrowed to the lead's kebele) and, for a bank
+	login, of the Participant Registry's Staff register (the caller's bank, the lead's woreda).
+	`sources` tells the client which of the two the caller may pick from.
+	"""
+	lead_id = kwargs["lead_id"]
+	frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+
+	sources = registry_agents.caller_sources()
+	source = kwargs.get("source") or sources[0]
+	start_idx = kwargs.get("start") or 0
+	page_len = kwargs.get("page_length") or 20
+
+	woreda, kebele = _lead_place(lead_id)
+	agents = registry_agents.list_agents(
+		source,
+		bank=get_user_bank(frappe.session.user),
+		woreda=woreda,
+		kebele=kebele,
+		search=kwargs.get("search_query") or "",
+		start=start_idx,
+		page_length=page_len,
+	)
+	return success_response(
+		data=agents,
+		message="Assignable agents retrieved successfully",
+		pagination={
+			"start": start_idx,
+			"page_length": page_len,
+			"total_count": len(agents),
+			"has_next": len(agents) == page_len,
+		},
+		meta={"sources": sources, "source": source},
+	)
+
+
+def _lead_place(lead_id: str) -> tuple[str | None, str | None]:
+	"""The woreda and kebele of the lead's farmer."""
+	profile = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
+	if not profile:
+		return None, None
+	woreda, kebele = frappe.db.get_value("A2C Farmer Profile", profile, ["woreda", "kebele"]) or (None, None)
+	return woreda, kebele
+
+
+@route(
+	"/v1/leads/<lead_id>/assignment",
+	methods=("PATCH",),
+	summary="Assign a lead to an agent",
+	tier="crm-internal",
+)
 @validate_request(AssignLeadSchema)
 @handle_api_errors
 @api_doc(summary="Assign a lead to an agent", tags=["CRM - Leads & Field Ops"])
@@ -983,35 +1090,30 @@ def assign_lead(**kwargs):
 	# Enforce write permissions first to prevent pre-auth resource enumeration
 	frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
 
-	if not frappe.db.exists("A2C Lead", lead_id):
+	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
+	if not lead_status:
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
-
-	# Verify assignee is a valid enabled User (accept login email or User docname)
-	assignee_user = user_by_email(assigned_to) or assigned_to
-	if not frappe.db.exists("User", {"name": assignee_user, "enabled": 1}):
+	if lead_status in terminal_lead_statuses():
 		frappe.throw(
-			_("User '{0}' is not a valid active agent").format(assigned_to), frappe.DoesNotExistError
+			_("Lead cannot be assigned because the lead is already {0}.").format(_(lead_status)),
+			frappe.ValidationError,
 		)
 
-	# Retrieve user's full name for timeline logging
-	assignee_name = frappe.db.get_value("User", assignee_user, "full_name") or assigned_to
+	agent_kind = kwargs.get("agent_kind")
+	if agent_kind:
+		agent_id = kwargs.get("agent_id") or assigned_to
+		assignee_user = registry_agents.user_for_agent(agent_kind, agent_id, assigned_to)
+		if not assignee_user:
+			return _hold_for_first_sign_in(lead_id, agent_kind, agent_id, assigned_to)
+	else:
+		# Verify assignee is a valid enabled User (accept login email or User docname)
+		assignee_user = user_by_email(assigned_to) or assigned_to
+		if not frappe.db.exists("User", {"name": assignee_user, "enabled": 1}):
+			frappe.throw(
+				_("User '{0}' is not a valid active agent").format(assigned_to), frappe.DoesNotExistError
+			)
 
-	from frappe.utils import today
-
-	now_date = today()
-
-	lead_doc = frappe.get_doc("A2C Lead", lead_id)
-	lead_doc.assigned_to = assignee_user
-	lead_doc.assigned_date = now_date
-	lead_doc.save(ignore_permissions=False)
-
-	# Log Audit Event
-	audit_event = frappe.new_doc("A2C Lead Audit Event")
-	audit_event.lead = lead_id
-	audit_event.event_type = "Assigned"
-	audit_event.event_title = "Assigned to Owner"
-	audit_event.event_description = _("Assigned to {0}").format(assignee_name)
-	audit_event.insert(ignore_permissions=True)
+	now_date = _apply_assignment(lead_id, assignee_user)
 
 	return success_response(
 		data={
@@ -1023,22 +1125,130 @@ def assign_lead(**kwargs):
 	)
 
 
-@route("/v1/leads/<lead_id>/comments", methods=("POST",), summary="Add a comment to a lead")
+def _apply_assignment(lead_id: str, assignee_user: str, *, ignore_permissions: bool = False) -> str:
+	"""Make the lead `assignee_user`'s, move a verified lead to its assigned status and log it."""
+	from frappe.utils import today
+
+	assignee_name = frappe.db.get_value("User", assignee_user, "full_name") or assignee_user
+	now_date = today()
+
+	lead_doc = frappe.get_doc("A2C Lead", lead_id)
+	lead_doc.assigned_to = assignee_user
+	lead_doc.assigned_date = now_date
+	# Whoever the lead was held for is no longer waiting.
+	lead_doc.assignee_kind = lead_doc.assignee_ref = lead_doc.assignee_name = None
+	lead_doc.save(ignore_permissions=ignore_permissions)
+	# A verified lead takes the assigned status; the workflow allows the helpdesk roles to
+	# make that move. An Active lead keeps its status until verification moves it on, and a
+	# lead on a loan keeps its own.
+	if lead_doc.status in VERIFIED_STATUSES:
+		apply_status_transition(lead_doc, assigned_status_for(assignee_user))
+
+	_log_assignment(lead_id, assignee_name)
+	return now_date
+
+
+def _log_assignment(lead_id: str, assignee_name: str) -> None:
+	audit_event = frappe.new_doc("A2C Lead Audit Event")
+	audit_event.lead = lead_id
+	audit_event.event_type = "Assigned"
+	audit_event.event_title = "Assigned to Owner"
+	audit_event.event_description = _("Assigned to {0}").format(assignee_name)
+	audit_event.insert(ignore_permissions=True)
+
+
+def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
+	"""A registry agent with no A2C account yet: keep the hand-over on the lead until they first sign in.
+
+	`assigned_to` is a link to a User, so it stays as it was; the lead carries the agent's
+	registry ID (or email) and name, which `apply_pending_assignments` turns into the
+	assignment at their first sign-in. Only an agent the registry lists for this lead may be
+	held for, so the caller cannot name anyone else.
+	"""
+	woreda, kebele = _lead_place(lead_id)
+	listed = registry_agents.list_agents(
+		kind,
+		bank=get_user_bank(frappe.session.user),
+		woreda=woreda,
+		kebele=kebele,
+		search=agent_id if kind == registry_agents.DA else email,
+		page_length=20,
+	)
+	agent = next((a for a in listed if a["agent_id"] == agent_id), None)
+	if not agent:
+		frappe.throw(_("Agent '{0}' is not listed for this lead.").format(agent_id), frappe.DoesNotExistError)
+
+	frappe.db.set_value(
+		"A2C Lead",
+		lead_id,
+		{
+			"assignee_kind": kind,
+			"assignee_ref": agent_id if kind == registry_agents.DA else (email or "").strip().lower(),
+			"assignee_name": agent["full_name"],
+		},
+	)
+	# The status moves with the hand-over, not with the agent's first sign-in.
+	lead_doc = frappe.get_doc("A2C Lead", lead_id)
+	if lead_doc.status in VERIFIED_STATUSES:
+		apply_status_transition(
+			lead_doc,
+			ASSIGNED_BANK_AGENT if kind == registry_agents.BANK_AGENT else ASSIGNED_DEVELOPMENT_AGENT,
+		)
+	_log_assignment(lead_id, agent["full_name"])
+	return success_response(
+		data={"lead_id": lead_id, "assigned_to": None, "pending": True, "assignee_name": agent["full_name"]},
+		message="The agent has not signed in to A2C yet; the lead is theirs from their first sign-in.",
+	)
+
+
+def apply_pending_assignments(user: str) -> bool:
+	"""On `user`'s sign-in, hand them the leads held for their DA-ID (username) or email.
+
+	Returns whether any lead was handed over.
+	"""
+	row = frappe.db.get_value("User", user, ["username", "email", "oan_login_email"], as_dict=True)
+	if not row:
+		return False
+	emails = {e.strip().lower() for e in (row.email, row.oan_login_email) if e}
+	held = []
+	if row.username:
+		held += frappe.get_all(
+			"A2C Lead",
+			filters={"assignee_kind": "da", "assignee_ref": row.username},
+			pluck="name",
+			ignore_permissions=True,
+		)
+	if emails:
+		held += frappe.get_all(
+			"A2C Lead",
+			filters={"assignee_kind": "bank_agent", "assignee_ref": ["in", list(emails)]},
+			pluck="name",
+			ignore_permissions=True,
+		)
+	for lead_id in set(held):
+		_apply_assignment(lead_id, user, ignore_permissions=True)
+	return bool(held)
+
+
+@route(
+	"/v1/leads/<lead_id>/comments", methods=("POST",), summary="Add a comment to a lead", tier="crm-internal"
+)
 @validate_request(AddLeadCommentSchema)
 @handle_api_errors
 @api_doc(summary="Add a comment to a lead", tags=["CRM - Leads & Field Ops"])
 def add_lead_comment(**kwargs):
 	"""
 	Decoupled API bridge to attach a comment or manual timeline note to a specific A2C Lead.
-	Enforces JWT session validation, write permissions, and input validation.
+	Enforces JWT session validation, read access to the lead, and input validation.
 	"""
 	lead_id = kwargs.get("lead_id")
 	content = kwargs.get("content")
 
 	content = sanitize_html(content)
 
-	# Verify user has write permissions on this specific lead document
-	frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+	# Verify user can reach this specific lead document
+	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+	assert_can_work_lead()
 
 	audit_event = frappe.new_doc("A2C Lead Audit Event")
 	audit_event.lead = lead_id
@@ -1053,7 +1263,12 @@ def add_lead_comment(**kwargs):
 	)
 
 
-@route("/v1/leads/<lead_id>/timeline", methods=("GET",), summary="Get a lead's activity timeline")
+@route(
+	"/v1/leads/<lead_id>/timeline",
+	methods=("GET",),
+	summary="Get a lead's activity timeline",
+	tier="crm-internal",
+)
 @validate_request(GetLeadTimelineSchema)
 @handle_api_errors
 @api_doc(summary="Get a lead's activity timeline", tags=["CRM - Leads & Field Ops"])
@@ -1088,15 +1303,117 @@ def get_lead_timeline(**kwargs):
 		if raw_owner:
 			if raw_owner in owner_map:
 				event["owner"] = owner_map[raw_owner]
-			elif raw_owner.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN):
+			elif raw_owner.strip().lower().endswith(_SYNTHETIC_USER_DOMAINS):
 				event["owner"] = None
 
 	return success_response(
-		data={"lead_id": lead_id, "timeline": timeline}, message="Lead timeline retrieved successfully"
+		data={
+			"lead_id": lead_id,
+			"timeline": timeline,
+			"loan_application_audit": _get_lead_loan_application_audit(lead_id),
+		},
+		message="Lead timeline retrieved successfully",
 	)
 
 
-@route("/v1/leads/<lead_id>/call-logs", methods=("GET",), summary="Get a lead's call history")
+def _extract_loan_audit_status(
+	event_type: str | None, event_title: str | None, description: str | None
+) -> str:
+	"""Derive a concise status label from a loan application audit event."""
+	first_line = (description or "").splitlines()[0].strip() if description else ""
+	if first_line.startswith("Reported by the bank as "):
+		return first_line.removeprefix("Reported by the bank as ").strip()
+	if first_line.startswith("Changed to "):
+		label = first_line.removeprefix("Changed to ").strip()
+		if label.endswith(")") and " (" in label:
+			label = label.rsplit(" (", 1)[0].strip()
+		return label
+	return (event_title or event_type or "").strip()
+
+
+def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
+	"""Return loan application audit events for all loan applications linked to a lead.
+
+	The caller has been checked against the lead. A helpdesk reads that history but not the
+	applications, so only what labels an event is looked up for it.
+	"""
+	fields = ["name", "external_id", "bank", "status", "stage_label"]
+	if frappe.has_permission("A2C Loan Application", "read"):
+		apps = frappe.get_list("A2C Loan Application", filters={"lead_id": lead_id}, fields=fields)
+	else:
+		apps = frappe.get_all(  # bank-scope-exempt: bank_filters applies the caller's bank
+			"A2C Loan Application", filters=bank_filters(base={"lead_id": lead_id}), fields=fields
+		)
+	if not apps:
+		return []
+
+	app_by_name = {a["name"]: a for a in apps}
+	distinct_app_ids = sorted({a["name"] for a in apps if a.get("name")})
+	distinct_external_ids = sorted({a["external_id"] for a in apps if a.get("external_id")})
+	has_mismatch = len(distinct_app_ids) > 1 or len(distinct_external_ids) > 1
+
+	events = frappe.get_list(
+		"A2C Loan Application Audit Event",
+		filters={"loan_application": ["in", list(app_by_name.keys())]},
+		fields=[
+			"name",
+			"loan_application",
+			"bank",
+			"event_type",
+			"event_title",
+			"event_description",
+			"creation",
+			"owner",
+		],
+		order_by="creation asc",
+	)
+
+	bank_ids = {e.get("bank") for e in events if e.get("bank")} | {
+		a.get("bank") for a in apps if a.get("bank")
+	}
+	bank_map = {}
+	if bank_ids:
+		for b in frappe.get_all(
+			"A2C Participating Bank",
+			filters={"name": ["in", list(bank_ids)]},
+			fields=["name", "bank_code", "bank_name"],
+		):
+			bank_map[b["name"]] = b
+
+	owner_map = resolve_user_emails([e.get("owner") for e in events if e.get("owner")])
+	for event in events:
+		app_row = app_by_name.get(event.get("loan_application"), {})
+		bank_id = event.get("bank") or app_row.get("bank")
+		bank_info = bank_map.get(bank_id, {}) if bank_id else {}
+		event["bank"] = bank_id
+		event["bank_code"] = bank_info.get("bank_code") or bank_id
+		event["bank_name"] = bank_info.get("bank_name") or bank_id
+		event["external_id"] = app_row.get("external_id")
+		event["application_id_mismatch"] = has_mismatch
+		event["lead_application_ids"] = distinct_app_ids
+		event["lead_external_ids"] = distinct_external_ids
+		event["application_status"] = app_row.get("stage_label") or app_row.get("status")
+		event["status_label"] = _extract_loan_audit_status(
+			event.get("event_type"), event.get("event_title"), event.get("event_description")
+		)
+		if event.get("creation"):
+			event["creation"] = to_tz_aware_iso(event["creation"])
+		raw_owner = event.get("owner")
+		if raw_owner:
+			if raw_owner in owner_map:
+				event["owner"] = owner_map[raw_owner]
+			elif raw_owner.strip().lower().endswith(_SYNTHETIC_USER_DOMAINS):
+				event["owner"] = None
+
+	return events
+
+
+@route(
+	"/v1/leads/<lead_id>/call-logs",
+	methods=("GET",),
+	summary="Get a lead's call history",
+	tier="crm-internal",
+)
 @validate_request(LeadIDSchema)
 @handle_api_errors
 @api_doc(summary="Get a lead's call history", tags=["CRM - Leads & Field Ops"])
@@ -1142,7 +1459,107 @@ def get_lead_call_logs(**kwargs):
 	)
 
 
-@route("/v1/visit-schedules", methods=("POST",), summary="Schedule a field visit")
+class VoiceNoteSchema(BaseModel):
+	lead_id: str = Field(..., min_length=1, max_length=140)
+	file_name: str = Field(..., min_length=1, max_length=255)
+
+
+@route(
+	"/v1/leads/<lead_id>/voice-notes/<file_name>",
+	methods=("GET",),
+	summary="Play a lead's voice note",
+	tier="crm-internal",
+)
+@validate_request(VoiceNoteSchema)
+@handle_api_errors
+@api_doc(summary="Play a lead's voice note", tags=["CRM - Leads & Field Ops"])
+def get_lead_voice_note(**kwargs):
+	"""Stream a recording named in the lead's call log.
+
+	The file is private, and /private/files/... is outside what the JWT middleware covers,
+	so this is how a client reads it. Byte ranges are served: audio players seek with them.
+	"""
+	lead_id = kwargs.get("lead_id")
+	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+
+	name = frappe.db.get_value(
+		"File",
+		{
+			"file_url": f"/private/files/{kwargs.get('file_name')}",
+			"attached_to_doctype": "A2C Lead",
+			"attached_to_name": lead_id,
+		},
+	)
+	if not name:
+		frappe.throw(_("Voice note not found."), frappe.DoesNotExistError)
+
+	response = file_download_response(frappe.get_doc("File", name), inline=True)
+	return response.make_conditional(
+		frappe.request, accept_ranges=True, complete_length=response.calculate_content_length()
+	)
+
+
+class RescheduleVisitSchema(BaseModel):
+	schedule_id: str = Field(..., min_length=1)
+	visit_date: str = Field(..., min_length=1, max_length=50)
+	visit_time: str = Field(..., min_length=1, max_length=50)
+	# DA Services' reschedule reasons; its field takes nothing else.
+	reason: (
+		Literal[
+			"Farmer unavailable",
+			"Weather or road access",
+			"Agent schedule conflict",
+			"Inputs not yet delivered",
+			"Other",
+		]
+		| None
+	) = None
+
+
+def _plan_da_visit(schedule) -> str | None:
+	"""Mirror a new visit to DA Services when a helpdesk handed the lead to a Development Agent.
+
+	Returns None for any other lead, including one a DA created and so holds: that visit stays in A2C.
+	"""
+	lead = frappe.db.get_value(
+		"A2C Lead",
+		schedule.lead,
+		["owner", "assigned_to", "assignee_kind", "assignee_ref", "farmer_profile"],
+		as_dict=True,
+	)
+	da_user, profile = lead.assigned_to, lead.farmer_profile
+	# A lead assigned to a DA before their first sign-in (or not yet handed over) stores the DA ID in
+	# assignee_ref with assigned_to still empty; resolve the User by username when they exist.
+	if not da_user and lead.assignee_kind == "da" and lead.assignee_ref:
+		da_user = frappe.db.get_value("User", {"username": lead.assignee_ref}, "name")
+	if not da_user or da_user == lead.owner or "A2C Development Agent" not in frappe.get_roles(da_user):
+		return None
+
+	farmer = (
+		frappe.db.get_value(
+			"A2C Farmer Profile", profile, ["farmer_id", "first_name", "last_name"], as_dict=True
+		)
+		if profile
+		else None
+	)
+	if not farmer or not farmer.farmer_id:
+		frappe.throw(_("This lead has no Farmer ID, so a visit cannot be scheduled."), frappe.ValidationError)
+
+	return da_services_client.plan(
+		{
+			"user": da_user,
+			"farmer_id": farmer.farmer_id,
+			"farmer_name": " ".join(part for part in (farmer.first_name, farmer.last_name) if part)
+			or farmer.farmer_id,
+			"scheduled_at": f"{schedule.visit_date} {schedule.visit_time}",
+			"purpose": (schedule.meeting_location or "")[:140] or None,
+			# A2C sends the farmer's SMS itself (oan_messaging/notify.py).
+			"notify_farmer_sms": False,
+		}
+	)
+
+
+@route("/v1/visit-schedules", methods=("POST",), summary="Schedule a field visit", tier="crm-internal")
 @validate_request(ScheduleVisitSchema)
 @handle_api_errors
 @api_doc(summary="Schedule a field visit", tags=["CRM - Leads & Field Ops"])
@@ -1150,16 +1567,13 @@ def schedule_visit(**kwargs):
 	"""
 	Schedules a new visit for an A2C Lead.
 	- Enforces JWT session validation.
-	- Enforces user write permissions on the Lead and create permissions on the Visit Schedule.
+	- Enforces user read access to the Lead and create permissions on the Visit Schedule.
 	- Inserts a system Comment on the lead's timeline.
 	"""
 	lead_id = kwargs.get("lead_id")
 	visit_date = kwargs.get("visit_date")
 	visit_time = kwargs.get("visit_time")
-	region = kwargs.get("region")
-	zone = kwargs.get("zone")
-	woreda = kwargs.get("woreda")
-	kebele = kwargs.get("kebele")
+	administrative_area = kwargs.get("administrative_area")
 	meeting_location = kwargs.get("meeting_location")
 	notes = kwargs.get("notes")
 
@@ -1167,25 +1581,32 @@ def schedule_visit(**kwargs):
 		notes = sanitize_html(notes)
 
 	# Check permissions first to prevent pre-auth resource enumeration
-	frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 	frappe.has_permission("A2C Visit Schedule", "create", throw=True)
 
-	if not frappe.db.exists("A2C Lead", lead_id):
+	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
+	if not lead_status:
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
+	if lead_status in terminal_lead_statuses():
+		frappe.throw(
+			_("Visit cannot be scheduled because the lead is already {0}.").format(_(lead_status)),
+			frappe.ValidationError,
+		)
 
 	schedule = frappe.new_doc("A2C Visit Schedule")
 	schedule.lead = lead_id
 	schedule.visit_date = visit_date
 	schedule.visit_time = visit_time
-	schedule.region = region
-	schedule.zone = zone
-	schedule.woreda = woreda
-	schedule.kebele = kebele
+	schedule.administrative_area = administrative_area
 	schedule.meeting_location = meeting_location
 	schedule.notes = notes
 	schedule.scheduled_by = frappe.session.user
 	schedule.status = "Scheduled"
 	schedule.insert(ignore_permissions=False)
+
+	# After the insert, so A2C's own checks run first; a refusal here rolls the insert back.
+	if da_services_client.enabled():
+		schedule.db_set("da_visit_id", _plan_da_visit(schedule))
 
 	# Insert Audit Event
 	audit_event = frappe.new_doc("A2C Lead Audit Event")
@@ -1198,13 +1619,14 @@ def schedule_visit(**kwargs):
 	return success_response(data={"schedule_id": schedule.name}, message="Visit scheduled successfully.")
 
 
-@route("/v1/visit-schedules", methods=("GET",), summary="List scheduled visits")
+@route("/v1/visit-schedules", methods=("GET",), summary="List scheduled visits", tier="crm-internal")
 @validate_request(GetVisitSchedulesSchema)
 @handle_api_errors
 @api_doc(summary="List scheduled visits", tags=["CRM - Leads & Field Ops"])
 def get_visit_schedules(**kwargs):
 	"""
-	Retrieves a paginated list of visit schedules.
+	Retrieves a paginated list of one lead's visit schedules; only who can read the lead
+	sees them.
 	- Enforces JWT session validation.
 	- Enforces read permissions on A2C Visit Schedule.
 	- Utilizes frappe.get_list for RBAC & user permission isolation.
@@ -1218,12 +1640,9 @@ def get_visit_schedules(**kwargs):
 	page_length = kwargs.get("page_length") if kwargs.get("page_length") is not None else 20
 
 	frappe.has_permission("A2C Visit Schedule", "read", throw=True)
-	if lead_id:
-		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
+	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 
-	filters = []
-	if lead_id:
-		filters.append(["lead", "=", lead_id])
+	filters = [["lead", "=", lead_id]]
 	if fayda_id:
 		farmer_leads = frappe.get_all(
 			"A2C Lead",
@@ -1254,10 +1673,7 @@ def get_visit_schedules(**kwargs):
 			"visit_date",
 			"visit_time",
 			"meeting_location",
-			"region",
-			"zone",
-			"woreda",
-			"kebele",
+			"administrative_area",
 			"status",
 			"scheduled_by",
 			"creation",
@@ -1269,12 +1685,18 @@ def get_visit_schedules(**kwargs):
 	)
 
 	scheduler_map = resolve_user_emails([s.get("scheduled_by") for s in schedules if s.get("scheduled_by")])
+	# The visit stores only its area; the region..kebele names are read off the area's path.
+	place_names = {}
 	for schedule in schedules:
+		area = schedule.get("administrative_area")
+		if area not in place_names:
+			place_names[area] = location_names(area) if area else dict.fromkeys(LOCATION_LEVELS.values())
+		schedule.update(place_names[area])
 		raw_scheduler = schedule.get("scheduled_by")
 		if raw_scheduler:
 			if raw_scheduler in scheduler_map:
 				schedule["scheduled_by"] = scheduler_map[raw_scheduler]
-			elif raw_scheduler.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN):
+			elif raw_scheduler.strip().lower().endswith(_SYNTHETIC_USER_DOMAINS):
 				schedule["scheduled_by"] = None
 
 	total_pages = -(-total_count // page_length)
@@ -1293,7 +1715,12 @@ def get_visit_schedules(**kwargs):
 	)
 
 
-@route("/v1/visit-schedules/<schedule_id>/status", methods=("PATCH",), summary="Update a visit's status")
+@route(
+	"/v1/visit-schedules/<schedule_id>/status",
+	methods=("PATCH",),
+	summary="Update a visit's status",
+	tier="crm-internal",
+)
 @validate_request(UpdateVisitScheduleStatusSchema)
 @handle_api_errors
 @api_doc(summary="Update a visit's status", tags=["CRM - Leads & Field Ops"])
@@ -1305,21 +1732,80 @@ def update_visit_schedule_status(**kwargs):
 	status = kwargs.get("status")
 
 	lead = None
+	assert_can_work_lead()
 	if frappe.db.exists("A2C Visit Schedule", schedule_id):
 		lead = frappe.db.get_value("A2C Visit Schedule", schedule_id, "lead")
 
 	if lead:
-		frappe.has_permission("A2C Lead", "write", doc=lead, throw=True)
+		frappe.has_permission("A2C Lead", "read", doc=lead, throw=True)
 	else:
-		frappe.has_permission("A2C Lead", "write", throw=True)
+		frappe.has_permission("A2C Lead", "read", throw=True)
 		frappe.throw(_("A2C Visit Schedule {0} not found").format(schedule_id), frappe.DoesNotExistError)
 
 	schedule = frappe.get_doc("A2C Visit Schedule", schedule_id)
+	previous = schedule.status
+	# DA Services cannot reopen a cancelled visit.
+	if schedule.da_visit_id and previous == "Cancelled" and status != previous:
+		frappe.throw(_("Cannot update status of a {0} visit.").format(previous), frappe.ValidationError)
 
 	schedule.status = status
 	schedule.save(ignore_permissions=False)
+
+	if status == "Cancelled" and previous != status and schedule.da_visit_id:
+		if da_services_client.enabled():
+			da_services_client.cancel(schedule.da_visit_id)
 
 	return success_response(
 		data={"schedule_id": schedule_id, "new_status": status},
 		message="Visit schedule status updated successfully.",
 	)
+
+
+@route(
+	"/v1/visit-schedules/<schedule_id>/reschedule",
+	methods=("POST",),
+	summary="Move a visit to a new time",
+	tier="crm-internal",
+)
+@validate_request(RescheduleVisitSchema)
+@handle_api_errors
+@api_doc(summary="Move a visit to a new time", tags=["CRM - Leads & Field Ops"])
+def reschedule_visit(**kwargs):
+	"""Move a Scheduled visit to a new date and time. The schedule id stays the same."""
+	schedule_id = kwargs.get("schedule_id")
+
+	lead = frappe.db.get_value("A2C Visit Schedule", schedule_id, "lead")
+	frappe.has_permission("A2C Lead", "read", doc=lead, throw=True)
+	assert_can_work_lead()
+	if not lead:
+		frappe.throw(_("A2C Visit Schedule {0} not found").format(schedule_id), frappe.DoesNotExistError)
+
+	schedule = frappe.get_doc("A2C Visit Schedule", schedule_id)
+	schedule.check_permission("write")
+	if schedule.status != "Scheduled":
+		frappe.throw(_("Only a Scheduled visit can be rescheduled."), frappe.ValidationError)
+
+	schedule.visit_date = kwargs.get("visit_date")
+	schedule.visit_time = kwargs.get("visit_time")
+	schedule.save()
+
+	if schedule.da_visit_id and da_services_client.enabled():
+		schedule.db_set(
+			"da_visit_id",
+			da_services_client.reschedule(
+				schedule.da_visit_id,
+				scheduled_at=f"{schedule.visit_date} {schedule.visit_time}",
+				reason=kwargs.get("reason"),
+			),
+		)
+
+	audit_event = frappe.new_doc("A2C Lead Audit Event")
+	audit_event.lead = lead
+	audit_event.event_type = "Visit Rescheduled"
+	audit_event.event_title = "Visit Rescheduled"
+	audit_event.event_description = _("Visit moved to {0} at {1}.").format(
+		schedule.visit_date, schedule.visit_time
+	)
+	audit_event.insert()
+
+	return success_response(data={"schedule_id": schedule.name}, message="Visit rescheduled successfully.")

@@ -171,6 +171,16 @@
   },
   {
    "read": 1,
+   "report": 1,
+   "role": "A2C Bank Helpdesk"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "A2C ATI Helpdesk"
+  },
+  {
+   "read": 1,
    "role": "A2C Farmer"
   }
  ],

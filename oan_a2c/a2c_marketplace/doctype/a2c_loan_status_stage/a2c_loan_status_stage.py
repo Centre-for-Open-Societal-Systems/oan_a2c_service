@@ -30,6 +30,15 @@ class A2CLoanStatusStage(Document):
 		if not self.bank:
 			frappe.throw(_("Bank is required for a Loan Status Stage"))
 
+		# The field links to any Workflow State; a stage belongs to a loan state after the draft.
+		from oan_a2c.a2c_marketplace.loan_workflow import pipeline_states
+
+		if self.archetype_state not in pipeline_states():
+			frappe.throw(
+				_("Archetype State must be one of: {0}").format(", ".join(pipeline_states())),
+				frappe.ValidationError,
+			)
+
 	def on_update(self):
 		from oan_a2c.a2c_marketplace.stages import invalidate_stage_map_cache
 

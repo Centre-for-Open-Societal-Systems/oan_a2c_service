@@ -5,6 +5,8 @@ from pypika import Criterion
 
 DOCTYPE = "A2C Administrative Area"
 MAX_LIMIT = 500
+# The tiers a record's place is read at, and the fields holding their names.
+LOCATION_LEVELS = {"Region": "region", "Zone": "zone", "Woreda": "woreda", "Kebele": "kebele"}
 
 
 def get_ancestors(area_id_or_path: str) -> dict:
@@ -33,6 +35,65 @@ def get_ancestors(area_id_or_path: str) -> dict:
 		},
 		"breadcrumbs": breadcrumbs,
 	}
+
+
+def location_names(area: str) -> dict:
+	"""The region, zone, woreda and kebele names on the path down to `area`, `area` included.
+
+	A tier the path does not pass through (a woreda with no zone above it, a region with
+	no kebele below) is None.
+	"""
+	names = dict.fromkeys(LOCATION_LEVELS.values())
+	for crumb in get_ancestors(area)["breadcrumbs"]:
+		field = LOCATION_LEVELS.get(crumb["level_name"])
+		if field:
+			names[field] = crumb["area_name"]
+	return names
+
+
+def resolve_area(names: list[str]) -> str | None:
+	"""The deepest A2C Administrative Area on the path named by `names`, broadest first.
+
+	The first name must be a region. Each later name is looked for anywhere below the area
+	found so far, whatever its tier, so a path with a tier missing (no zone) still resolves,
+	and a kebele name that recurs in two woredas lands in the right one. The walk stops at the
+	first name that matches nothing; what matched so far is returned, or None.
+	"""
+	found = None
+	for name in names:
+		filters = {"area_name": name, "is_active": 1}
+		if found:
+			filters.update({"lft": (">", found.lft), "rgt": ("<", found.rgt)})
+		else:
+			filters["level_name"] = "Region"
+		match = frappe.get_all(
+			DOCTYPE,
+			filters=filters,
+			fields=["name", "lft", "rgt"],
+			order_by="lft asc",
+			limit=1,
+			ignore_permissions=True,
+		)
+		if not match:
+			break
+		found = match[0]
+	return found.name if found else None
+
+
+def set_location(doc) -> None:
+	"""Fill a record's region/zone/woreda/kebele names from its `administrative_area` link.
+
+	The link is the one place a record's location is stored; the four names are copies for
+	filtering and reports, so they cannot disagree with it. A record without a link keeps
+	whatever names it already has.
+	"""
+	if not doc.get("administrative_area"):
+		return
+	if not (doc.is_new() or doc.has_value_changed("administrative_area")):
+		return
+	for field, name in location_names(doc.administrative_area).items():
+		if doc.meta.has_field(field):
+			doc.set(field, name)
 
 
 def search_areas(parents=None, level_name=None, search=None, limit=100) -> list[dict]:

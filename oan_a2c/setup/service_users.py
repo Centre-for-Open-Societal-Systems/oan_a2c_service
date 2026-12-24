@@ -19,15 +19,22 @@ generated only once, because Frappe invalidates the old secret when a new one is
 
 import frappe
 
-from oan_a2c.a2c_marketplace.roles import DEVELOPMENT_AGENT_ROLE
+from oan_a2c.a2c_marketplace.roles import ATI_HELPDESK_ROLE, DEVELOPMENT_AGENT_ROLE
 
 # The synthetic domain oan_auth_service gives local accounts, so no mail is sent to it.
 SERVICE_USER_EMAIL = "a2c-partner-service@id.openagrinet.internal"
 SERVICE_USER_FIRST_NAME = "A2C Partner Service"
-# receive_consent_data checks write on A2C Consent Request as this user (a real check, see
-# webhook_consent_data.py). Development Agent carries it, has no desk access and is not tied
-# to one bank. The lead webhook runs with ignore_permissions and needs nothing more.
-SERVICE_USER_ROLES = (DEVELOPMENT_AGENT_ROLE,)
+# What the webhooks may do is what this user's permissions say, never its role names:
+# receive_consent_data needs write on A2C Consent Request, and lead_inbound needs create and
+# write on A2C Lead (both are real checks). These roles are only placeholders that happen to
+# carry that; a site decides the roles with `partner_service_roles` in its site config, and
+# the doctype permissions decide what they allow.
+DEFAULT_SERVICE_USER_ROLES = (DEVELOPMENT_AGENT_ROLE, ATI_HELPDESK_ROLE)
+
+
+def service_user_roles() -> tuple[str, ...]:
+	"""The roles the partner service user is given: the site's, else the placeholders."""
+	return tuple(frappe.conf.get("partner_service_roles") or DEFAULT_SERVICE_USER_ROLES)
 
 
 def ensure_partner_service_user():
@@ -48,7 +55,7 @@ def ensure_partner_service_user():
 
 	user.enabled = 1
 	present = {row.role for row in user.roles}
-	for role in SERVICE_USER_ROLES:
+	for role in service_user_roles():
 		if role not in present:
 			user.append("roles", {"role": role})
 	user.flags.ignore_permissions = True

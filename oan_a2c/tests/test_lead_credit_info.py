@@ -334,7 +334,7 @@ class TestLeadCreditInfo(unittest.TestCase):
 		self.assertEqual(self._credit_count(), 1)
 
 	def test_10_add_rejected_once_lead_verified(self):
-		frappe.db.set_value("A2C Lead", self.lead_id, "status", "Verified", update_modified=False)
+		frappe.db.set_value("A2C Lead", self.lead_id, "status", "Rejected", update_modified=False)
 
 		doc = frappe.new_doc("A2C Credit Information")
 		doc.lead = self.lead_id
@@ -342,7 +342,7 @@ class TestLeadCreditInfo(unittest.TestCase):
 		doc.loan_amount = 5000
 		doc.purpose_message = "Too late"
 		doc.loan_product = self.test_product
-		with self.assertRaisesRegex(frappe.ValidationError, "already Verified"):
+		with self.assertRaisesRegex(frappe.ValidationError, "already Rejected"):
 			doc.insert(ignore_permissions=True)
 		self.assertEqual(self._credit_count(), 0)
 
@@ -436,20 +436,26 @@ class TestLeadCreditInfo(unittest.TestCase):
 
 		self.assertEqual(res["status"], "success", res)
 
-	def test_16_update_rejected_once_application_exists(self):
+	def test_16_update_allowed_while_application_not_terminal(self):
 		credit_id = self._add(loan_amount=50000)
-		# A bare row is enough: the lock only asks whether an application exists for the lead.
 		app = frappe.new_doc("A2C Loan Application")
 		app.name = f"TEST-A2C561-{frappe.generate_hash(length=6)}"
 		app.lead_id = self.lead_id
 		app.db_insert()
 		try:
+			frappe.db.set_value("A2C Lead", self.lead_id, "status", "Loan In Review", update_modified=False)
 			res = self._update(credit_id, loan_amount=80000)
-
-			self.assertEqual(res["status"], "error")
-			self.assertIn("loan application exists", res["message"])
+			self.assertEqual(res["status"], "success", res)
 			self.assertEqual(
-				float(frappe.db.get_value("A2C Credit Information", credit_id, "loan_amount")), 50000.0
+				float(frappe.db.get_value("A2C Credit Information", credit_id, "loan_amount")), 80000.0
+			)
+
+			frappe.db.set_value("A2C Lead", self.lead_id, "status", "Loan Disbursed", update_modified=False)
+			res_disbursed = self._update(credit_id, loan_amount=90000)
+			self.assertEqual(res_disbursed["status"], "error")
+			self.assertIn("Loan Disbursed", res_disbursed["message"])
+			self.assertEqual(
+				float(frappe.db.get_value("A2C Credit Information", credit_id, "loan_amount")), 80000.0
 			)
 		finally:
 			frappe.db.delete("A2C Loan Application", {"name": app.name})

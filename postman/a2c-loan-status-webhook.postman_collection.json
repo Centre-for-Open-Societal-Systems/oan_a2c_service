@@ -1,0 +1,497 @@
+{
+  "info": {
+    "name": "A2C Loan Status Webhook",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Signs in through Keycloak as a Bank Admin (partner login), then reports a loan application's status as a bank's system would.\n\nUse with an environment such as 'A2C QA (qa.oanstaging.com)' (base_url, keycloak_login_key, bank_admin_email, bank_admin_password, iam_return_url, fayda_id).\n\nSet the collection variable lead_id (a lead whose farmer has a name) and, if needed, farmer_id. Leave bank empty to use the caller's own bank. Clear loan_application_id to start a new application. Run the whole collection in order, with cookies enabled."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "lead_id",
+      "value": ""
+    },
+    {
+      "key": "farmer_id",
+      "value": ""
+    },
+    {
+      "key": "bank",
+      "value": ""
+    },
+    {
+      "key": "loan_application_id",
+      "value": ""
+    },
+    {
+      "key": "loan_amount",
+      "value": "50000"
+    },
+    {
+      "key": "loan_tenure",
+      "value": "12"
+    },
+    {
+      "key": "loan_interest",
+      "value": "9.5"
+    },
+    {
+      "key": "loan_purpose",
+      "value": "Seed and fertilizer for the next season"
+    }
+  ],
+  "item": [
+    {
+      "name": "Login (Keycloak)",
+      "item": [
+        {
+          "name": "K1. Start Keycloak login (partner realm via IAM)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/auth/iam/login",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "auth",
+                "iam",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"key\": \"{{login_key}}\",\n  \"provider\": \"{{login_key}}\",\n  \"return_url\": \"{{iam_return_url}}\"\n}"
+            },
+            "description": "Initiates OAuth2 login transaction via OpenG2P IAM for Bank Admin.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    if (pm.response.code !== 200) { console.error(pm.response.text()); }",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "var jsonData = pm.response.json();",
+                  "var data = jsonData.data || jsonData;",
+                  "pm.test(\"redirect_url returned\", function () {",
+                  "    pm.expect(data).to.have.property(\"redirect_url\");",
+                  "});",
+                  "if (data && data.redirect_url) {",
+                  "    pm.collectionVariables.set(\"authorization_url\", data.redirect_url);",
+                  "    console.log(\"[K1] Authorization URL:\", data.redirect_url);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('login_key', 'partner');",
+                  "pm.collectionVariables.set('kc_user', pm.environment.get('bank_admin_email'));",
+                  "pm.collectionVariables.set('kc_password', pm.environment.get('bank_admin_password'));",
+                  "pm.collectionVariables.set('keycloak_access_token', '');",
+                  "pm.collectionVariables.set('access_token', '');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "K2. Open Keycloak login form",
+          "protocolProfileBehavior": {
+            "followRedirects": true
+          },
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{authorization_url}}",
+              "host": [
+                "{{authorization_url}}"
+              ]
+            },
+            "description": "Fetches Keycloak login HTML page and extracts form action URL (mimics browser step).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var token = pm.collectionVariables.get(\"keycloak_access_token\") || pm.environment.get(\"keycloak_access_token\");",
+                  "var authUrl = pm.collectionVariables.get(\"authorization_url\");",
+                  "if (token || !authUrl) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    if (pm.response.code !== 200) { console.error(pm.response.text()); }",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "var html = pm.response.text();",
+                  "var formMatch = html.match(/<form\\b[^>]*\\bid=[\"']kc-form-login[\"'][^>]*action=[\"']([^\"']+)[\"']/i);",
+                  "if (!formMatch) { formMatch = html.match(/action=[\"']([^\"']+)[\"']/i); }",
+                  "pm.test(\"Keycloak login form present\", function () {",
+                  "    pm.expect(formMatch).to.not.be.null;",
+                  "});",
+                  "if (formMatch) {",
+                  "    var actionUrl = formMatch[1].replace(/&amp;/g, \"&\");",
+                  "    pm.collectionVariables.set(\"kc_login_action\", actionUrl);",
+                  "    console.log(\"[K2] Keycloak login action:\", actionUrl);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "K3. Sign in Bank Admin (Keycloak)",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "url": {
+              "raw": "{{kc_login_action}}",
+              "host": [
+                "{{kc_login_action}}"
+              ]
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "{{kc_user}}",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "{{kc_password}}",
+                  "type": "text"
+                },
+                {
+                  "key": "credentialId",
+                  "value": "",
+                  "type": "text"
+                }
+              ]
+            },
+            "description": "Posts credentials to Keycloak login form and captures 302 redirect location to IAM callback.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var token = pm.collectionVariables.get(\"keycloak_access_token\") || pm.environment.get(\"keycloak_access_token\");",
+                  "var actionUrl = pm.collectionVariables.get(\"kc_login_action\");",
+                  "if (token || !actionUrl) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Keycloak redirects with authorization code (302/303)\", function () {",
+                  "    pm.expect([302, 303]).to.include(pm.response.code);",
+                  "});",
+                  "var location = pm.response.headers.get(\"Location\") || \"\";",
+                  "pm.test(\"Callback location present\", function () {",
+                  "    pm.expect(location).to.not.be.empty;",
+                  "});",
+                  "if (location) {",
+                  "    pm.collectionVariables.set(\"iam_callback_url\", location);",
+                  "    console.log(\"[K3] IAM callback URL:\", location);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "K4. Complete IAM callback and retain access token",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{iam_callback_url}}",
+              "host": [
+                "{{iam_callback_url}}"
+              ]
+            },
+            "description": "Calls IAM callback to complete code exchange and extracts X-Access-Token cookie.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var token = pm.collectionVariables.get(\"keycloak_access_token\") || pm.environment.get(\"keycloak_access_token\");",
+                  "var cbUrl = pm.collectionVariables.get(\"iam_callback_url\");",
+                  "if (token || !cbUrl) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"IAM callback redirects after exchange (302/303/307)\", function () {",
+                  "    pm.expect([302, 303, 307]).to.include(pm.response.code);",
+                  "});",
+                  "var cookieHeaders = pm.response.headers.all().filter(function (h) {",
+                  "    return h.key.toLowerCase() === \"set-cookie\";",
+                  "});",
+                  "var tokens = cookieHeaders.map(function (h) {",
+                  "    var match = h.value.match(/^X-Access-Token=([^;]*)/i);",
+                  "    return match ? match[1].replace(/^\"|\"$/g, \"\") : null;",
+                  "}).filter(Boolean);",
+                  "var token = tokens[tokens.length - 1];",
+                  "pm.test(\"IAM issued access token\", function () {",
+                  "    pm.expect(token).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "if (token) {",
+                  "    pm.collectionVariables.set(\"keycloak_access_token\", token);",
+                  "    console.log(\"[K4] Acquired keycloak_access_token from IAM cookie\");",
+                  "}",
+                  "if (token) { pm.collectionVariables.set('access_token', token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "K5. Who am I (verifies Bank Admin token)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/auth/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "auth",
+                "me"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "var d = pm.response.json().data || {};",
+                  "pm.test('Has A2C Bank Admin role', function () { pm.expect(JSON.stringify(d)).to.include('A2C Bank Admin'); });",
+                  "pm.collectionVariables.set('agent_user', d.user || '');"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Loan status",
+      "item": [
+        {
+          "name": "2. Report In Review (creates the application)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('farmer_id')) { pm.collectionVariables.set('farmer_id', pm.environment.get('fayda_id')); }",
+                  "if (!pm.collectionVariables.get('loan_application_id')) { pm.collectionVariables.set('loan_application_id', 'BANK-' + Date.now()); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code !== 200) { console.error(pm.response.text()); }",
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Update recorded', function () { pm.expect(pm.response.json().data).to.have.property('outcome'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/webhooks/loan-applications",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"loan_application_id\": \"{{loan_application_id}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"lead_id\": \"{{lead_id}}\",\n  \"bank\": \"{{bank}}\",\n  \"status\": \"LOAN_APPLICATION_IN_REVIEW\",\n  \"loan_details\": {\n    \"amount\": {{loan_amount}},\n    \"tenure\": {{loan_tenure}},\n    \"interest\": {{loan_interest}},\n    \"purpose\": \"{{loan_purpose}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "3. Report Approved",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('farmer_id')) { pm.collectionVariables.set('farmer_id', pm.environment.get('fayda_id')); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code !== 200) { console.error(pm.response.text()); }",
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Update recorded', function () { pm.expect(pm.response.json().data).to.have.property('outcome'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/webhooks/loan-applications",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"loan_application_id\": \"{{loan_application_id}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"lead_id\": \"{{lead_id}}\",\n  \"bank\": \"{{bank}}\",\n  \"status\": \"LOAN_APPROVED\",\n  \"loan_details\": {\n    \"amount\": {{loan_amount}},\n    \"tenure\": {{loan_tenure}},\n    \"interest\": {{loan_interest}},\n    \"purpose\": \"{{loan_purpose}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "4. Report Disbursed",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('farmer_id')) { pm.collectionVariables.set('farmer_id', pm.environment.get('fayda_id')); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code !== 200) { console.error(pm.response.text()); }",
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Update recorded', function () { pm.expect(pm.response.json().data).to.have.property('outcome'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/webhooks/loan-applications",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"loan_application_id\": \"{{loan_application_id}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"lead_id\": \"{{lead_id}}\",\n  \"bank\": \"{{bank}}\",\n  \"status\": \"LOAN_DISBURSED\",\n  \"loan_details\": {\n    \"amount\": {{loan_amount}},\n    \"tenure\": {{loan_tenure}},\n    \"interest\": {{loan_interest}},\n    \"purpose\": \"{{loan_purpose}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
