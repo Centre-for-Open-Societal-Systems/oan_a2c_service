@@ -437,7 +437,7 @@ services:
     - /v1/consent/requests/:consentRequestId/farmer-data
     - /v1/consent/requests/:consentRequestId/resend-otp
     - /v1/consent/requests/:consentRequestId/verify-otp
-    - /v1/webhooks/loan-applications/status
+    - /v1/webhooks/loan-applications
     methods:
     - POST
     plugins:

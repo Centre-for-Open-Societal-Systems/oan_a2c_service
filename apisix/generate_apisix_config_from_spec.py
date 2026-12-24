@@ -246,7 +246,7 @@ TIER_OVERRIDES = {
 	("DELETE", "/v1/notifications/{notification_id}"): "authenticated-core",
 	# Domain 10: Inbound Webhooks
 	("POST", "/v1/webhooks/leads"): "webhooks-inbound",
-	("POST", "/v1/webhooks/loan-applications/status"): "bank-partner-standard",
+	("POST", "/v1/webhooks/loan-applications"): "bank-partner-standard",
 	# Programme Dashboards (public)
 	("GET", "/v1/charts/{chart_id}"): "public-dashboards",
 }

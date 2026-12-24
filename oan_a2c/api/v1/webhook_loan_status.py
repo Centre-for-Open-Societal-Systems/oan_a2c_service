@@ -77,7 +77,7 @@ class LoanStatusUpdateRequest(BaseModel):
 
 
 @route(
-	"/v1/webhooks/loan-applications/status",
+	"/v1/webhooks/loan-applications",
 	methods=("POST",),
 	auth=("jwt", "api_key"),
 	summary="Receive loan application status updates",
@@ -87,7 +87,7 @@ class LoanStatusUpdateRequest(BaseModel):
 @api_doc(summary="Receive loan application status updates", tags=["Inbound Webhooks"])
 @require_permission("A2C Loan Application", "create")
 @require_permission("A2C Loan Application", "write")
-def receive_loan_status(applications: list[dict], single: bool = False):
+def receive_loan_status(**kwargs):
 	"""
 	Webhook a bank calls to report the status of loan applications from its own system, one
 	or in bulk (up to 100 under `applications`).
@@ -111,6 +111,10 @@ def receive_loan_status(applications: list[dict], single: bool = False):
 	Updates are applied one by one: a failed one is reported in its result and does not
 	stop the others. A single update that fails answers with its error.
 	"""
+	# `**kwargs`, not the two names: Frappe passes only the body keys the signature accepts,
+	# so a single update sent as the body itself would arrive empty.
+	applications, single = kwargs["applications"], kwargs.get("single", False)
+
 	results = []
 	for update in applications:
 		# Frappe commits a POST that returns normally, and handle_api_errors returns the error
