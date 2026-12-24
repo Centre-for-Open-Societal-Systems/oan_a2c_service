@@ -17,6 +17,7 @@ from oan_auth_service.api.utils import (
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from oan_a2c.a2c_marketplace import registry_staff
+from oan_a2c.a2c_marketplace.administrative_area import location_names
 from oan_a2c.a2c_marketplace.bank_profile import (
 	ENTITY_TYPE,
 	LEGAL_ENTITY_NAME,
@@ -335,6 +336,8 @@ def register_bank(**kwargs):
 				"registered_phone": registered_phone,
 				"website": kwargs.get("website"),
 				"status": "In Review",
+				# A platform admin ticks a bank before it can be used through A2C.
+				"a2c_enabled": 0,
 			}
 		)
 		bank.insert(ignore_permissions=True)
@@ -925,6 +928,18 @@ def get_team_member(email: str, member_id: str | None = None):
 
 	member = registry_staff.find_member(bank, email, member_id)
 	record = registry_staff.get_record(member["registry_id"])
+	# The registry holds the bare woreda code; the client compares and sends back A2C area ids.
+	# Place names are read off that woreda too: the registry leaves its own name columns as
+	# they were when a woreda is changed from A2C.
+	woreda = record.get("geo_lowest_level_value_id")
+	names = {f"{level}_name": record.get(f"{level}_name") for level in ("region", "zone", "woreda")}
+	area = woreda and frappe.db.get_value(
+		"A2C Administrative Area", {"code": woreda.removeprefix("woreda-"), "level_name": "Woreda"}
+	)
+	if area:
+		woreda = area
+		place = location_names(area)
+		names = {f"{level}_name": place[level] for level in ("region", "zone", "woreda")}
 	return success_response(
 		data={
 			"member_id": member["registry_id"],
@@ -938,10 +953,8 @@ def get_team_member(email: str, member_id: str | None = None):
 			"phone_number": record.get("mobile_number"),
 			"gender": record.get("gender"),
 			"language": record.get("language"),
-			"woreda": record.get("geo_lowest_level_value_id"),
-			"region_name": record.get("region_name"),
-			"zone_name": record.get("zone_name"),
-			"woreda_name": record.get("woreda_name"),
+			"woreda": woreda,
+			**names,
 		}
 	)
 
@@ -1025,8 +1038,7 @@ def _update_through_registry(
 				)
 			fields["role"] = registry_staff.REGISTRY_ROLE[role]
 		if woreda:
-			fields["geo_lowest_level_value_id"] = woreda
-			fields["geo_code_hierarchy_json"] = registry_staff.geo_hierarchy(woreda)
+			fields.update(registry_staff.geo_fields(woreda))
 		registry_staff.change_member(rid, registry_staff.BANK, fields)
 
 	if enabled is not None:

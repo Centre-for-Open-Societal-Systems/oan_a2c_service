@@ -265,6 +265,8 @@ before_tests = "oan_a2c.tests.before_tests"
 # Request Events
 # ----------------
 before_request = ["oan_a2c.api.router.ensure_routes_registered"]
+# Runs after oan_auth_service's auth hook has named the user.
+auth_hooks = ["oan_a2c.api.auth.refuse_disabled_bank"]
 # after_request = ["oan_a2c.utils.after_request"]
 
 # Job Events

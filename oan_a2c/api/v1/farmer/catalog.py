@@ -18,7 +18,7 @@ from oan_a2c.a2c_marketplace.doctype_schemas import (
 	MAX_LOAN_AMOUNT,
 	MAX_TENURE_MONTHS,
 )
-from oan_a2c.a2c_marketplace.permissions import get_user_bank, is_platform_admin
+from oan_a2c.a2c_marketplace.permissions import get_user_bank, is_bank_active, is_platform_admin
 from oan_a2c.api.v1.loan_applications import BrowseProductsSchema
 
 route = prefixed("/api")
@@ -327,7 +327,7 @@ def list_catalog(**kwargs):
 	if kwargs.get("region"):
 		banks_in_region = frappe.get_all(
 			"A2C Participating Bank",
-			filters={"registered_region": kwargs["region"], "status": "Active"},
+			filters={"registered_region": kwargs["region"], "status": "Active", "a2c_enabled": 1},
 			pluck="name",
 		)
 		if not banks_in_region:
@@ -743,7 +743,7 @@ def get_bank_details(**kwargs):
 		as_dict=True,
 	)
 
-	if not bank_info or bank_info.status != "Active":
+	if not bank_info or not is_bank_active(bank_info.name):
 		frappe.throw(_("Bank not found"), frappe.DoesNotExistError)
 
 	return success_response(

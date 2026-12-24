@@ -19,6 +19,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	get_user_bank,
 	get_user_farmer_profile,
 	holds,
+	is_bank_enabled,
 	role_grants,
 )
 from oan_a2c.api.utils import FieldValidationError, PersonName
@@ -126,6 +127,16 @@ def on_user_registered(user_doc, role=None, roles=None, **kwargs) -> None:
 	# create_account splits the name at its first space into first and last name.
 	full_name = " ".join(part for part in (user_doc.first_name, user_doc.last_name) if part)
 	_RegisteredNameSchema(full_name=full_name)
+
+
+def refuse_disabled_bank() -> None:
+	"""`auth_hooks`: the staff of a bank not enabled for A2C cannot use it at all."""
+	user = frappe.session.user
+	if user in ("Guest", "Administrator") or "logout" in frappe.request.path:
+		return
+	bank = get_user_bank(user)
+	if bank and not is_bank_enabled(bank):
+		frappe.throw(_("Your bank is not enabled for A2C."), frappe.PermissionError)
 
 
 # The login option (`OAN IAM Service.key`) farmers sign in with: the national ID (eSignet).
