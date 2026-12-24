@@ -21,9 +21,15 @@ from frappe.translate import print_language
 from frappe.utils import get_system_timezone, get_time, getdate, today
 from oan_messaging_service.api import queue_sms
 
+from oan_a2c.a2c_marketplace.administrative_area import LOCATION_LEVELS, location_names
+from oan_a2c.a2c_marketplace.permissions import get_user_bank
+from oan_a2c.a2c_marketplace.registry_agents import da_mobile
+
 from .events import event_for_transition, visit_deadline
 
 DEFAULT_VISIT_TIME = "09:00:00"
+# What is left of one SMS for the address in the longest visit text.
+MAX_PLACE_LENGTH = 70
 
 
 def _queue(
@@ -107,6 +113,27 @@ def notify_status_change(
 	return notify_application(doc, event)
 
 
+def _visit_place(schedule: Any) -> str:
+	"""The visit's address, most local part first, as far as it fits in one SMS.
+
+	A part that is not ASCII is left out: it would cut the SMS limit to 70 characters and
+	the whole message would be refused.
+	"""
+	area = schedule.get("administrative_area")
+	names = location_names(area) if area else {}
+	parts = [schedule.get("meeting_location")]
+	parts += [names.get(level) for level in reversed(LOCATION_LEVELS.values())]
+	place = ""
+	for part in dict.fromkeys((p or "").strip() for p in parts):
+		if not part or not part.isascii():
+			continue
+		longer = f"{place}, {part}" if place else part[:MAX_PLACE_LENGTH]
+		if len(longer) > MAX_PLACE_LENGTH:
+			break
+		place = longer
+	return place or "the agreed place"
+
+
 def _visit_when(schedule: Any) -> tuple[dict[str, str], datetime] | None:
 	"""The date, time and place of a visit as message fields, and when the message expires
 	(the visit's start). None without a date, or for a visit that has started."""
@@ -125,14 +152,11 @@ def _visit_when(schedule: Any) -> tuple[dict[str, str], datetime] | None:
 	if deadline is None:
 		return None
 	local = start.astimezone(tz)
-	area = schedule.get("administrative_area")
-	area_name = frappe.db.get_value("A2C Administrative Area", area, "area_name") if area else None
-	place = (schedule.get("meeting_location") or area_name or "the agreed place").strip()
 	fields = {
 		"visit": schedule.name,
 		"date": f"{local.day} {local:%b %Y}",
 		"time": f"{local:%H:%M}",
-		"place": place[:40],
+		"place": _visit_place(schedule),
 	}
 	return fields, deadline
 
@@ -171,9 +195,35 @@ def notify_assignee(lead: Any, visit: Any | None = None) -> str | None:
 	is the one just scheduled; without it the lead's next upcoming visit is looked up.
 	"""
 	assignee = lead.get("assigned_to")
-	phone = frappe.db.get_value("User", assignee, "mobile_no") if assignee else None
-	if not phone:
+	if not assignee:
 		return None
+	if not get_user_bank(assignee):
+		# A Development Agent's number is in the DA registry; ask it outside the request.
+		frappe.enqueue(
+			"oan_a2c.oan_messaging.notify.notify_development_agent",
+			queue="short",
+			enqueue_after_commit=True,
+			lead=lead.name,
+			visit=visit.name if visit else None,
+		)
+		return None
+	phone = frappe.db.get_value("User", assignee, "mobile_no")
+	return _send_to_assignee(lead, phone, visit) if phone else None
+
+
+def notify_development_agent(lead: str, visit: str | None = None) -> str | None:
+	"""Background job: text the lead's Development Agent at their DA registry number."""
+	doc = frappe.get_doc("A2C Lead", lead)
+	# The DA-ID is their login's `preferred_username`, kept as `User.username`.
+	username = frappe.db.get_value("User", doc.get("assigned_to"), "username") or ""
+	phone = da_mobile(username.upper())
+	if not phone:
+		frappe.log_error(f"A2C SMS not queued for {lead}: no DA registry mobile number", "OAN Messaging")
+		return None
+	return _send_to_assignee(doc, phone, frappe.get_doc("A2C Visit Schedule", visit) if visit else None)
+
+
+def _send_to_assignee(lead: Any, phone: str, visit: Any | None) -> str | None:
 	visit = visit or _upcoming_visit(lead.name)
 	when = _visit_when(visit) if visit else None
 	if when is None:
