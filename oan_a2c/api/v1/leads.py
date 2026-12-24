@@ -49,7 +49,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	lead_worker_roles,
 )
 from oan_a2c.api.auth import (
-	_SYNTHETIC_USER_DOMAIN,
+	_SYNTHETIC_USER_DOMAINS,
 	account_email,
 	resolve_user_emails,
 	user_by_email,
@@ -380,6 +380,21 @@ def get_leads(**kwargs):
 		page_length=page_length,
 		order_by=order_by,
 	)
+
+	# An assigned lead carries only the User link; show that user's name, not their login id.
+	assigned_users = {lead["assigned_to"] for lead in leads if lead.get("assigned_to")}
+	if assigned_users:
+		user_names = dict(
+			frappe.get_all(  # bank-scope-exempt: User is not a bank-scoped doctype
+				"User",
+				filters={"name": ["in", list(assigned_users)]},
+				fields=["name", "full_name"],
+				as_list=True,
+			)
+		)
+		for lead in leads:
+			if lead.get("assigned_to") and not lead.get("assignee_name"):
+				lead["assignee_name"] = user_names.get(lead["assigned_to"]) or None
 
 	# Fetch linked loan_type and loan_amount from Credit Information for each lead in a single query (resolving N+1 query issue)
 	if leads:
@@ -954,7 +969,7 @@ def get_assignable_users(**kwargs):
 		agent_id = u.username or f"AG-2024-{zlib.adler32(u.name.encode('utf-8')) % 10000:04d}"
 		# Map user's location as their region, fallback to Oromia if blank
 		region = u.location or "Oromia"
-		login_email = account_email(u) or ("" if u.name.endswith(_SYNTHETIC_USER_DOMAIN) else u.name)
+		login_email = account_email(u) or ("" if u.name.endswith(_SYNTHETIC_USER_DOMAINS) else u.name)
 
 		formatted_results.append(
 			{
@@ -1254,7 +1269,7 @@ def get_lead_timeline(**kwargs):
 		if raw_owner:
 			if raw_owner in owner_map:
 				event["owner"] = owner_map[raw_owner]
-			elif raw_owner.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN):
+			elif raw_owner.strip().lower().endswith(_SYNTHETIC_USER_DOMAINS):
 				event["owner"] = None
 
 	return success_response(
@@ -1347,7 +1362,7 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 		if raw_owner:
 			if raw_owner in owner_map:
 				event["owner"] = owner_map[raw_owner]
-			elif raw_owner.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN):
+			elif raw_owner.strip().lower().endswith(_SYNTHETIC_USER_DOMAINS):
 				event["owner"] = None
 
 	return events
@@ -1598,7 +1613,7 @@ def get_visit_schedules(**kwargs):
 		if raw_scheduler:
 			if raw_scheduler in scheduler_map:
 				schedule["scheduled_by"] = scheduler_map[raw_scheduler]
-			elif raw_scheduler.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN):
+			elif raw_scheduler.strip().lower().endswith(_SYNTHETIC_USER_DOMAINS):
 				schedule["scheduled_by"] = None
 
 	total_pages = -(-total_count // page_length)

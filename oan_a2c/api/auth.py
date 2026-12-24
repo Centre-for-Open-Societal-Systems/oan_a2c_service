@@ -210,7 +210,8 @@ def _bind_delegated_login(user: str, principal: dict, login_option: str) -> bool
 
 # oan_auth_service names the accounts it creates `<hash>@id.openagrinet.internal`
 # and keeps the address the user typed in `User.oan_login_email` (create_account).
-_SYNTHETIC_USER_DOMAIN = "@id.openagrinet.internal"
+# Accounts it creates for an IAM sign-in are `<hash>@iam.internal`.
+_SYNTHETIC_USER_DOMAINS = ("@id.openagrinet.internal", "@iam.internal")
 
 
 def account_email(user_doc) -> str | None:
@@ -221,14 +222,14 @@ def account_email(user_doc) -> str | None:
 	inside this app (create_user_account) are named by their real address.
 	"""
 	email = (user_doc.get("oan_login_email") or user_doc.get("email") or "").strip().lower()
-	if not email or email.endswith(_SYNTHETIC_USER_DOMAIN):
+	if not email or email.endswith(_SYNTHETIC_USER_DOMAINS):
 		return None
 	return email
 
 
 def resolve_user_emails(user_ids: list[str | None]) -> dict[str, str]:
-	"""Map synthetic User docnames (`*@id.openagrinet.internal`) to their login email or full_name."""
-	synthetic_ids = [u for u in set(user_ids) if u and u.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN)]
+	"""Map synthetic User docnames (see `_SYNTHETIC_USER_DOMAINS`) to their login email or full_name."""
+	synthetic_ids = [u for u in set(user_ids) if u and u.strip().lower().endswith(_SYNTHETIC_USER_DOMAINS)]
 	if not synthetic_ids:
 		return {}
 	rows = frappe.get_all(
@@ -249,7 +250,7 @@ def user_display_email(user_id: str | None) -> str | None:
 	"""Return the login email for synthetic users (falling back to full_name), or `user_id` as-is."""
 	if not user_id:
 		return None
-	if not user_id.strip().lower().endswith(_SYNTHETIC_USER_DOMAIN):
+	if not user_id.strip().lower().endswith(_SYNTHETIC_USER_DOMAINS):
 		return user_id
 	return resolve_user_emails([user_id]).get(user_id)
 

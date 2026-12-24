@@ -40,3 +40,4 @@ oan_a2c.patches.scope_lead_agents_to_assigned_leads
 oan_a2c.patches.hold_leads_for_unsigned_agents
 oan_a2c.patches.rename_assigned_lead_statuses
 oan_a2c.patches.scope_lead_agents_to_assigned_leads #2026-12-24 bank admins now manage leads
+oan_a2c.patches.hide_internal_ids_in_history
