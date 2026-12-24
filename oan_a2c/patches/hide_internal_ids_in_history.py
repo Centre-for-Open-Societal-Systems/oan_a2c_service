@@ -6,7 +6,9 @@ import frappe
 
 from oan_a2c.api.auth import _SYNTHETIC_USER_DOMAINS, resolve_user_emails
 
-_INTERNAL_ID = re.compile(r"[\w.+-]+(?:" + "|".join(map(re.escape, _SYNTHETIC_USER_DOMAINS)) + ")")
+_INTERNAL_ID = re.compile(
+	r"[\w.+-]+(?:" + "|".join(re.escape(domain) for domain in _SYNTHETIC_USER_DOMAINS) + ")"
+)
 _DOCTYPES = (
 	"A2C Lead Audit Event",
 	"A2C Loan Application Audit Event",
