@@ -108,8 +108,9 @@ def receive_loan_status(**kwargs):
 	`status` is resolved against the A2C Loan Application Workflow and the bank's stages, so
 	a state added to the workflow, or a stage the bank adds, is accepted with no change here.
 
-	A `farmer_id` we hold no profile of is looked up in the farmer registry and refused if it
-	is not there. Until the farmer consents, the application carries their name and farmer id,
+	Unless the reported lead already carries the `farmer_id`, the farmer registry says whose
+	Fayda ID it is, and the profiles holding that Fayda ID take the `farmer_id`. A farmer we
+	hold no profile of is refused if the registry does not have them either. Until the farmer consents, the application carries their name and farmer id,
 	not their Fayda ID or contact details from their profile.
 
 	Each update is matched on (bank, loan_application_id). `farmer_id` comes first: a
@@ -183,14 +184,10 @@ def _apply_update(update: dict) -> dict:
 	name = frappe.db.get_value(
 		"A2C Loan Application", {"bank": bank, "external_id": external_id}, "name", for_update=True
 	)
-	profiles = frappe.get_all(
-		"A2C Farmer Profile", filters={"farmer_id": farmer_id}, order_by="creation desc", pluck="name"
-	)
-	if not profiles:
-		profiles = [_add_registry_farmer(farmer_id)]
 	reported_lead = update.get("lead_id")
 	if reported_lead and not frappe.db.exists("A2C Lead", reported_lead):
 		frappe.throw(_("Lead {0} not found").format(reported_lead), frappe.DoesNotExistError)
+	profiles = _farmer_profiles(farmer_id, reported_lead)
 	# The farmer is known by now, so a lead has to be provably theirs.
 	mismatched = bool(reported_lead) and _lead_farmer_id(reported_lead) != farmer_id
 	lead_id = None if mismatched else reported_lead
@@ -318,20 +315,34 @@ def _registry_farmer(farmer_id: str) -> dict:
 	return record
 
 
-def _add_registry_farmer(farmer_id: str) -> str:
-	"""Record a registry farmer we hold no profile of under this farmer id, and return the
-	profile: the one already holding their Fayda ID, else a new one with no account or consent."""
-	record = _registry_farmer(farmer_id)
+def _farmer_profiles(farmer_id: str, reported_lead: str | None) -> list[str]:
+	"""The farmer's profiles, newest first. Unless the reported lead already carries this farmer
+	id, the registry says whose Fayda ID it is, and the profiles holding that Fayda ID are given
+	the farmer id. One with no account or consent is added if there is none."""
+	known = _profiles_numbered(farmer_id)
+	if known and reported_lead and _lead_farmer_id(reported_lead) == farmer_id:
+		return known
+	try:
+		record = _registry_farmer(farmer_id)
+	except Exception:
+		# A farmer already on record does not wait on the registry.
+		if not known:
+			raise
+		frappe.log_error(title="Loan status: farmer registry lookup failed", defer_insert=True)
+		return known
+
 	matches = find_profiles_by_fayda_id(record["fayda_id"])
-	unnumbered = [p for p in matches if not frappe.db.get_value("A2C Farmer Profile", p, "farmer_id")]
-	for profile in unnumbered:
-		# db.set_value: an agent's empty profile would fail its mandatory fields on save.
-		frappe.db.set_value("A2C Farmer Profile", profile, "farmer_id", farmer_id, update_modified=False)
-	if unnumbered:
-		return unnumbered[0]
+	for profile in matches:
+		# An empty id, or the registry's internal record id; another FR- id is left alone.
+		if not str(frappe.db.get_value("A2C Farmer Profile", profile, "farmer_id") or "").startswith("FR-"):
+			# db.set_value: an agent's empty profile would fail its mandatory fields on save.
+			frappe.db.set_value("A2C Farmer Profile", profile, "farmer_id", farmer_id, update_modified=False)
+	profiles = _profiles_numbered(farmer_id)
+	if profiles:
+		return profiles
 
 	# ignore_permissions: a bank records that the farmer exists; it is given no access by it.
-	return (
+	return [
 		frappe.get_doc(
 			{
 				"doctype": "A2C Farmer Profile",
@@ -343,6 +354,12 @@ def _add_registry_farmer(farmer_id: str) -> str:
 		)
 		.insert(ignore_permissions=True, ignore_mandatory=True)
 		.name
+	]
+
+
+def _profiles_numbered(farmer_id: str) -> list[str]:
+	return frappe.get_all(
+		"A2C Farmer Profile", filters={"farmer_id": farmer_id}, order_by="creation desc", pluck="name"
 	)
 
 
