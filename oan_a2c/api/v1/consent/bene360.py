@@ -46,7 +46,16 @@ def extract_identifier(message, identifier_type) -> str | None:
 
 def extract_farmer_id(message) -> str | None:
 	"""The shared farmer-registry id (`FR-...`), or None if not present."""
-	return extract_identifier(message, "FARMER_ID")
+	typed = extract_identifier(message, "FARMER_ID")
+	if typed:
+		return typed
+	# The composite can send the farmer's own FR- id with no identifier_type.
+	record = (((message or {}).get("data") or {}).get("farmer") or {}).get("record") or {}
+	for item in (record.get("farmer_personal_details") or {}).get("member_identifier") or []:
+		value = str((item or {}).get("identifier_value") or "")
+		if value.startswith("FR-"):
+			return value
+	return None
 
 
 def extract_location(record) -> list[str]:
