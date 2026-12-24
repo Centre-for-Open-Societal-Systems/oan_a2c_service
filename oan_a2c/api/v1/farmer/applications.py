@@ -114,13 +114,20 @@ def _assert_consent_usable(consent_id, user):
 
 
 def _unused_consent(user):
-	"""The farmer's newest consent attempt no application is linked to yet; None if none."""
+	"""A consent of the farmer's that no application is linked to yet; None if none.
+
+	The one on their profile (the latest they started) if it is free, else their newest
+	attempt that can still be used.
+	"""
+	current = frappe.db.get_value("A2C Farmer Profile", {"user": user}, "consent_id")
 	consents = frappe.get_all(
 		"A2C Consent Request",
 		filters={"owner": user, "status": ("in", ["Pending OTP", "Approved"])},
 		pluck="name",
 		order_by="creation desc",
 	)
+	if current:
+		consents.insert(0, current)
 	if not consents:
 		return None
 	used = set(
