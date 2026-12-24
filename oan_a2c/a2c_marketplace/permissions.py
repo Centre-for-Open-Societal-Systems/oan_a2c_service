@@ -3,7 +3,12 @@ import functools
 import frappe
 from frappe import _
 
-from oan_a2c.a2c_marketplace.lead_status import ASSIGNED_BANK_AGENT, ASSIGNED_DEVELOPMENT_AGENT
+from oan_a2c.a2c_marketplace.lead_status import (
+	ASSIGNED_BANK_AGENT,
+	ASSIGNED_DEVELOPMENT_AGENT,
+	ASSIGNED_STATUSES,
+	lead_statuses,
+)
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
 	CONSENT_WITH_DATA,
 )
@@ -84,6 +89,17 @@ def lead_worker_roles() -> list[str]:
 def assigned_status_for(user) -> str:
 	"""The lead status for being assigned to `user`: a bank's agent or a Development Agent."""
 	return ASSIGNED_BANK_AGENT if get_user_bank(user) else ASSIGNED_DEVELOPMENT_AGENT
+
+
+def visible_lead_statuses(user=None) -> tuple[str, ...]:
+	"""The lead statuses `user` can ever have a lead in. An agent sees only their own leads,
+	so never one assigned to the other kind of agent."""
+	user = user or frappe.session.user
+	statuses = lead_statuses()
+	if not works_leads_only(frappe.get_roles(user)):
+		return statuses
+	other = set(ASSIGNED_STATUSES) - {assigned_status_for(user)}
+	return tuple(status for status in statuses if status not in other)
 
 
 def check_lead_assignee(caller, assignee) -> None:

@@ -49,6 +49,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	get_user_bank,
 	is_platform_admin,
 	lead_worker_roles,
+	visible_lead_statuses,
 )
 from oan_a2c.api.auth import (
 	_SYNTHETIC_USER_DOMAINS,
@@ -592,7 +593,7 @@ def get_lead_summary():
 	# 1. Enforce Role-Based Access Control
 	frappe.has_permission("A2C Lead", "read", throw=True)
 
-	allowed_statuses = lead_statuses()
+	allowed_statuses = visible_lead_statuses()
 	counts_by_status = {st: 0 for st in allowed_statuses}
 	total_count = 0
 
@@ -652,7 +653,7 @@ def get_lead_metadata():
 	# read from its cached definition; the sources are the doctype's Select options.
 	source_field = frappe.get_meta("A2C Lead").get_field("lead_source")
 	data = {
-		"statuses": list(lead_statuses()),
+		"statuses": list(visible_lead_statuses()),
 		"sources": source_field.options.split("\n") if source_field else [],
 	}
 
