@@ -4855,7 +4855,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/LeadInboundRequest'
-  /v1/webhooks/loan-applications/status:
+  /v1/webhooks/loan-applications:
     post:
       summary: Receive loan application status updates
       tags:
