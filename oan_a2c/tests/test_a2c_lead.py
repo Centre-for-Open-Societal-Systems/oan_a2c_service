@@ -1466,35 +1466,22 @@ class TestLeadAssignmentPermissions(unittest.TestCase):
 		self.assertEqual(res_reassign["status"], "error")
 		self.assertEqual(res_reassign["code"], "PERMISSION_DENIED")
 
-	def test_agent_cannot_insert_lead_assigned_to_another_agent(self):
+	def test_agent_cannot_insert_a_lead(self):
 		frappe.set_user(self.self_agent)
-		doc = frappe.get_doc(
-			{
-				"doctype": "A2C Lead",
-				"first_name": "Perm",
-				"last_name": "Insert",
-				"phone_number": "+251977110004",
-				"lead_source": "Missed Call",
-				"status": "Active",
-				"assigned_to": self.other_agent,
-			}
-		)
-		with self.assertRaises(frappe.PermissionError):
-			doc.insert()
-
-		# Inserting unassigned or self-assigned is allowed.
-		doc_self = frappe.get_doc(
-			{
-				"doctype": "A2C Lead",
-				"first_name": "Perm",
-				"last_name": "SelfInsert",
-				"phone_number": "+251977110005",
-				"lead_source": "Missed Call",
-				"status": "Active",
-				"assigned_to": self.self_agent,
-			}
-		).insert()
-		self.assertEqual(doc_self.assigned_to, self.self_agent)
+		for assignee in (self.other_agent, self.self_agent, None):
+			doc = frappe.get_doc(
+				{
+					"doctype": "A2C Lead",
+					"first_name": "Perm",
+					"last_name": "Insert",
+					"phone_number": "+251977110004",
+					"lead_source": "Missed Call",
+					"status": "Active",
+					"assigned_to": assignee,
+				}
+			)
+			with self.assertRaises(frappe.PermissionError):
+				doc.insert()
 
 	def test_agent_cannot_edit_another_agents_lead_but_can_edit_own(self):
 		lead_id = self._make_lead("+251977110002", assigned_to=self.other_agent)
