@@ -6,13 +6,14 @@ import frappe
 from frappe.query_builder.functions import Sum
 
 from oan_a2c.a2c_marketplace import dashboard_rollup
+from oan_a2c.a2c_marketplace.roles import DASHBOARD_VIEWER_ROLE
 from oan_a2c.a2c_marketplace.stages import get_stage_map
 from oan_a2c.api.v1 import dashboard
 from oan_a2c.tests.api_case import ApiTestCase
 
 
 class TestDashboardApi(unittest.TestCase):
-	"""Public chart data: bucket semantics, scoping, and that no row carries personal data.
+	"""Chart data: bucket semantics, scoping, and that no row carries personal data.
 
 	Every figure is read with the fixture bank as the provider filter, so rows left
 	behind by other suites cannot move the numbers asserted here.
@@ -30,6 +31,7 @@ class TestDashboardApi(unittest.TestCase):
 		cls.pii_field_value = f"secret-{cls.suffix}"
 		cls.reason = f"Collateral insufficient {cls.suffix}"
 		cls.created: list[tuple[str, str]] = []
+		cls.viewer = ApiTestCase.make_user(cls, f"dash_viewer_{cls.suffix}@test.com", [DASHBOARD_VIEWER_ROLE])
 
 		cls.bank = cls._insert(
 			{
@@ -97,6 +99,7 @@ class TestDashboardApi(unittest.TestCase):
 	@classmethod
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
+		frappe.delete_doc("User", cls.viewer, ignore_permissions=True, force=True)
 		for doctype, name in reversed(cls.created):
 			frappe.db.delete(doctype, {"name": name})
 			if doctype == "A2C Consent Request":
@@ -108,7 +111,7 @@ class TestDashboardApi(unittest.TestCase):
 	def setUp(self):
 		frappe.cache().delete_keys("a2c_dashboard_chart")
 		frappe.cache().delete_keys("rl:dashboard_chart")
-		frappe.set_user("Guest")
+		frappe.set_user(self.viewer)
 		frappe.local.response = frappe._dict()
 
 	def tearDown(self):
@@ -361,8 +364,15 @@ class TestDashboardApi(unittest.TestCase):
 		finally:
 			frappe.db.delete("A2C Dashboard Snapshot", {"name": doc.name})
 
-	def test_guest_can_call_the_rest_route(self):
-		status, body = ApiTestCase.api(self, "GET", "/api/v1/charts/a2cKpis", query={"provider": self.bank})
+	def test_guest_is_refused(self):
+		frappe.set_user("Guest")
+		res = dashboard.get_chart(chart_id="a2cKpis", provider=self.bank)
+		self.assertEqual(res["code"], "PERMISSION_DENIED")
+
+	def test_viewer_can_call_the_rest_route(self):
+		status, body = ApiTestCase.api(
+			self, "GET", "/api/v1/charts/a2cKpis", user=self.viewer, query={"provider": self.bank}
+		)
 		self.assertEqual(status, 200)
 		self.assertEqual(body["status"], "success")
 		self.assertEqual(body["data"][0]["applications_total"], 4)
@@ -373,7 +383,7 @@ class TestDashboardApi(unittest.TestCase):
 		self.assertEqual(body["status"], "error")
 
 	def test_namespace_declares_one_scheme_per_path(self):
-		"""Charts are public, inbound webhooks take an API key, everything else a JWT."""
+		"""Inbound webhooks take an API key, everything else, charts included, a JWT."""
 		from oan_auth_service.api import middleware
 
 		from oan_a2c.api.router import ensure_routes_registered
@@ -385,7 +395,7 @@ class TestDashboardApi(unittest.TestCase):
 			return middleware.path_auth(middleware._match_namespace(path), path)[0]
 
 		for chart_id in CHARTS:
-			self.assertEqual(kind(f"/api/v1/charts/{chart_id}"), middleware.AUTH_PUBLIC)
+			self.assertEqual(kind(f"/api/v1/charts/{chart_id}"), middleware.AUTH_JWT)
 		self.assertEqual(kind("/api/v1/webhooks/leads"), middleware.AUTH_API_KEY)
 		self.assertEqual(kind("/api/v1/webhooks/consent-data"), middleware.AUTH_API_KEY)
 		self.assertEqual(kind("/api/v1/me/profile"), middleware.AUTH_JWT)
