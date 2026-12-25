@@ -44,33 +44,33 @@ changes the SMTP server receives the password reset links of every user.
 
 ## The integration admin
 
-Role `A2C Integration Admin` has Desk access, can edit `A2C OpenG2P Settings` and `OAN Messaging Settings`,
-and can only read the endpoint URLs (and `Verify SSL`) there. It cannot open `OAN IAM Service` or
-`Email Account`.
+The site settings Job creates one Desk user that holds only `A2C Integration Admin`.
 
-- Anyone who can grant `A2C` roles, in Frappe or in the Keycloak client, can grant it.
+It can edit: `OAN IAM Service`, `OAN Messaging Settings`, `A2C OpenG2P Settings`.
 
-### The deployed user
+It can only read: endpoint URLs, `Verify SSL`, and the IAM fields that decide trusted tokens and roles (`application`, `client_id`, `provider_id`, `default_roles`). It cannot create or delete those records, and has no access to `Email Account`.
 
-The `site-settings` Job creates a Desk user that holds only this role. DevOps creates the Secret and names
-it in the chart values:
+|          |                                                                 |
+| -------- | --------------------------------------------------------------- |
+| Username | `integration-admin` (`integrationAdmin.username`)               |
+| Email    | `integration-admin@a2c.oan.internal` (`integrationAdmin.email`) |
+| Password | generated into Secret `a2c-integration-admin`, key `password`   |
 
 ```bash
-kubectl -n a2c create secret generic oan-a2c-integration-admin \
-  --from-literal=email='<mailbox of the integration admin>' \
-  --from-literal=password='<strong password>'
+kubectl -n a2c get secret a2c-integration-admin -o jsonpath='{.data.password}' | base64 -d
 ```
 
-```yaml
-integrationAdminSecret:
-  name: oan-a2c-integration-admin
-```
+To bring your own password, create a Secret with key `password` and name it in
+`integrationAdmin.existingSecret`.
 
-Without the name or either key the Job logs that it skipped the user. The Job never changes the password
-of an existing user: change it in the Desk. An account that already holds another role is left alone.
-Use a mailbox that receives mail, so that password reset works.
+- The Job never changes the password or email of an existing user. Change them in the Desk; the Secret
+  then holds only the first password.
+- The placeholder email receives no mail, so password reset needs a real address first.
+- Creating the user turns on **Allow Login using User Name** in System Settings.
+- Anyone who can grant this role, in Frappe or in the Keycloak client, can use it to give others the same
+  access.
 
-Both settings DocTypes keep a change history (Version list). Frappe masks password fields, so replacing a
+The settings DocTypes keep a change history (Version list). Frappe masks password fields, so replacing a
 secret with one of the same length leaves no entry.
 
 ## Reaching the Desk

@@ -7,7 +7,6 @@ Runs idempotently on both `after_install` and `after_migrate`.
 """
 
 import frappe
-from frappe.permissions import add_permission, update_permission_property
 
 from oan_a2c.a2c_marketplace.roles import (
 	ADMIN_ROLE,
@@ -19,16 +18,14 @@ from oan_a2c.a2c_marketplace.roles import (
 	DASHBOARD_VIEWER_ROLE,
 	DEVELOPMENT_AGENT_ROLE,
 	FARMER_ROLE,
-	INTEGRATION_ADMIN_ROLE,
 )
 
 # App roles and their desk_access requirements.
-# Only the platform admin and the integration admin work in the Frappe Desk. Everyone
-# else uses the JWT API through their own portal, so their roles have desk_access = 0: holders stay Website
+# Only the platform admin works in the Frappe Desk. Everyone else uses the JWT API
+# through their own portal, so their roles have desk_access = 0: holders stay Website
 # Users, never see /app, and do not consume Desk seats.
 APP_ROLES = [
 	{"role_name": ADMIN_ROLE, "desk_access": 1},
-	{"role_name": INTEGRATION_ADMIN_ROLE, "desk_access": 1},
 	{"role_name": BANK_ADMIN_ROLE, "desk_access": 0},
 	{"role_name": BANK_AGENT_ROLE, "desk_access": 0},
 	{"role_name": BANK_HELPDESK_ROLE, "desk_access": 0},
@@ -60,27 +57,3 @@ def setup_roles():
 					"desk_access": desk_access,
 				}
 			).insert(ignore_permissions=True)
-
-
-def setup_integration_permissions():
-	"""Let the integration admin edit `OAN Messaging Settings`, which belongs to oan_messaging_service.
-
-	Permlevel 1 holds its endpoint URLs: whoever changes one can send the stored credentials to another
-	server, so the integration admin only reads them. The System Manager rows are set here too, because
-	Custom DocPerm, once present, replaces the DocType's own permissions. A2C OpenG2P Settings carries
-	its rows in its own JSON.
-	"""
-	doctype = "OAN Messaging Settings"
-	rules = (
-		("System Manager", 0, ("write", "create")),
-		(INTEGRATION_ADMIN_ROLE, 0, ("write", "create")),
-		("System Manager", 1, ("write",)),
-		(INTEGRATION_ADMIN_ROLE, 1, ()),
-	)
-	for role, permlevel, ptypes in rules:
-		if not frappe.db.exists(
-			"Custom DocPerm", {"parent": doctype, "role": role, "permlevel": permlevel, "if_owner": 0}
-		):
-			add_permission(doctype, role, permlevel)
-		for ptype in ptypes:
-			update_permission_property(doctype, role, permlevel, ptype, 1)

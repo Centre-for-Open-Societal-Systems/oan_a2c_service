@@ -62,16 +62,14 @@
       "fieldname": "keycloak_url",
       "fieldtype": "Data",
       "options": "URL",
-      "label": "Keycloak URL",
-      "permlevel": 1
+      "label": "Keycloak URL"
     },
     {
       "description": "e.g. https://consent-manager.development.oanstaging.com",
       "fieldname": "consent_manager_url",
       "fieldtype": "Data",
       "options": "URL",
-      "label": "Consent Manager URL",
-      "permlevel": 1
+      "label": "Consent Manager URL"
     },
     {
       "fieldname": "column_break_endpoints",
@@ -90,8 +88,7 @@
       "fieldname": "composite_url",
       "fieldtype": "Data",
       "options": "URL",
-      "label": "Farmer Data Service URL",
-      "permlevel": 1
+      "label": "Farmer Data Service URL"
     },
     {
       "default": "agri-composite",
@@ -106,8 +103,7 @@
       "fieldname": "agent_api_url",
       "fieldtype": "Data",
       "options": "URL",
-      "label": "Farmer Registry Staff API URL",
-      "permlevel": 1
+      "label": "Farmer Registry Staff API URL"
     },
     {
       "default": "a1a4d25a-1cd4-4356-abac-985a0b3c6bcd",
@@ -121,8 +117,7 @@
       "fieldname": "da_registry_api_url",
       "fieldtype": "Data",
       "options": "URL",
-      "label": "DA Registry Staff API URL",
-      "permlevel": 1
+      "label": "DA Registry Staff API URL"
     },
     {
       "default": "6f1c2d8e-4a7b-4c3e-9d2f-8b5a1e7c3f90",
@@ -136,8 +131,7 @@
       "fieldname": "da_services_url",
       "fieldtype": "Data",
       "label": "DA Services URL",
-      "options": "URL",
-      "permlevel": 1
+      "options": "URL"
     },
     {
       "default": "woreda_name,kebele_name",
@@ -151,8 +145,7 @@
       "description": "Verify TLS certificates. Only turn off against a dev server with a self-signed certificate.",
       "fieldname": "verify_ssl",
       "fieldtype": "Check",
-      "label": "Verify SSL",
-      "permlevel": 1
+      "label": "Verify SSL"
     },
     {
       "fieldname": "partner_section",
@@ -258,8 +251,7 @@
       "fieldname": "mds_base_url",
       "fieldtype": "Data",
       "label": "MDS API Base URL",
-      "options": "URL",
-      "permlevel": 1
+      "options": "URL"
     },
     {
       "default": "0",
@@ -305,8 +297,7 @@
       "fieldname": "participant_registry_api_url",
       "fieldtype": "Data",
       "options": "URL",
-      "label": "Participant Registry Staff API URL",
-      "permlevel": 1
+      "label": "Participant Registry Staff API URL"
     },
     {
       "default": "9c4f5a1b-7d0e-4f6a-8b5c-1e8d4b0f6c10",
@@ -346,7 +337,7 @@
   ],
   "issingle": 1,
   "links": [],
-  "modified": "2026-12-25 12:00:00.000000",
+  "modified": "2026-12-25 14:00:00.000000",
   "modified_by": "Administrator",
   "module": "A2C Marketplace",
   "name": "A2C OpenG2P Settings",
@@ -363,29 +354,6 @@
       "read": 1,
       "role": "A2C Administrator",
       "write": 1
-    },
-    {
-     "create": 1,
-     "read": 1,
-     "role": "A2C Integration Admin",
-     "write": 1
-    },
-    {
-     "permlevel": 1,
-     "read": 1,
-     "role": "System Manager",
-     "write": 1
-    },
-    {
-     "permlevel": 1,
-     "read": 1,
-     "role": "A2C Administrator",
-     "write": 1
-    },
-    {
-     "permlevel": 1,
-     "read": 1,
-     "role": "A2C Integration Admin"
     }
   ],
   "sort_field": "modified",

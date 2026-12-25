@@ -41,5 +41,3 @@ FARMER_ROLE = "A2C Farmer"
 BANK_APPLICANT_ROLE = "A2C Bank Applicant"
 # Opens the OAN programme dashboards: read on the dashboard snapshot, nothing else.
 DASHBOARD_VIEWER_ROLE = "A2C Dashboard Viewer"
-# Sets the third-party integration credentials in the Desk, without System Manager.
-INTEGRATION_ADMIN_ROLE = "A2C Integration Admin"

@@ -69,7 +69,8 @@ spec:
             echo "waiting for site $SITE_NAME"; sleep 10
           done
           for attempt in $(seq 1 {{ $job.attempts }}); do
-            if bench --site "$SITE_NAME" execute oan_a2c.setup.site_settings.sync; then
+            if bench --site "$SITE_NAME" execute oan_a2c.setup.site_settings.sync &&
+               bench --site "$SITE_NAME" execute oan_a2c.setup.integration_admin.sync; then
               exit 0
             fi
             echo "attempt $attempt of {{ $job.attempts }} failed; retrying in 30s"; sleep 30
@@ -78,6 +79,16 @@ spec:
         env:
         - name: SITE_NAME
           value: {{ required "frappe.jobs.createSite.siteName is required" .Values.frappe.jobs.createSite.siteName | quote }}
+        - name: OAN_INTEGRATION_ADMIN_USERNAME
+          value: {{ .Values.integrationAdmin.username | quote }}
+        - name: OAN_INTEGRATION_ADMIN_EMAIL
+          value: {{ .Values.integrationAdmin.email | quote }}
+        - name: OAN_INTEGRATION_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.integrationAdmin.existingSecret | default (printf "%s-integration-admin" .Release.Name) }}
+              key: password
+              optional: true
         - name: OAN_IAM_SERVICES
           valueFrom:
             secretKeyRef:
@@ -98,20 +109,6 @@ spec:
             secretKeyRef:
               name: {{ $fullname }}-site-settings
               key: messaging_settings.json
-        {{- with .Values.integrationAdminSecret.name }}
-        - name: OAN_A2C_INTEGRATION_ADMIN_EMAIL
-          valueFrom:
-            secretKeyRef:
-              name: {{ . }}
-              key: email
-              optional: true
-        - name: OAN_A2C_INTEGRATION_ADMIN_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: {{ . }}
-              key: password
-              optional: true
-        {{- end }}
         {{- if $partner.name }}
         {{- range $env, $key := dict "OAN_OPENG2P_PARTNER_CLIENT_ID" "client_id" "OAN_OPENG2P_PARTNER_CLIENT_SECRET" "client_secret" "OAN_OPENG2P_PARTNER_USERNAME" "username" "OAN_OPENG2P_PARTNER_PASSWORD" "password" }}
         - name: {{ $env }}

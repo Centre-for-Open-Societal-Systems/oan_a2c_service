@@ -145,11 +145,14 @@ messagingSettings:
 messagingSecret:
   name: oan-a2c-messaging
 
-# Secret with the sign-in of the integration admin (keys `email`, `password`): the Desk user that
-# holds only `A2C Integration Admin`. Created on install or upgrade if missing; an existing
-# password is never changed. Empty name, or a missing key: no user is created.
-integrationAdminSecret:
-  name: ""
+# The integration admin: the Desk user that holds only `A2C Integration Admin`, created by the
+# site settings Job if missing. Its password is generated into Secret <release>-integration-admin (key
+# `password`), unless existingSecret names your own. Empty email: integration-admin@a2c.oan.internal.
+# The Job never changes the password or email of an existing user.
+integrationAdmin:
+  username: integration-admin
+  email: ""
+  existingSecret: ""
 
 siteSettingsJob:
   backoffLimit: 3
