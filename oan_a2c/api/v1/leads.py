@@ -1332,22 +1332,14 @@ def _extract_loan_audit_status(
 	return (event_title or event_type or "").strip()
 
 
-LOAN_AUDIT_DETAIL_FIELDS = [
-	"loan_product",
-	"loan_reason",
-	"requested_amount",
-	"approved_amount",
-	"loan_amount",
-	"interest_rate",
-	"tenure_months",
-]
+LOAN_AUDIT_DETAIL_FIELDS = ["loan_product", "requested_amount", "loan_amount"]
 
 
 def _loan_audit_details(apps: list[dict]) -> dict[str, dict]:
-	"""The loan terms of each application, with its product's published terms.
+	"""For each application with a linked product: the amount requested and that product's terms.
 
-	A bank may report an application with no product, and a value nobody entered is stored as
-	0: both come back as None. `apps` must already be permission-checked.
+	An application with no product has no entry. A value nobody entered is stored as 0 and comes
+	back as None. `apps` must already be permission-checked.
 	"""
 	product_ids = sorted({a["loan_product"] for a in apps if a.get("loan_product")})
 	products: dict[str, dict] = {}
@@ -1379,14 +1371,14 @@ def _loan_audit_details(apps: list[dict]) -> dict[str, dict]:
 					{"meta_key": term["meta_key"], "meta_value": term["meta_value"]}
 				)
 
-	details = {}
-	for app in apps:
-		product = products.get(app.get("loan_product"))
-		values = {
-			field: app.get(field) or None for field in LOAN_AUDIT_DETAIL_FIELDS if field != "loan_product"
+	return {
+		app["name"]: {
+			"requested_amount": app.get("requested_amount") or app.get("loan_amount") or None,
+			"product": products[app["loan_product"]],
 		}
-		details[app["name"]] = {**values, "product": product}
-	return details
+		for app in apps
+		if app.get("loan_product") in products
+	}
 
 
 _EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
