@@ -22,7 +22,12 @@ from pydantic import BaseModel, Field, model_validator
 from oan_a2c.a2c_marketplace.doctype_schemas import MAX_QUERY_AMOUNT, MAX_TENURE_MONTHS
 from oan_a2c.a2c_marketplace.farmer_identity import find_profiles_by_fayda_id
 from oan_a2c.a2c_marketplace.lead_status import lead_status_for_loan
-from oan_a2c.a2c_marketplace.loan_workflow import draft_state, entry_state, loan_states
+from oan_a2c.a2c_marketplace.loan_workflow import (
+	LOAN_SNAPSHOT_FIELDS,
+	draft_state,
+	entry_state,
+	loan_states,
+)
 from oan_a2c.a2c_marketplace.permissions import get_user_bank
 from oan_a2c.a2c_marketplace.stages import resolve_bank_stage
 from oan_a2c.api.auth import user_display_email
@@ -295,7 +300,7 @@ def _apply_update(update: dict) -> dict:
 	audit_event.event_type = "Status Changed" if status_changed else "Details Updated"
 	audit_event.event_title = title
 	audit_event.event_description = description
-	audit_event.reported_details = frappe.as_json(_reported_details(update, state))
+	audit_event.loan_snapshot = frappe.as_json(_loan_snapshot(doc, before if name else None))
 	# Append-only audit trail; the service user may not hold create on it.
 	audit_event.insert(ignore_permissions=True)
 
@@ -435,13 +440,16 @@ def _set_details(doc, update: dict, state: str) -> None:
 		doc.loan_reason = sanitize_html(details["purpose"])
 
 
-def _reported_details(update: dict, state: str) -> dict:
-	"""The loan_details the bank sent, as this update's own record: later ones overwrite the application."""
-	details = {key: value for key, value in update["loan_details"].items() if value not in (None, "")}
-	if "purpose" in details:
-		details["purpose"] = sanitize_html(details["purpose"])
-	details["amount_approved"] = frappe.get_cached_value("Workflow State", state, "style") == "Success"
-	return details
+def _loan_snapshot(doc, before: dict | None) -> dict:
+	"""The loan fields as this update left them, as later ones overwrite the application.
+	`previous` holds what each changed field was; a new application has nothing changed."""
+	values = {field: doc.get(field) or None for field in LOAN_SNAPSHOT_FIELDS}
+	previous = {
+		field: before.get(field) or None
+		for field in LOAN_SNAPSHOT_FIELDS
+		if before and (before.get(field) or None) != values[field]
+	}
+	return {**values, "previous": previous}
 
 
 def _result(doc, outcome: str, lead_id_mismatch: bool = False) -> dict:

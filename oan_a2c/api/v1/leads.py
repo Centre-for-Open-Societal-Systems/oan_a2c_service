@@ -42,6 +42,7 @@ from oan_a2c.a2c_marketplace.lead_status import (
 	terminal_lead_statuses,
 )
 from oan_a2c.a2c_marketplace.lead_workflow import log_lead_status_change
+from oan_a2c.a2c_marketplace.loan_workflow import LOAN_SNAPSHOT_FIELDS
 from oan_a2c.a2c_marketplace.permissions import (
 	assert_can_work_lead,
 	assigned_status_for,
@@ -1332,115 +1333,37 @@ def _extract_loan_audit_status(
 	return (event_title or event_type or "").strip()
 
 
-LOAN_AUDIT_DETAIL_FIELDS = [
-	"loan_product",
-	"loan_reason",
-	"requested_amount",
-	"approved_amount",
-	"interest_rate",
-	"tenure_months",
-]
-# Product terms that only repeat what the bank reported, by the reported field.
-_REPEATED_TERMS = {
-	"amount": ("amount", "loan_amount"),
-	"tenure": ("tenure", "tenure_months"),
-	"interest": ("interest", "interest_rate"),
-	"purpose": ("purpose", "loan_purpose"),
-}
-
-
 def _loan_audit_details(apps: list[dict], events: list[dict]) -> dict[str, dict]:
-	"""Per audit event: what the bank reported in it, and the linked product's published terms.
+	"""Per audit event: the application's loan fields, and what a bank update changed in them.
 
-	Each bank update saves its own `loan_details`. An application with no product is only ever
-	written by the bank, so for one saved before that, its latest bank event shows the
-	application's values. `apps` must already be permission-checked; `events` are oldest first.
+	A bank update saves them on its event; any other event shows the application as it is now.
+	Empty fields are left out. `apps` must already be permission-checked.
 	"""
-	product_ids = sorted({a["loan_product"] for a in apps if a.get("loan_product")})
-	products: dict[str, dict] = {}
-	if product_ids:
-		for row in frappe.get_all(  # bank-scope-exempt: the products of applications the caller reads
-			"A2C Loan Product",
-			filters={"name": ["in", product_ids]},
-			fields=[
-				"name",
-				"min_amount",
-				"max_amount",
-				"min_interest_rate",
-				"max_interest_rate",
-				"tenure_months",
-			],
-		):
-			products[row.pop("name")] = {
-				**{key: value or None for key, value in row.items()},
-				"terms": [],
-			}
-		for term in frappe.get_all(
-			"A2C Loan Product Meta",
-			filters={"parenttype": "A2C Loan Product", "parent": ["in", product_ids]},
-			fields=["parent", "meta_key", "meta_value"],
-			order_by="idx asc",
-		):
-			if term["parent"] in products:
-				products[term["parent"]]["terms"].append(
-					{"meta_key": term["meta_key"], "meta_value": term["meta_value"]}
-				)
-
 	app_by_name = {a["name"]: a for a in apps}
-	reported = {
-		row["name"]: frappe.parse_json(row["reported_details"])
-		for row in frappe.get_all(
+	snapshots = {
+		row["name"]: frappe.parse_json(row["loan_snapshot"])
+		for row in frappe.get_all(  # bank-scope-exempt: the events of applications the caller reads
 			"A2C Loan Application Audit Event",
-			filters={"name": ["in", [e["name"] for e in events]], "reported_details": ["is", "set"]},
-			fields=["name", "reported_details"],
+			filters={"name": ["in", [e["name"] for e in events]], "loan_snapshot": ["is", "set"]},
+			fields=["name", "loan_snapshot"],
 		)
 	}
 
-	latest_unsaved = {}
-	for event in events:
-		app = app_by_name.get(event["loan_application"]) or {}
-		external_id = app.get("external_id")
-		if (
-			event["name"] not in reported
-			and not app.get("loan_product")
-			and external_id
-			and external_id in (event.get("event_description") or "")
-		):
-			latest_unsaved[app["name"]] = event["name"]
-	for app_name, event_name in latest_unsaved.items():
-		app = app_by_name[app_name]
-		values = {
-			"amount": app.get("approved_amount") or app.get("requested_amount"),
-			"amount_approved": bool(app.get("approved_amount")),
-			"tenure": app.get("tenure_months"),
-			"interest": app.get("interest_rate"),
-			"purpose": app.get("loan_reason"),
-		}
-		reported[event_name] = {key: value for key, value in values.items() if value not in (None, 0, "")}
-
 	details = {}
 	for event in events:
-		bank = reported.get(event["name"]) or None
-		if bank and bank.get("purpose"):
-			bank["purpose"] = _EMAIL.sub("", bank["purpose"]).strip()
-		app = app_by_name.get(event["loan_application"]) or {}
-		product = products.get(app.get("loan_product"))
-		if product and bank:
-			repeated = {key for field, keys in _REPEATED_TERMS.items() if field in bank for key in keys}
-			product = {
-				**product,
-				"terms": [
-					term
-					for term in product["terms"]
-					if term["meta_key"].strip().lower().replace(" ", "_") not in repeated
-				],
-			}
-			if "interest" in bank:
-				product.update(min_interest_rate=None, max_interest_rate=None)
-			if "tenure" in bank:
-				product["tenure_months"] = None
-		if bank or product:
-			details[event["name"]] = {"reported": bank, "product": product}
+		snapshot = snapshots.get(event["name"])
+		if snapshot is None:
+			app = app_by_name.get(event["loan_application"]) or {}
+			snapshot = {field: app.get(field) for field in LOAN_SNAPSHOT_FIELDS}
+			snapshot["requested_amount"] = snapshot["requested_amount"] or app.get("loan_amount")
+		values = {field: snapshot[field] for field in LOAN_SNAPSHOT_FIELDS if snapshot.get(field)}
+		if not values:
+			continue
+		previous = {k: v for k, v in (snapshot.get("previous") or {}).items() if k in values}
+		for group in (values, previous):
+			if group.get("loan_reason"):
+				group["loan_reason"] = _EMAIL.sub("", group["loan_reason"]).strip()
+		details[event["name"]] = {**values, "previous": previous}
 	return details
 
 
@@ -1484,7 +1407,7 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	fields = ["name", "external_id", "bank", "status", "stage_label"]
 	can_read_applications = frappe.has_permission("A2C Loan Application", "read")
 	if can_read_applications:
-		fields += LOAN_AUDIT_DETAIL_FIELDS
+		fields += [*LOAN_SNAPSHOT_FIELDS, "loan_amount"]
 		apps = frappe.get_list("A2C Loan Application", filters={"lead_id": lead_id}, fields=fields)
 	else:
 		apps = frappe.get_all(  # bank-scope-exempt: bank_filters applies the caller's bank

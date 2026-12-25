@@ -12,7 +12,7 @@
   "event_type",
   "event_title",
   "event_description",
-  "reported_details"
+  "loan_snapshot"
  ],
  "fields": [
   {
@@ -52,10 +52,10 @@
    "label": "Event Description"
   },
   {
-   "description": "The loan_details a bank sent through the loan status webhook for this event.",
-   "fieldname": "reported_details",
+   "description": "The application's loan fields after this bank update, and the earlier values of those it changed.",
+   "fieldname": "loan_snapshot",
    "fieldtype": "JSON",
-   "label": "Reported Details",
+   "label": "Loan Snapshot",
    "permlevel": 1,
    "read_only": 1
   }
