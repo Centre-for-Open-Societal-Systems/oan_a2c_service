@@ -7099,6 +7099,22 @@ components:
           - Other
           type: string
           nullable: true
+        administrative_area:
+          maxLength: 140
+          minLength: 1
+          type: string
+          default: null
+          nullable: true
+        meeting_location:
+          maxLength: 255
+          type: string
+          default: null
+          nullable: true
+        notes:
+          maxLength: 2000
+          type: string
+          default: null
+          nullable: true
       required:
       - visit_date
       - visit_time

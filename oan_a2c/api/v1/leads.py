@@ -11,7 +11,7 @@ from typing import Literal
 
 import frappe
 from frappe import _
-from frappe.utils import sanitize_html, strip_html
+from frappe.utils import get_time, getdate, sanitize_html, strip_html
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import (
 	RequiredPhone,
@@ -1601,6 +1601,32 @@ class RescheduleVisitSchema(BaseModel):
 		]
 		| None
 	) = None
+	# The visit's place and notes; left as they are when not sent. A2C only: DA Services keeps its own.
+	administrative_area: str | None = Field(None, min_length=1, max_length=140)
+	meeting_location: str | None = Field(None, max_length=255)
+	notes: str | None = Field(None, max_length=2000)
+
+
+# DA Services requires both on every visit; A2C asks the user for neither.
+DA_VISIT_TYPE = "Services"
+DA_VISIT_DURATION_MIN = 60
+
+
+def _da_visit_time(schedule) -> dict:
+	"""The schedule's date and time as DA Services reads them; the time may arrive as `10:00 AM`."""
+	return {
+		"scheduled_date": getdate(schedule.visit_date).isoformat(),
+		"scheduled_time": get_time(schedule.visit_time).strftime("%H:%M:%S"),
+	}
+
+
+def _da_visit_geo(area: str) -> dict:
+	"""`region_code` to `kebele_code` from the path down to `area`; both sites use the same codes."""
+	return {
+		f"{LOCATION_LEVELS[crumb['level_name']]}_code": crumb["code"]
+		for crumb in get_ancestors(area)["breadcrumbs"]
+		if crumb["level_name"] in LOCATION_LEVELS
+	}
 
 
 def _plan_da_visit(schedule) -> str | None:
@@ -1638,7 +1664,10 @@ def _plan_da_visit(schedule) -> str | None:
 			"farmer_id": farmer.farmer_id,
 			"farmer_name": " ".join(part for part in (farmer.first_name, farmer.last_name) if part)
 			or farmer.farmer_id,
-			"scheduled_at": f"{schedule.visit_date} {schedule.visit_time}",
+			"visit_type": DA_VISIT_TYPE,
+			"duration_min": DA_VISIT_DURATION_MIN,
+			**_da_visit_time(schedule),
+			**_da_visit_geo(schedule.administrative_area),
 			"purpose": (schedule.meeting_location or "")[:140] or None,
 			# A2C sends the farmer's SMS itself (oan_messaging/notify.py).
 			"notify_farmer_sms": False,
@@ -1858,7 +1887,10 @@ def update_visit_schedule_status(**kwargs):
 @handle_api_errors
 @api_doc(summary="Move a visit to a new time", tags=["CRM - Leads & Field Ops"])
 def reschedule_visit(**kwargs):
-	"""Move a Scheduled visit to a new date and time. The schedule id stays the same."""
+	"""Move a Scheduled visit to a new date and time. The schedule id stays the same.
+
+	`administrative_area`, `meeting_location` and `notes` may be changed along with it.
+	"""
 	schedule_id = kwargs.get("schedule_id")
 
 	lead = frappe.db.get_value("A2C Visit Schedule", schedule_id, "lead")
@@ -1874,6 +1906,10 @@ def reschedule_visit(**kwargs):
 
 	schedule.visit_date = kwargs.get("visit_date")
 	schedule.visit_time = kwargs.get("visit_time")
+	for field in ("administrative_area", "meeting_location", "notes"):
+		value = kwargs.get(field)
+		if value is not None:
+			schedule.set(field, sanitize_html(value) if field == "notes" else value)
 	schedule.save()
 
 	if schedule.da_visit_id and da_services_client.enabled():
@@ -1881,7 +1917,7 @@ def reschedule_visit(**kwargs):
 			"da_visit_id",
 			da_services_client.reschedule(
 				schedule.da_visit_id,
-				scheduled_at=f"{schedule.visit_date} {schedule.visit_time}",
+				**_da_visit_time(schedule),
 				reason=kwargs.get("reason"),
 			),
 		)
