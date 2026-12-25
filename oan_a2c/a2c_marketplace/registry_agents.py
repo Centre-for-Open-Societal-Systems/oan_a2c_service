@@ -235,14 +235,24 @@ def _agent(kind, hit, email, region) -> dict:
 	}
 
 
-def da_mobile(da_id: str) -> str | None:
-	"""The mobile number the DA registry holds for `da_id`, or None."""
+def registry_mobile(user: str) -> str | None:
+	"""The mobile number `user`'s own registry holds for them, or None.
+
+	Bank staff are in the Participant Registry's Staff register, anyone else in the DA registry.
+	Either way their registry ID (DA-ID or Staff ID) is their login's `preferred_username`,
+	kept uppercased as `User.username`.
+	"""
 	s = _settings()
-	if not (s.da_registry_api_url and s.da_register_id and da_id):
+	if get_user_bank(user):
+		base_url, register_id = s.participant_registry_api_url, s.staff_register_id
+	else:
+		base_url, register_id = s.da_registry_api_url, s.da_register_id
+	registry_id = (frappe.db.get_value("User", user, "username") or "").upper()
+	if not (base_url and register_id and registry_id):
 		return None
-	hits = _search(s.da_registry_api_url, s.da_register_id, _service_token(), da_id, {}, 0, 10)
-	# search_text also matches names and phones, so only this DA-ID counts.
-	match = next((h for h in hits if _same(h.get("functional_record_id"), da_id)), None)
+	hits = _search(base_url, register_id, _service_token(), registry_id, {}, 0, 10)
+	# search_text also matches names and phones, so only this ID counts.
+	match = next((h for h in hits if _same(h.get("functional_record_id"), registry_id)), None)
 	return _display_value(match, "mobile_number") if match else None
 
 
