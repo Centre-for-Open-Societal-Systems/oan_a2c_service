@@ -11,7 +11,8 @@
   "bank",
   "event_type",
   "event_title",
-  "event_description"
+  "event_description",
+  "loan_snapshot"
  ],
  "fields": [
   {
@@ -49,12 +50,20 @@
    "fieldname": "event_description",
    "fieldtype": "Text",
    "label": "Event Description"
+  },
+  {
+   "description": "The application's loan fields after this bank update, and the earlier values of those it changed.",
+   "fieldname": "loan_snapshot",
+   "fieldtype": "JSON",
+   "label": "Loan Snapshot",
+   "permlevel": 1,
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-24 12:00:00.000000",
+ "modified": "2026-12-25 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "OpenAgriNet Access to Credit",
  "name": "A2C Loan Application Audit Event",
@@ -118,6 +127,31 @@
   {
    "read": 1,
    "role": "A2C ATI Helpdesk"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "A2C Administrator"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "A2C Development Agent"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "A2C Bank Admin"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "A2C Bank Agent"
   }
  ],
  "row_format": "Dynamic",
