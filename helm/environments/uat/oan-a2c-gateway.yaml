@@ -7,6 +7,9 @@
 #
 # Partner webhooks need Secrets a2c-bank-loan-status-webhook and a2c-openg2p-consent-webhook in namespace a2c
 # (apisix/README.md).
+#
+# They also need Secret a2c-frappe-service-credential copied into api6-gateway and the APISIX pods restarted after the first
+# A2C install, and the shared consumer oan-ivr-vendor there: both belong to the APISIX release. ci/deploy-helm-uat.sh warns.
 
 ingressClassName: apisix
 

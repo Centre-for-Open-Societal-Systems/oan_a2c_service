@@ -56,21 +56,28 @@ charts "${GATEWAY}" > "${WORK}/gateway"
 
 cd "${ROOT}"
 TREE="$(git rev-parse --verify 'HEAD^{tree}')"
-VERSION="" COMMIT="" DIGEST=""
+# Whether commit $1 has this source tree. Trees, not commits: a promoted chart may record the develop commit its image
+# was built from, and the gateway chart the staging merge commit.
+same_tree() {
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] || return 1
+  git cat-file -e "$1^{commit}" 2>/dev/null \
+    || git fetch --quiet --no-tags --depth 1 origin "$1" 2>/dev/null </dev/null || return 1
+  [ "$(git rev-parse --verify --quiet "$1^{tree}")" = "${TREE}" ]
+}
+VERSION="" DIGEST=""
 while read -r version commit digest; do
-  [[ "${commit}" =~ ^[0-9a-f]{40}$ && "${digest}" =~ ^[0-9a-f]{64}$ ]] || continue
-  git cat-file -e "${commit}^{commit}" 2>/dev/null \
-    || git fetch --quiet --no-tags --depth 1 origin "${commit}" 2>/dev/null </dev/null || continue
-  if [ "$(git rev-parse --verify --quiet "${commit}^{tree}")" = "${TREE}" ]; then
-    VERSION="${version}" COMMIT="${commit}" DIGEST="${digest}"
+  if [[ "${digest}" =~ ^[0-9a-f]{64}$ ]] && same_tree "${commit}"; then
+    VERSION="${version}" DIGEST="${digest}"
     break
   fi
 done < "${WORK}/app"
 [ -n "${VERSION}" ] || die "no staging chart was built from this source tree. Merge staging into main without other changes, and wait for the staging build to publish its chart, then run this build again."
 
 # The routes of the same staging build: app and gateway are released together.
-GATEWAY_DIGEST="$(awk -v v="${VERSION}" -v c="${COMMIT}" '$1 == v && $2 == c { print $3; exit }' "${WORK}/gateway")"
+GATEWAY_COMMIT="" GATEWAY_DIGEST=""
+read -r GATEWAY_COMMIT GATEWAY_DIGEST < <(awk -v v="${VERSION}" '$1 == v { print $2, $3; exit }' "${WORK}/gateway") || true
 [[ "${GATEWAY_DIGEST}" =~ ^[0-9a-f]{64}$ ]] || die "${APP} ${VERSION} is published but ${GATEWAY} ${VERSION} is not: check 'Publish gateway chart' of that staging build"
+same_tree "${GATEWAY_COMMIT}" || die "${GATEWAY} ${VERSION} was built from another source tree than ${APP} ${VERSION}"
 
 CHANGED=()
 BODY="Points UAT (ATI oan-cluster) at the build tested on staging.\\n"

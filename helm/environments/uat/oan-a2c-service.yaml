@@ -76,6 +76,9 @@ frappe:
     values:
       # The public address, for the links Frappe builds.
       host_name: https://a2c-service-oan.ati.gov.et
+      # Frappe sets mute_emails on a new site, which stops the Email Queue from sending anything (password resets included).
+      # Sending also needs an outgoing Email Account, set on the desk.
+      mute_emails: 0
     # No demo data on UAT.
     seed:
       enabled: false
