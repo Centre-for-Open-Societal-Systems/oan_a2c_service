@@ -5,6 +5,7 @@
   data isolation) are dynamically applied at the database query layer.
 """
 
+import re
 import zlib
 from typing import Literal
 
@@ -1392,6 +1393,37 @@ def _loan_audit_details(apps: list[dict]) -> dict[str, dict]:
 	return details
 
 
+_EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _loan_audit_actors(user_ids: list[str | None]) -> dict[str, tuple[str | None, bool]]:
+	"""Each user's full name (None when none is known) and whether they are a bank's user.
+
+	An address stored as a name does not count: this view never sends an email address.
+	"""
+	ids = sorted({u for u in user_ids if u})
+	if not ids:
+		return {}
+	rows = frappe.get_all(
+		"User", filters={"name": ["in", ids]}, fields=["name", "full_name"], ignore_permissions=True
+	)
+	actors = {}
+	for row in rows:
+		full_name = (row.get("full_name") or "").strip()
+		if "@" in full_name:
+			full_name = ""
+		actors[row["name"]] = (full_name or None, bool(get_user_bank(row["name"])))
+	return actors
+
+
+def _hide_emails(description: str | None, actor: str) -> str | None:
+	"""Name the actor where saved history text carries an email address."""
+	if not description:
+		return description
+	description = re.sub(r"(?m)^Updated by: .*$", lambda _match: f"Updated by: {actor}", description)
+	return _EMAIL.sub(lambda _match: actor, description)
+
+
 def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	"""Return loan application audit events for all loan applications linked to a lead.
 
@@ -1444,7 +1476,7 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 			bank_map[b["name"]] = b
 
 	loan_details = _loan_audit_details(apps) if can_read_applications else {}
-	owner_map = resolve_user_emails([e.get("owner") for e in events if e.get("owner")])
+	actors = _loan_audit_actors([e.get("owner") for e in events])
 	for event in events:
 		app_row = app_by_name.get(event.get("loan_application"), {})
 		bank_id = event.get("bank") or app_row.get("bank")
@@ -1463,12 +1495,9 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 		)
 		if event.get("creation"):
 			event["creation"] = to_tz_aware_iso(event["creation"])
-		raw_owner = event.get("owner")
-		if raw_owner:
-			if raw_owner in owner_map:
-				event["owner"] = owner_map[raw_owner]
-			elif raw_owner.strip().lower().endswith(_SYNTHETIC_USER_DOMAINS):
-				event["owner"] = None
+		name, is_bank_user = actors.get(event.get("owner"), (None, False))
+		event["owner"] = name or (event["bank_name"] if is_bank_user else None) or _("Staff")
+		event["event_description"] = _hide_emails(event.get("event_description"), event["owner"])
 
 	return events
 
