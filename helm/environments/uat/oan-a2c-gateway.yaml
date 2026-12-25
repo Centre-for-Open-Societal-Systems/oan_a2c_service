@@ -1,0 +1,53 @@
+# Values for the oan-a2c-gateway chart (apisix/k8s) on UAT: ATI's oan-cluster.
+# Release `a2c-gateway`, namespace `a2c`. Installed by ci/deploy-helm-uat.sh after the app, in the version of
+# environments/ati/oan-a2c-gateway.chart in oan-helm.
+#
+# Path of a request: Traefik (HTTPS ends here) -> Istio -> ati-platform route a2c-service-oan (oan-helm
+# environments/ati/values/ati-platform.yaml, ingress.routes) -> APISIX -> these routes -> Frappe.
+#
+# Partner webhooks need Secrets a2c-bank-loan-status-webhook and a2c-openg2p-consent-webhook in namespace a2c
+# (apisix/README.md).
+#
+# They also need Secret a2c-frappe-service-credential copied into api6-gateway and the APISIX pods restarted after the first
+# A2C install, and the shared consumer oan-ivr-vendor there: both belong to the APISIX release. ci/deploy-helm-uat.sh warns.
+
+ingressClassName: apisix
+
+# Namespace of the APISIX release, which owns the consumers shared by several apps (the IVR vendor).
+sharedConsumerNamespace: api6-gateway
+
+# Rate-limit counters: the Redis of the APISIX release.
+redis:
+  host: apisix-redis-master.api6-gateway.svc.cluster.local
+
+# The public host. No `tls`: HTTPS ends at Traefik.
+hosts:
+  - a2c-service-oan.ati.gov.et
+
+# Frappe site name, sent as Host. Must equal siteName in oan-a2c-service.yaml; it is not the public host.
+siteName: a2c-service.oan.ati.gov.et
+
+web:
+  serviceName: a2c-frappe-gunicorn
+  externalHosts: []
+  port: 8000
+
+# Public files (/files/*) are served by the Frappe nginx Service only.
+files:
+  serviceName: a2c-frappe
+  port: 8080
+
+# Partner webhook routes: open, the API key (key-auth) still applies. An allowlist cannot work on ATI yet: APISIX sees
+# a node's address, not the client's (oan-helm environments/ati/FARMER-APP.md, "Rate limits").
+ipAllowlist:
+  - 0.0.0.0/0
+  - ::/0
+
+# The A2C UI is the only browser origin.
+corsOriginRegexes:
+  - https://a2c-oan\.ati\.gov\.et
+
+# Off: this chart's desk route redirects plain HTTP to HTTPS, and APISIX only gets plain HTTP behind Traefik, so it
+# would loop. The desk needs an ati-platform route straight to a2c-frappe:8080, as grievance has.
+desk:
+  enabled: false
