@@ -5,6 +5,7 @@
   data isolation) are dynamically applied at the database query layer.
 """
 
+import re
 import zlib
 from typing import Literal
 
@@ -1331,6 +1332,94 @@ def _extract_loan_audit_status(
 	return (event_title or event_type or "").strip()
 
 
+LOAN_AUDIT_DETAIL_FIELDS = [
+	"loan_product",
+	"loan_reason",
+	"requested_amount",
+	"approved_amount",
+	"loan_amount",
+	"interest_rate",
+	"tenure_months",
+]
+
+
+def _loan_audit_details(apps: list[dict]) -> dict[str, dict]:
+	"""The loan terms of each application, with its product's published terms.
+
+	A bank may report an application with no product, and a value nobody entered is stored as
+	0: both come back as None. `apps` must already be permission-checked.
+	"""
+	product_ids = sorted({a["loan_product"] for a in apps if a.get("loan_product")})
+	products: dict[str, dict] = {}
+	if product_ids:
+		for row in frappe.get_all(  # bank-scope-exempt: the products of applications the caller reads
+			"A2C Loan Product",
+			filters={"name": ["in", product_ids]},
+			fields=[
+				"name",
+				"min_amount",
+				"max_amount",
+				"min_interest_rate",
+				"max_interest_rate",
+				"tenure_months",
+			],
+		):
+			products[row.pop("name")] = {
+				**{key: value or None for key, value in row.items()},
+				"terms": [],
+			}
+		for term in frappe.get_all(
+			"A2C Loan Product Meta",
+			filters={"parenttype": "A2C Loan Product", "parent": ["in", product_ids]},
+			fields=["parent", "meta_key", "meta_value"],
+			order_by="idx asc",
+		):
+			if term["parent"] in products:
+				products[term["parent"]]["terms"].append(
+					{"meta_key": term["meta_key"], "meta_value": term["meta_value"]}
+				)
+
+	details = {}
+	for app in apps:
+		product = products.get(app.get("loan_product"))
+		values = {
+			field: app.get(field) or None for field in LOAN_AUDIT_DETAIL_FIELDS if field != "loan_product"
+		}
+		details[app["name"]] = {**values, "product": product}
+	return details
+
+
+_EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _loan_audit_actors(user_ids: list[str | None]) -> dict[str, tuple[str | None, bool]]:
+	"""Each user's full name (None when none is known) and whether they are a bank's user.
+
+	An address stored as a name does not count: this view never sends an email address.
+	"""
+	ids = sorted({u for u in user_ids if u})
+	if not ids:
+		return {}
+	rows = frappe.get_all(
+		"User", filters={"name": ["in", ids]}, fields=["name", "full_name"], ignore_permissions=True
+	)
+	actors = {}
+	for row in rows:
+		full_name = (row.get("full_name") or "").strip()
+		if "@" in full_name:
+			full_name = ""
+		actors[row["name"]] = (full_name or None, bool(get_user_bank(row["name"])))
+	return actors
+
+
+def _hide_emails(description: str | None, actor: str) -> str | None:
+	"""Name the actor where saved history text carries an email address."""
+	if not description:
+		return description
+	description = re.sub(r"(?m)^Updated by: .*$", lambda _match: f"Updated by: {actor}", description)
+	return _EMAIL.sub(lambda _match: actor, description)
+
+
 def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	"""Return loan application audit events for all loan applications linked to a lead.
 
@@ -1338,7 +1427,9 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	applications, so only what labels an event is looked up for it.
 	"""
 	fields = ["name", "external_id", "bank", "status", "stage_label"]
-	if frappe.has_permission("A2C Loan Application", "read"):
+	can_read_applications = frappe.has_permission("A2C Loan Application", "read")
+	if can_read_applications:
+		fields += LOAN_AUDIT_DETAIL_FIELDS
 		apps = frappe.get_list("A2C Loan Application", filters={"lead_id": lead_id}, fields=fields)
 	else:
 		apps = frappe.get_all(  # bank-scope-exempt: bank_filters applies the caller's bank
@@ -1380,14 +1471,16 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 		):
 			bank_map[b["name"]] = b
 
-	owner_map = resolve_user_emails([e.get("owner") for e in events if e.get("owner")])
+	loan_details = _loan_audit_details(apps) if can_read_applications else {}
+	actors = _loan_audit_actors([e.get("owner") for e in events])
 	for event in events:
 		app_row = app_by_name.get(event.get("loan_application"), {})
 		bank_id = event.get("bank") or app_row.get("bank")
 		bank_info = bank_map.get(bank_id, {}) if bank_id else {}
 		event["bank"] = bank_id
 		event["bank_code"] = bank_info.get("bank_code") or bank_id
-		event["bank_name"] = bank_info.get("bank_name") or bank_id
+		event["bank_name"] = bank_info.get("bank_name") or event["bank_code"]
+		event["loan_details"] = loan_details.get(event.get("loan_application"))
 		event["external_id"] = app_row.get("external_id")
 		event["application_id_mismatch"] = has_mismatch
 		event["lead_application_ids"] = distinct_app_ids
@@ -1398,12 +1491,9 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 		)
 		if event.get("creation"):
 			event["creation"] = to_tz_aware_iso(event["creation"])
-		raw_owner = event.get("owner")
-		if raw_owner:
-			if raw_owner in owner_map:
-				event["owner"] = owner_map[raw_owner]
-			elif raw_owner.strip().lower().endswith(_SYNTHETIC_USER_DOMAINS):
-				event["owner"] = None
+		name, is_bank_user = actors.get(event.get("owner"), (None, False))
+		event["owner"] = name or (event["bank_name"] if is_bank_user else None) or _("Staff")
+		event["event_description"] = _hide_emails(event.get("event_description"), event["owner"])
 
 	return events
 
