@@ -412,7 +412,8 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 
 		consent_id = get_lead_consent(lead_id)
 
-		if not profile_name and not consent_id:
+		# A bank user is told there is no consented data, not that the lead has no profile.
+		if not profile_name and not consent_id and not bank_user:
 			frappe.throw(_("Farmer Profile not found for this lead"), frappe.ValidationError)
 	else:
 		profile_name = get_user_farmer_profile(user)
