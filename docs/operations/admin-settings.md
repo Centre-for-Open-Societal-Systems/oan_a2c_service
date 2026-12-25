@@ -19,7 +19,6 @@ of the Secrets below and every key is optional.
 | Endpoint URLs, register ids, realms, `partner_id` (`A2C OpenG2P Settings`) | `openg2pSettings`                      |
 | MDS geography URL and switch                                               | `mdsGeography`                         |
 | SMS gateway `enabled` and `base_url` (`OAN Messaging Settings`)            | `messagingSettings`                    |
-| Two-factor login                                                           | `twoFactorAuth.enabled`                |
 | Desk source addresses                                                      | `desk.allowlist` in the gateway values |
 
 `enabled` in `messagingSettings` is written on every upgrade: change it in Helm, not in the Desk.
@@ -49,8 +48,27 @@ Role `A2C Integration Admin` has Desk access, can edit `A2C OpenG2P Settings` an
 and can only read the endpoint URLs (and `Verify SSL`) there. It cannot open `OAN IAM Service` or
 `Email Account`.
 
-- Give it to a named person with a working mailbox. Do not give it to demo or shared accounts.
 - Anyone who can grant `A2C` roles, in Frappe or in the Keycloak client, can grant it.
+
+### The deployed user
+
+The `site-settings` Job creates a Desk user that holds only this role. DevOps creates the Secret and names
+it in the chart values:
+
+```bash
+kubectl -n a2c create secret generic oan-a2c-integration-admin \
+  --from-literal=email='<mailbox of the integration admin>' \
+  --from-literal=password='<strong password>'
+```
+
+```yaml
+integrationAdminSecret:
+  name: oan-a2c-integration-admin
+```
+
+Without the name or either key the Job logs that it skipped the user. The Job never changes the password
+of an existing user: change it in the Desk. An account that already holds another role is left alone.
+Use a mailbox that receives mail, so that password reset works.
 
 Both settings DocTypes keep a change history (Version list). Frappe masks password fields, so replacing a
 secret with one of the same length leaves no entry.
@@ -73,13 +91,3 @@ desk:
 - The allowlist works only if APISIX sees the real client address. Behind a proxy or load balancer that
   replaces it, do not publish a desk route.
 - Check first that no other service calls the desk host.
-
-## Two-factor login
-
-Off, and it stays off for now. It sends a code by email and covers password logins to Frappe. It does not cover
-`/v1/auth/login` or the tokens that endpoint issues. Before turning it on:
-
-1. A default outgoing Email Account exists and delivers.
-2. Every Desk user, `Administrator` included, has a mailbox that receives mail.
-
-To recover a locked-out site, run `bench --site <site> execute frappe.twofactor.disable` in the gunicorn pod.

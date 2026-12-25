@@ -145,12 +145,11 @@ messagingSettings:
 messagingSecret:
   name: oan-a2c-messaging
 
-# Two-factor login by email code for Frappe password logins (the Desk). `/v1/auth/login` is not
-# affected. Before turning it on, check that every Desk user, `Administrator` included, has a
-# mailbox that receives mail: without one they cannot sign in. Turning it off again is done in
-# System Settings.
-twoFactorAuth:
-  enabled: false
+# Secret with the sign-in of the integration admin (keys `email`, `password`): the Desk user that
+# holds only `A2C Integration Admin`. Created on install or upgrade if missing; an existing
+# password is never changed. Empty name, or a missing key: no user is created.
+integrationAdminSecret:
+  name: ""
 
 siteSettingsJob:
   backoffLimit: 3

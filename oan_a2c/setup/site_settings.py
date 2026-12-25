@@ -13,12 +13,13 @@ from frappe import _
 from frappe.utils import cint
 from oan_messaging_service.site_settings import sync_settings as sync_messaging_settings
 
+from oan_a2c.a2c_marketplace.roles import INTEGRATION_ADMIN_ROLE
+
 IAM_SERVICE_DOCTYPE = "OAN IAM Service"
 OPENG2P_SETTINGS_DOCTYPE = "A2C OpenG2P Settings"
 IAM_SERVICES_ENV = "OAN_IAM_SERVICES"
 OPENG2P_SETTINGS_ENV = "OAN_OPENG2P_SETTINGS"
 MDS_GEOGRAPHY_ENV = "OAN_MDS_GEOGRAPHY"
-TWO_FACTOR_ENV = "OAN_TWO_FACTOR_AUTH"
 # Partner credentials, read from the Secret the chart's openg2pPartnerSecret names.
 OPENG2P_PARTNER_ENV = {
 	"partner_client_id": "OAN_OPENG2P_PARTNER_CLIENT_ID",
@@ -39,25 +40,40 @@ def sync():
 	sync_openg2p_settings()
 	sync_mds_geography()
 	sync_messaging_settings()
-	sync_two_factor_auth()
+	sync_integration_admin()
 
 
-def sync_two_factor_auth():
-	"""Turn on two-factor login by email code when $OAN_TWO_FACTOR_AUTH is `true`. Never turns it off.
+def sync_integration_admin():
+	"""Create the user that holds only the integration admin role, from $OAN_A2C_INTEGRATION_ADMIN_EMAIL and
+	$OAN_A2C_INTEGRATION_ADMIN_PASSWORD.
 
-	It covers password logins to Frappe (the Desk), not `/v1/auth/login`, which only calls
-	`LoginManager.authenticate()`. The email method, because the OTP App method mails a link to
-	`/qrcode` on host_name, and the API host does not route it.
+	Skipped when either is empty. An existing user keeps its password, so a password changed in the
+	Desk survives an upgrade. An account that holds any other role is left alone.
 	"""
-	if os.environ.get(TWO_FACTOR_ENV) != "true":
+	email = (os.environ.get("OAN_A2C_INTEGRATION_ADMIN_EMAIL") or "").strip().lower()
+	password = os.environ.get("OAN_A2C_INTEGRATION_ADMIN_PASSWORD")
+	if not email or not password:
+		print("Integration admin user: no email and password given, skipped")
 		return
-	if not frappe.db.exists("Email Account", {"enable_outgoing": 1, "default_outgoing": 1}):
-		frappe.throw(_("Two-factor login needs a default outgoing Email Account."))
-	settings = frappe.get_single("System Settings")
-	settings.two_factor_method = "Email"
-	settings.enable_two_factor_auth = 1
-	settings.save(ignore_permissions=True)
-	print("System Settings: two-factor login by email is on")
+	if not frappe.db.exists("User", email):
+		user = frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": email,
+				"first_name": "Integration Admin",
+				"send_welcome_email": 0,
+				"new_password": password,
+				"roles": [{"role": INTEGRATION_ADMIN_ROLE}],
+			}
+		)
+		user.insert(ignore_permissions=True)
+		print(f"Integration admin user {email} created")
+		return
+	roles = set(frappe.get_all("Has Role", {"parent": email, "parenttype": "User"}, pluck="role"))
+	if email in ("administrator", "guest") or roles - {INTEGRATION_ADMIN_ROLE}:
+		print(f"Integration admin user: {email} already holds other roles, left unchanged")
+	elif not roles:
+		frappe.get_doc("User", email).add_roles(INTEGRATION_ADMIN_ROLE)
 
 
 def sync_iam_services():
