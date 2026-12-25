@@ -31,6 +31,15 @@ SUBMIT_ACTION = "Submit"
 SUBMIT_ROLES = ("A2C Development Agent", "A2C Farmer")
 BANK_ROLES = ("A2C Bank Agent", "A2C Bank Admin")
 
+# The application's loan fields shown with each entry of a lead's bank status history.
+LOAN_SNAPSHOT_FIELDS = (
+	"requested_amount",
+	"approved_amount",
+	"interest_rate",
+	"tenure_months",
+	"loan_reason",
+)
+
 
 def _states() -> list[dict]:
 	from oan_a2c.api.utils import get_workflow_definition
