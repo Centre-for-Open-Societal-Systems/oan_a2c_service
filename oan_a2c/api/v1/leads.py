@@ -53,6 +53,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	lead_worker_roles,
 	visible_lead_statuses,
 )
+from oan_a2c.a2c_marketplace.roles import BANK_HELPDESK_ROLE
 from oan_a2c.api.auth import (
 	_SYNTHETIC_USER_DOMAINS,
 	account_email,
@@ -1337,12 +1338,12 @@ def _loan_audit_details(apps: list[dict], events: list[dict]) -> dict[str, dict]
 	"""Per audit event: the application's loan fields, and what a bank update changed in them.
 
 	A bank update saves them on its event; any other event shows the application as it is now.
-	Empty fields are left out. `apps` must already be permission-checked.
+	Empty fields are left out. `apps` must already be scoped to what the caller may see.
 	"""
 	app_by_name = {a["name"]: a for a in apps}
 	snapshots = {
 		row["name"]: frappe.parse_json(row["loan_snapshot"])
-		for row in frappe.get_all(  # bank-scope-exempt: the events of applications the caller reads
+		for row in frappe.get_all(  # bank-scope-exempt: the events of applications the caller sees
 			"A2C Loan Application Audit Event",
 			filters={"name": ["in", [e["name"] for e in events]], "loan_snapshot": ["is", "set"]},
 			fields=["name", "loan_snapshot"],
@@ -1402,12 +1403,18 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	"""Return loan application audit events for all loan applications linked to a lead.
 
 	The caller has been checked against the lead. A helpdesk reads that history but not the
-	applications, so only what labels an event is looked up for it.
+	applications. A Bank Helpdesk also gets each event's loan terms, for its own bank only;
+	for any other such caller only what labels an event is looked up.
 	"""
 	fields = ["name", "external_id", "bank", "status", "stage_label"]
 	can_read_applications = frappe.has_permission("A2C Loan Application", "read")
-	if can_read_applications:
+	# Read-only summary; this grants no permission on the application or on loan_snapshot.
+	sees_loan_terms = can_read_applications or bool(
+		BANK_HELPDESK_ROLE in frappe.get_roles() and get_user_bank(frappe.session.user)
+	)
+	if sees_loan_terms:
 		fields += [*LOAN_SNAPSHOT_FIELDS, "loan_amount"]
+	if can_read_applications:
 		apps = frappe.get_list("A2C Loan Application", filters={"lead_id": lead_id}, fields=fields)
 	else:
 		apps = frappe.get_all(  # bank-scope-exempt: bank_filters applies the caller's bank
@@ -1449,7 +1456,7 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 		):
 			bank_map[b["name"]] = b
 
-	loan_details = _loan_audit_details(apps, events) if can_read_applications else {}
+	loan_details = _loan_audit_details(apps, events) if sees_loan_terms else {}
 	actors = _loan_audit_actors([e.get("owner") for e in events])
 	for event in events:
 		app_row = app_by_name.get(event.get("loan_application"), {})
