@@ -210,6 +210,7 @@ spec:
 {{- end }}
 {{- end }}
       paths:
+      - /v1/admin/delegated-users
       - /v1/admin/permissions/reset
       - /v1/admin/roles
       - /v1/admin/users

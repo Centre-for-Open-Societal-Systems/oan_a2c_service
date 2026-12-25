@@ -12,6 +12,9 @@
 //                   from openg2p-data, then ci/deploy-helm-dev.sh (DEPLOY_ENV=staging, helm/environments/staging)
 //                   and ci/deploy-gateway.sh install them on the QA cluster (qa.oanstaging.com). The chart is
 //                   published to repository/staging of oan-helm. Nothing is rebuilt.
+//    main        -> builds and deploys nothing: ci/release-uat.sh finds the staging charts of this same source tree and
+//                   opens the oan-helm pull request that moves the UAT release files
+//                   (environments/ati/oan-a2c-service.chart and oan-a2c-gateway.chart).
 //
 //  Tags:  <__version__>-<branch>.<build>, e.g. 0.0.1-develop.57 / 0.0.1-staging.58 (= chart version)
 //
@@ -349,6 +352,18 @@ pipeline {
           withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
             sh 'python3 ci/package_chart.py gateway-publish'
           }
+        }
+      }
+    }
+
+    // ---------------------- UAT release ----------------------
+    // main equals staging, so its image and charts exist already. Merging the pull request approves the release;
+    // ci/deploy-helm-uat.sh then installs it with helm/environments/uat.
+    stage('main → UAT release PR (oan-helm)') {
+      when { branch 'main' }
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'oan-helm-fork-token', usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
+          sh 'bash ci/release-uat.sh'
         }
       }
     }
