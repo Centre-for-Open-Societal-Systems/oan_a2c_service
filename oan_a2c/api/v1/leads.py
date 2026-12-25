@@ -1334,8 +1334,6 @@ def _extract_loan_audit_status(
 
 LOAN_AUDIT_DETAIL_FIELDS = [
 	"loan_product",
-	"loan_product_name",
-	"loan_type",
 	"loan_reason",
 	"requested_amount",
 	"approved_amount",
@@ -1359,7 +1357,6 @@ def _loan_audit_details(apps: list[dict]) -> dict[str, dict]:
 			filters={"name": ["in", product_ids]},
 			fields=[
 				"name",
-				"product_name",
 				"min_amount",
 				"max_amount",
 				"min_interest_rate",
@@ -1388,7 +1385,6 @@ def _loan_audit_details(apps: list[dict]) -> dict[str, dict]:
 		values = {
 			field: app.get(field) or None for field in LOAN_AUDIT_DETAIL_FIELDS if field != "loan_product"
 		}
-		values["loan_product_name"] = values["loan_product_name"] or (product or {}).get("product_name")
 		details[app["name"]] = {**values, "product": product}
 	return details
 
