@@ -2,8 +2,9 @@
 
 The role reads and writes the DocTypes in `SETTINGS`, of this app and of the apps installed with it. The
 fields listed there are moved to LOCKED_LEVEL, which the role can only read: an endpoint URL decides where
-stored credentials are sent, and the sign-in fields decide whose tokens the site trusts and which roles
-they carry. Custom DocPerm and Property Setters are used, so the shared apps stay unchanged.
+stored credentials are sent, and the sign-in fields decide whose tokens the site trusts and which roles they
+carry. It also reads, writes and creates `Email Account`, with no field locked. Custom DocPerm and Property
+Setters are used, so the shared apps stay unchanged.
 """
 
 import os
@@ -60,6 +61,8 @@ def ensure_role():
 					doctype, fieldname, "permlevel", LOCKED_LEVEL, "Int", validate_fields_for_doctype=False
 				)
 		_grant(doctype)
+	# Outgoing and incoming mail. No field is locked: the role has to set the servers. No delete.
+	_rule("Email Account", ROLE, 0, ("write", "create"))
 
 
 def _grant(doctype):
