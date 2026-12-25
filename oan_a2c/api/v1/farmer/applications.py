@@ -190,6 +190,7 @@ def list_applications(**kwargs):
 		filters=filters,
 		fields=[
 			"name as application_id",
+			"external_id",
 			"status",
 			"stage_id",
 			"stage_label",
@@ -244,6 +245,7 @@ def get_application(**kwargs):
 
 	data = {
 		"application_id": doc.name,
+		"external_id": doc.external_id,
 		"bank": doc.bank,
 		"first_name": doc.first_name,
 		"last_name": doc.last_name,

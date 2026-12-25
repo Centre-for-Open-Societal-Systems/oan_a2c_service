@@ -67,7 +67,12 @@ class A2CLoanApplication(Document):
 			"application_status_bank",
 			self._bank_recipients() + self._agent_recipients(),
 			self,
-			{"app": self.name, "label": self.lead_id or self.name, "stage": stage_name, "reason": reason},
+			{
+				"app": self.external_id or self.name,
+				"label": self.lead_id or self.name,
+				"stage": stage_name,
+				"reason": reason,
+			},
 		)
 
 	def after_insert(self):
