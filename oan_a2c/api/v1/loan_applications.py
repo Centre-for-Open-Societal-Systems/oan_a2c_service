@@ -48,12 +48,13 @@ from oan_a2c.api.utils import (
 	check_status_transition,
 	file_download_response,
 )
-from oan_a2c.api.v1.consent.bene360 import extract_identifier
+from oan_a2c.api.v1.consent.bene360 import extract_identifier, extract_profile_fields
 from oan_a2c.api.v1.consent.registry_view import build_registry_view
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
 	get_application_registry_data,
 	get_lead_consent,
 	get_lead_data_consent,
+	get_lead_unexpired_data_consent,
 	get_profile_data_consent,
 	get_registry_data,
 )
@@ -353,6 +354,30 @@ def _farmer_data_for_caller(raw_data, *fayda_ids) -> tuple:
 	return raw_data or {}, build_registry_view(raw_data)
 
 
+def _consented_profile_fields(raw_data) -> dict:
+	"""The basic profile fields present in a consented registry record.
+
+	A consent need not cover the farmer's personal details, so a record without them
+	gives no fields.
+	"""
+	try:
+		fields = extract_profile_fields(raw_data) if raw_data else {}
+	except AttributeError, KeyError, TypeError, ValueError:
+		return {}
+	area = fields.get("administrative_area")
+	names = location_names(area) if area else {}
+	return {
+		"first_name": fields.get("first_name"),
+		"last_name": fields.get("last_name"),
+		"phone_number": fields.get("phone_number"),
+		"administrative_area": area,
+		"region": names.get("region"),
+		"zone": names.get("zone"),
+		"woreda": names.get("woreda"),
+		"kebele": names.get("kebele"),
+	}
+
+
 @route(
 	"/v1/loan-applications/basic-profile",
 	methods=("GET",),
@@ -372,8 +397,13 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 	"""
 	Retrieves the basic profile information of a farmer associated with a lead (for staff)
 	or for the currently authenticated farmer.
+
+	A bank user gets only what the farmer consented to share on this lead, taken from
+	that consent's registry record and never from the farmer profile. Without an
+	approved, unexpired consent they get no farmer details.
 	"""
 	user = frappe.session.user
+	bank_user = bool(lead_id and get_user_bank(user))
 	if lead_id:
 		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 		lead_doc = _get_lead(lead_id)
@@ -382,7 +412,8 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 
 		consent_id = get_lead_consent(lead_id)
 
-		if not profile_name and not consent_id:
+		# A bank user is told there is no consented data, not that the lead has no profile.
+		if not profile_name and not consent_id and not bank_user:
 			frappe.throw(_("Farmer Profile not found for this lead"), frappe.ValidationError)
 	else:
 		profile_name = get_user_farmer_profile(user)
@@ -413,7 +444,18 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 	data = {"farmer_profile_created": bool(profile_name)}
 
 	profile = None
-	if profile_name:
+	data_consent = None
+	consented = {}
+	if bank_user:
+		data_consent = get_lead_unexpired_data_consent(lead_id)
+		raw_data = get_registry_data(data_consent)
+		consented = _consented_profile_fields(raw_data)
+		data["farmer_profile_created"] = bool(raw_data)
+		data["farmer_data_access"] = "consent" if raw_data else "none"
+		data.update(consented)
+		if raw_data:
+			data["farmer_data"], data["registry_view"] = _farmer_data_for_caller(raw_data)
+	elif profile_name:
 		frappe.has_permission("A2C Farmer Profile", "read", doc=profile_name, throw=True)
 		profile = frappe.get_doc("A2C Farmer Profile", profile_name)
 		if not is_filled_profile(profile.first_name):
@@ -436,9 +478,8 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 		)
 
 	if lead_id:
-		data["status_label"] = assigned_status_label(
-			lead_doc, profile.woreda if profile else None, profile.kebele if profile else None
-		)
+		place = profile.as_dict() if profile else consented
+		data["status_label"] = assigned_status_label(lead_doc, place.get("woreda"), place.get("kebele"))
 
 	consent_fayda_id = None
 	if consent_id:
@@ -458,7 +499,8 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 			"otp_verified": bool(consent_doc_data.get("otp_verified_at")),
 			# Approved means granted; this says whether the farmer's data was also fetched.
 			"data_fetched": bool(consent_doc_data.get("data_fetched_at")),
-			"farmer_fayda_id": consent_fayda_id,
+			# A bank user sees the Fayda ID only under a consent that is still valid.
+			"farmer_fayda_id": consent_fayda_id if not bank_user or data_consent else None,
 		}
 		if include_consent_data:
 			data.update(_get_consent_details(consent_id))

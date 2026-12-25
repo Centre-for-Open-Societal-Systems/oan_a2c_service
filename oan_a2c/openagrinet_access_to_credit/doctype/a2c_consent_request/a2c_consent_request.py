@@ -2,6 +2,7 @@ import json
 
 import frappe
 from frappe.model.document import Document
+from frappe.utils import getdate, today
 
 # Filters for a consent the farmer's data was fetched under. A consent is Approved
 # when the Consent Manager grants it (OTP verified); the registry data is fetched
@@ -85,6 +86,29 @@ def get_lead_data_consent(lead_id):
 		return consent
 	current = frappe.db.get_value("A2C Lead", lead_id, "consent_id")
 	return current if has_farmer_data(current) else None
+
+
+def get_lead_unexpired_data_consent(lead_id):
+	"""The newest consent for this lead that delivered data and has not expired; None if none.
+
+	A revoked or rejected consent is no longer Approved, so it is not matched.
+	"""
+	rows = frappe.get_all(
+		"A2C Consent Request",
+		filters=CONSENT_WITH_DATA,
+		or_filters=[
+			["reference_name", "=", lead_id],
+			["name", "=", frappe.db.get_value("A2C Lead", lead_id, "consent_id") or ""],
+		],
+		fields=["name", "reference_doctype", "reference_name", "validity_to"],
+		order_by="data_fetched_at desc",
+	)
+	for row in rows:
+		if row.reference_name == lead_id and row.reference_doctype != "A2C Lead":
+			continue
+		if not row.validity_to or getdate(row.validity_to) >= getdate(today()):
+			return row.name
+	return None
 
 
 def get_application_registry_data(application):
