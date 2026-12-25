@@ -1,7 +1,7 @@
 """The integration admin of this site: a role for the integration settings, and the user that holds it.
 
 The role reads and writes the DocTypes in `SETTINGS`, of this app and of the apps installed with it. The
-fields listed there are moved to permlevel 1, which the role can only read: an endpoint URL decides where
+fields listed there are moved to LOCKED_LEVEL, which the role can only read: an endpoint URL decides where
 stored credentials are sent, and the sign-in fields decide whose tokens the site trusts and which roles
 they carry. Custom DocPerm and Property Setters are used, so the shared apps stay unchanged.
 """
@@ -15,6 +15,8 @@ from frappe.permissions import add_permission, update_permission_property
 ROLE = "A2C Integration Admin"
 DEFAULT_USERNAME = "integration-admin"
 DEFAULT_EMAIL = "integration-admin@a2c.oan.internal"
+# A permlevel no DocType uses, so the rules below change nothing about the levels they already have.
+LOCKED_LEVEL = 8
 # DocType -> fields the role can read but not change.
 SETTINGS = {
 	"OAN IAM Service": (
@@ -53,24 +55,24 @@ def ensure_role():
 			continue
 		for fieldname in locked:
 			field = frappe.get_meta(doctype).get_field(fieldname)
-			if field and field.permlevel != 1:
+			if field and field.permlevel == 0:
 				make_property_setter(
-					doctype, fieldname, "permlevel", 1, "Int", validate_fields_for_doctype=False
+					doctype, fieldname, "permlevel", LOCKED_LEVEL, "Int", validate_fields_for_doctype=False
 				)
 		_grant(doctype)
 
 
 def _grant(doctype):
 	_rule(doctype, ROLE, 0, ("write",))
-	# Whoever could read or write the DocType keeps that on the fields moved to permlevel 1.
+	# Whoever could read or write the DocType keeps that on the fields moved to LOCKED_LEVEL.
 	holders = frappe.get_all(
 		"Custom DocPerm",
 		filters={"parent": doctype, "permlevel": 0, "if_owner": 0, "role": ("!=", ROLE)},
 		fields=["role", "write"],
 	)
 	for holder in holders:
-		_rule(doctype, holder.role, 1, ("write",) if holder.write else ())
-	_rule(doctype, ROLE, 1, ())
+		_rule(doctype, holder.role, LOCKED_LEVEL, ("write",) if holder.write else ())
+	_rule(doctype, ROLE, LOCKED_LEVEL, ())
 
 
 def _rule(doctype, role, permlevel, ptypes):
@@ -83,7 +85,7 @@ def _rule(doctype, role, permlevel, ptypes):
 		update_permission_property(doctype, role, permlevel, ptype, 1)
 
 
-def sync():
+def sync() -> str:
 	"""Create the integration admin user from $OAN_INTEGRATION_ADMIN_USERNAME, _EMAIL and _PASSWORD.
 
 	Skipped without a password. An existing user keeps its password and email, so what was changed in the
@@ -92,15 +94,15 @@ def sync():
 	ensure_role()
 	password = os.environ.get("OAN_INTEGRATION_ADMIN_PASSWORD")
 	if not password:
-		print("Integration admin user: no password given, skipped")
-		return
+		return "Integration admin user: no password given, skipped"
 	username = (os.environ.get("OAN_INTEGRATION_ADMIN_USERNAME") or "").strip().lower() or DEFAULT_USERNAME
 	email = (os.environ.get("OAN_INTEGRATION_ADMIN_EMAIL") or "").strip().lower() or DEFAULT_EMAIL
 	name = frappe.db.get_value("User", {"username": username}) or frappe.db.exists("User", email)
+	message = f"Integration admin user {name or username} already exists"
 	if name:
 		roles = set(frappe.get_all("Has Role", {"parent": name, "parenttype": "User"}, pluck="role"))
 		if name in ("Administrator", "Guest") or roles - {ROLE}:
-			print(f"Integration admin user: {name} already holds other roles, left unchanged")
+			message = f"Integration admin user: {name} already holds other roles, left unchanged"
 		elif not roles:
 			frappe.get_doc("User", name).add_roles(ROLE)
 	else:
@@ -117,5 +119,6 @@ def sync():
 		).insert(ignore_permissions=True)
 		# The Desk login page accepts a username only with this setting.
 		frappe.db.set_single_value("System Settings", "allow_login_using_user_name", 1)
-		print(f"Integration admin user {username} created")
+		message = f"Integration admin user {username} created"
 	frappe.db.commit()  # nosemgrep -- a one-off deploy job, not a request
+	return message  # printed by `bench execute`
