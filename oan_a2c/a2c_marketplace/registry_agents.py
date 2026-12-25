@@ -3,7 +3,8 @@
 Two kinds, one list:
 - `da`: Development Agents, from the DA registry, narrowed to the lead's kebele.
 - `bank_agent`: Bank Agents, from the Participant Registry's Staff register, narrowed to the
-  caller's bank and the lead's woreda.
+  caller's bank and the lead's woreda. The woreda is matched on its code, and on its name
+  only for a record without one: the registry does not set the name when A2C writes the code.
 
 Every read uses one `staff`-realm service account. A bank login reaches both registries;
 any other login (the ATI helpdesk) reaches the DA registry only. The DA scope is the same
@@ -29,6 +30,8 @@ BANK_AGENT_ROLE = "BANK_AGENT"
 
 TOKEN_CACHE_KEY = "registry_agents_staff_token"
 TIMEOUT = (3, 10)
+# Page size when reading all of a bank's agents.
+SCAN_PAGE = 100
 
 
 def caller_sources(user: str | None = None) -> list[str]:
@@ -125,7 +128,44 @@ def _same(a, b) -> bool:
 	return str(a or "").strip().casefold() == str(b or "").strip().casefold() != ""
 
 
-def list_agents(source, *, bank, woreda, kebele, search="", start=0, page_length=20) -> list[dict]:
+def _bank_agents_in_woreda(partner_id, woreda, woreda_code, search) -> list[dict]:
+	"""Every Bank Agent hit of `partner_id` in the woreda.
+
+	The search neither returns nor filters on the woreda code, so each of the bank's agents is
+	read in full. A record with a code is matched on it alone, as its name can be out of date.
+	"""
+	from oan_a2c.a2c_marketplace.registry_staff import get_record
+
+	s = _settings()
+	token = _service_token()
+	filters = {"organisation_id": {"eq": partner_id}, "role": {"eq": BANK_AGENT_ROLE}}
+	found, start = [], 0
+	while True:
+		hits = _search(
+			s.participant_registry_api_url, s.staff_register_id, token, search, filters, start, SCAN_PAGE
+		)
+		for h in hits:
+			if not (
+				_same(_display_value(h, "organisation_id"), partner_id)
+				and _same(_display_value(h, "role"), BANK_AGENT_ROLE)
+				and _email(h)
+			):
+				continue
+			code = get_record(h.get("internal_record_id")).get("geo_lowest_level_value_id")
+			if (
+				_same(code.removeprefix("woreda-"), woreda_code)
+				if code
+				else _same(_display_value(h, "woreda_name"), woreda)
+			):
+				found.append(h)
+		if len(hits) < SCAN_PAGE:
+			return found
+		start += SCAN_PAGE
+
+
+def list_agents(
+	source, *, bank, woreda, kebele, woreda_code=None, search="", start=0, page_length=20
+) -> list[dict]:
 	"""Agents of `source` for a lead in `woreda` / `kebele`; `bank` is the caller's bank, or None.
 
 	Returns `{kind, agent_id, full_name, email, region}`; an agent without a way to sign in
@@ -137,7 +177,13 @@ def list_agents(source, *, bank, woreda, kebele, search="", start=0, page_length
 	s = _settings()
 	if source == BANK_AGENT:
 		partner_id = frappe.db.get_value("A2C Participating Bank", bank, "partner_id")
-		if not (s.participant_registry_api_url and s.staff_register_id and partner_id and woreda):
+		if not (s.participant_registry_api_url and s.staff_register_id and partner_id):
+			return []
+		if woreda_code:
+			hits = _bank_agents_in_woreda(partner_id, woreda, woreda_code, search)
+			return [_agent(BANK_AGENT, h, _email(h), woreda) for h in hits[start : start + page_length]]
+		# A lead whose place is not linked to the area tree has only the woreda's name.
+		if not woreda:
 			return []
 		hits = _search(
 			s.participant_registry_api_url,

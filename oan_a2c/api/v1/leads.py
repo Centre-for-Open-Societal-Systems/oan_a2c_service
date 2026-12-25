@@ -27,7 +27,7 @@ from oan_auth_service.api.utils import (
 from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace import registry_agents
-from oan_a2c.a2c_marketplace.administrative_area import LOCATION_LEVELS, location_names
+from oan_a2c.a2c_marketplace.administrative_area import LOCATION_LEVELS, get_ancestors, location_names
 from oan_a2c.a2c_marketplace.farmer_identity import (
 	find_profiles_by_fayda_id,
 	get_or_create_profile_for_fayda_id,
@@ -1042,6 +1042,7 @@ def get_assignable_agents(**kwargs):
 		source,
 		bank=get_user_bank(frappe.session.user),
 		woreda=woreda,
+		woreda_code=_lead_woreda_code(lead_id),
 		kebele=kebele,
 		search=kwargs.get("search_query") or "",
 		start=start_idx,
@@ -1067,6 +1068,16 @@ def _lead_place(lead_id: str) -> tuple[str | None, str | None]:
 		return None, None
 	woreda, kebele = frappe.db.get_value("A2C Farmer Profile", profile, ["woreda", "kebele"]) or (None, None)
 	return woreda, kebele
+
+
+def _lead_woreda_code(lead_id: str) -> str | None:
+	"""The code of the woreda of the lead's farmer, when their place is linked to the area tree."""
+	profile = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
+	area = profile and frappe.db.get_value("A2C Farmer Profile", profile, "administrative_area")
+	if not area:
+		return None
+	crumbs = get_ancestors(area)["breadcrumbs"]
+	return next((c["code"] for c in crumbs if c["level_name"] == "Woreda"), None)
 
 
 @route(
@@ -1173,6 +1184,7 @@ def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
 		kind,
 		bank=get_user_bank(frappe.session.user),
 		woreda=woreda,
+		woreda_code=_lead_woreda_code(lead_id),
 		kebele=kebele,
 		search=agent_id if kind == registry_agents.DA else email,
 		page_length=20,
