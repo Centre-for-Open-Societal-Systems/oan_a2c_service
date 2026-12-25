@@ -59,6 +59,7 @@ def get_dashboard_summary(**kwargs):
 		"A2C Loan Application",
 		fields=[
 			"name",
+			"external_id",
 			"bank",
 			"loan_product_name",
 			"requested_amount",
@@ -74,6 +75,7 @@ def get_dashboard_summary(**kwargs):
 	recent_applications = [
 		{
 			"application_id": app.name,
+			"external_id": app.external_id,
 			"bank": app.bank,
 			"loan_product_name": app.loan_product_name,
 			# A draft saved before the amount was entered holds 0: report it as not set.

@@ -634,6 +634,7 @@ def get_full_profile(**kwargs):
 
 	data = {
 		"application_id": doc.name,
+		"external_id": doc.external_id,
 		"lead_id": doc.lead_id,
 		"first_name": doc.first_name,
 		"last_name": doc.last_name,
@@ -884,6 +885,7 @@ def get_all_loans(**kwargs):
 	if search_query:
 		search_query_param = f"%{search_query}%"
 		or_filters.append(["name", "like", search_query_param])
+		or_filters.append(["external_id", "like", search_query_param])
 		or_filters.append(["phone_number", "like", search_query_param])
 		or_filters.append(["farmer_id", "like", search_query_param])
 		or_filters.append(["fayda_id", "like", search_query_param])
@@ -910,6 +912,7 @@ def get_all_loans(**kwargs):
 
 	fields = [
 		"name as application_id",
+		"external_id",
 		"status",
 		"stage_id",
 		"stage_label",
