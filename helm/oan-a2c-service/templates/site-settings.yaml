@@ -98,6 +98,8 @@ spec:
             secretKeyRef:
               name: {{ $fullname }}-site-settings
               key: messaging_settings.json
+        - name: OAN_TWO_FACTOR_AUTH
+          value: {{ .Values.twoFactorAuth.enabled | quote }}
         {{- if $partner.name }}
         {{- range $env, $key := dict "OAN_OPENG2P_PARTNER_CLIENT_ID" "client_id" "OAN_OPENG2P_PARTNER_CLIENT_SECRET" "client_secret" "OAN_OPENG2P_PARTNER_USERNAME" "username" "OAN_OPENG2P_PARTNER_PASSWORD" "password" }}
         - name: {{ $env }}

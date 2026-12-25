@@ -11,7 +11,7 @@ from oan_a2c.setup.administrative_areas import seed_administrative_areas
 from oan_a2c.setup.bell_notifications import seed_bell_notifications
 from oan_a2c.setup.custom_fields import setup_custom_fields
 from oan_a2c.setup.notifications import seed_notifications
-from oan_a2c.setup.roles import setup_roles
+from oan_a2c.setup.roles import setup_integration_permissions, setup_roles
 from oan_a2c.setup.service_users import ensure_partner_service_user
 
 
@@ -69,6 +69,7 @@ def setup_strict_user_permissions():
 
 def after_install():
 	setup_roles()
+	setup_integration_permissions()
 	setup_strict_user_permissions()
 	setup_genders()
 	# Patches do not run on a fresh install. Call both explicitly because doc_events hooks
@@ -93,6 +94,7 @@ def ensure_messaging_app():
 def after_migrate():
 	ensure_messaging_app()
 	setup_roles()
+	setup_integration_permissions()
 	setup_strict_user_permissions()
 	setup_genders()
 	ensure_partner_service_user()

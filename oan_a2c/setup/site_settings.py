@@ -18,6 +18,7 @@ OPENG2P_SETTINGS_DOCTYPE = "A2C OpenG2P Settings"
 IAM_SERVICES_ENV = "OAN_IAM_SERVICES"
 OPENG2P_SETTINGS_ENV = "OAN_OPENG2P_SETTINGS"
 MDS_GEOGRAPHY_ENV = "OAN_MDS_GEOGRAPHY"
+TWO_FACTOR_ENV = "OAN_TWO_FACTOR_AUTH"
 # Partner credentials, read from the Secret the chart's openg2pPartnerSecret names.
 OPENG2P_PARTNER_ENV = {
 	"partner_client_id": "OAN_OPENG2P_PARTNER_CLIENT_ID",
@@ -38,6 +39,25 @@ def sync():
 	sync_openg2p_settings()
 	sync_mds_geography()
 	sync_messaging_settings()
+	sync_two_factor_auth()
+
+
+def sync_two_factor_auth():
+	"""Turn on two-factor login by email code when $OAN_TWO_FACTOR_AUTH is `true`. Never turns it off.
+
+	It covers password logins to Frappe (the Desk), not `/v1/auth/login`, which only calls
+	`LoginManager.authenticate()`. The email method, because the OTP App method mails a link to
+	`/qrcode` on host_name, and the API host does not route it.
+	"""
+	if os.environ.get(TWO_FACTOR_ENV) != "true":
+		return
+	if not frappe.db.exists("Email Account", {"enable_outgoing": 1, "default_outgoing": 1}):
+		frappe.throw(_("Two-factor login needs a default outgoing Email Account."))
+	settings = frappe.get_single("System Settings")
+	settings.two_factor_method = "Email"
+	settings.enable_two_factor_auth = 1
+	settings.save(ignore_permissions=True)
+	print("System Settings: two-factor login by email is on")
 
 
 def sync_iam_services():
