@@ -1332,14 +1332,29 @@ def _extract_loan_audit_status(
 	return (event_title or event_type or "").strip()
 
 
-LOAN_AUDIT_DETAIL_FIELDS = ["loan_product", "requested_amount", "loan_amount"]
+LOAN_AUDIT_DETAIL_FIELDS = [
+	"loan_product",
+	"loan_reason",
+	"requested_amount",
+	"approved_amount",
+	"interest_rate",
+	"tenure_months",
+]
+# Product terms that only repeat what the bank reported, by the reported field.
+_REPEATED_TERMS = {
+	"amount": ("amount", "loan_amount"),
+	"tenure": ("tenure", "tenure_months"),
+	"interest": ("interest", "interest_rate"),
+	"purpose": ("purpose", "loan_purpose"),
+}
 
 
-def _loan_audit_details(apps: list[dict]) -> dict[str, dict]:
-	"""For each application with a linked product: the amount requested and that product's terms.
+def _loan_audit_details(apps: list[dict], events: list[dict]) -> dict[str, dict]:
+	"""Per audit event: what the bank reported in it, and the linked product's published terms.
 
-	An application with no product has no entry. A value nobody entered is stored as 0 and comes
-	back as None. `apps` must already be permission-checked.
+	Each bank update saves its own `loan_details`. An application with no product is only ever
+	written by the bank, so for one saved before that, its latest bank event shows the
+	application's values. `apps` must already be permission-checked; `events` are oldest first.
 	"""
 	product_ids = sorted({a["loan_product"] for a in apps if a.get("loan_product")})
 	products: dict[str, dict] = {}
@@ -1371,14 +1386,62 @@ def _loan_audit_details(apps: list[dict]) -> dict[str, dict]:
 					{"meta_key": term["meta_key"], "meta_value": term["meta_value"]}
 				)
 
-	return {
-		app["name"]: {
-			"requested_amount": app.get("requested_amount") or app.get("loan_amount") or None,
-			"product": products[app["loan_product"]],
-		}
-		for app in apps
-		if app.get("loan_product") in products
+	app_by_name = {a["name"]: a for a in apps}
+	reported = {
+		row["name"]: frappe.parse_json(row["reported_details"])
+		for row in frappe.get_all(
+			"A2C Loan Application Audit Event",
+			filters={"name": ["in", [e["name"] for e in events]], "reported_details": ["is", "set"]},
+			fields=["name", "reported_details"],
+		)
 	}
+
+	latest_unsaved = {}
+	for event in events:
+		app = app_by_name.get(event["loan_application"]) or {}
+		external_id = app.get("external_id")
+		if (
+			event["name"] not in reported
+			and not app.get("loan_product")
+			and external_id
+			and external_id in (event.get("event_description") or "")
+		):
+			latest_unsaved[app["name"]] = event["name"]
+	for app_name, event_name in latest_unsaved.items():
+		app = app_by_name[app_name]
+		values = {
+			"amount": app.get("approved_amount") or app.get("requested_amount"),
+			"amount_approved": bool(app.get("approved_amount")),
+			"tenure": app.get("tenure_months"),
+			"interest": app.get("interest_rate"),
+			"purpose": app.get("loan_reason"),
+		}
+		reported[event_name] = {key: value for key, value in values.items() if value not in (None, 0, "")}
+
+	details = {}
+	for event in events:
+		bank = reported.get(event["name"]) or None
+		if bank and bank.get("purpose"):
+			bank["purpose"] = _EMAIL.sub("", bank["purpose"]).strip()
+		app = app_by_name.get(event["loan_application"]) or {}
+		product = products.get(app.get("loan_product"))
+		if product and bank:
+			repeated = {key for field, keys in _REPEATED_TERMS.items() if field in bank for key in keys}
+			product = {
+				**product,
+				"terms": [
+					term
+					for term in product["terms"]
+					if term["meta_key"].strip().lower().replace(" ", "_") not in repeated
+				],
+			}
+			if "interest" in bank:
+				product.update(min_interest_rate=None, max_interest_rate=None)
+			if "tenure" in bank:
+				product["tenure_months"] = None
+		if bank or product:
+			details[event["name"]] = {"reported": bank, "product": product}
+	return details
 
 
 _EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
@@ -1463,7 +1526,7 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 		):
 			bank_map[b["name"]] = b
 
-	loan_details = _loan_audit_details(apps) if can_read_applications else {}
+	loan_details = _loan_audit_details(apps, events) if can_read_applications else {}
 	actors = _loan_audit_actors([e.get("owner") for e in events])
 	for event in events:
 		app_row = app_by_name.get(event.get("loan_application"), {})
@@ -1472,7 +1535,7 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 		event["bank"] = bank_id
 		event["bank_code"] = bank_info.get("bank_code") or bank_id
 		event["bank_name"] = bank_info.get("bank_name") or event["bank_code"]
-		event["loan_details"] = loan_details.get(event.get("loan_application"))
+		event["loan_details"] = loan_details.get(event["name"])
 		event["external_id"] = app_row.get("external_id")
 		event["application_id_mismatch"] = has_mismatch
 		event["lead_application_ids"] = distinct_app_ids
