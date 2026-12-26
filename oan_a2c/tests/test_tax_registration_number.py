@@ -76,7 +76,7 @@ class TestTaxRegistrationNumberSchemas(unittest.TestCase):
 	def test_message_is_the_tickets(self):
 		self.assertEqual(
 			TIN_MESSAGE,
-			f"Tax registration number must be 9{chr(0x2013)}10 digits, with no spaces or special characters.",
+			f"TIN must be 9{chr(0x2013)}10 digits, with no spaces or special characters.",
 		)
 
 	def test_invalid_tin_is_rejected_on_both(self):

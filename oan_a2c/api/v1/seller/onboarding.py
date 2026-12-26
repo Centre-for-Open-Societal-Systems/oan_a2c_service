@@ -665,7 +665,7 @@ def update_bank_profile(**kwargs):
 			if frappe.db.exists(
 				"A2C Participating Bank", {"bank_code": new_bank_code, "name": ["!=", doc.name]}
 			):
-				frappe.throw(_("This registration number is already in use."), frappe.ValidationError)
+				frappe.throw(_("This TIN is already in use."), frappe.ValidationError)
 			doc.bank_code = new_bank_code
 
 	editable_fields = [
