@@ -1421,9 +1421,8 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	fields = ["name", "external_id", "bank", "status", "stage_label"]
 	can_read_applications = frappe.has_permission("A2C Loan Application", "read")
 	# Read-only summary; this grants no permission on the application or on loan_snapshot.
-	sees_loan_terms = can_read_applications or bool(
-		get_user_bank(frappe.session.user) and frappe.has_permission("A2C Lead", "view_loan_terms")
-	)
+	may_view_terms = frappe.has_permission("A2C Lead", "view_loan_terms")
+	sees_loan_terms = can_read_applications or bool(may_view_terms and get_user_bank(frappe.session.user))
 	if sees_loan_terms:
 		fields += [*LOAN_SNAPSHOT_FIELDS, "loan_amount"]
 	if can_read_applications:
