@@ -75,6 +75,19 @@ to a user who has a User Permission on that Link. With it, an empty `bank` or
 | `loan_application_scope_query` / `bank_scope_doc` | A2C Loan Application | A bank user cannot read a draft; a Development Agent does not see `Self Service` applications; a farmer's own applications are let through, narrowed to them by the User Permission; a platform admin sees all |
 | `loan_product_scope_query` / `bank_scope_doc`     | A2C Loan Product     | Everyone with no bank (farmers, Development Agents, helpdesks, platform admins) sees only Active products of Active banks; bank users are narrowed to their bank by the User Permission                        |
 
+### Custom permission types
+
+Rules the standard rights cannot say are Frappe Permission Types
+(`openagrinet_access_to_credit/permission_type/`). They are ticked per role in Role
+Permission Manager, like `read` or `write`.
+
+| Permission                 | Allows                                                          | Held by default                                                                     |
+| -------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `A2C Lead:work`            | Act on a lead: consent, profile, comments, visits, applications | Development Agent, Bank Agent, both helpdesks, Administrator, System Manager        |
+| `A2C Lead:view_loan_terms` | A bank user sees its bank's loan terms in a lead's timeline     | Bank Helpdesk, Administrator, System Manager (reading applications also shows them) |
+
+`A2C Bank Admin` holds neither: it reads leads without working them.
+
 ### Leads: two levels, no hook
 
 1. DocPerm `read` on `A2C Lead` decides who sees leads at all.

@@ -53,7 +53,6 @@ from oan_a2c.a2c_marketplace.permissions import (
 	lead_worker_roles,
 	visible_lead_statuses,
 )
-from oan_a2c.a2c_marketplace.roles import BANK_HELPDESK_ROLE
 from oan_a2c.api.auth import (
 	_SYNTHETIC_USER_DOMAINS,
 	account_email,
@@ -1415,14 +1414,15 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	"""Return loan application audit events for all loan applications linked to a lead.
 
 	The caller has been checked against the lead. A helpdesk reads that history but not the
-	applications. A Bank Helpdesk also gets each event's loan terms, for its own bank only;
-	for any other such caller only what labels an event is looked up.
+	applications. A bank's user with `view_loan_terms` on A2C Lead (the Bank Helpdesk) also
+	gets each event's loan terms, for its own bank only; for any other such caller only what
+	labels an event is looked up.
 	"""
 	fields = ["name", "external_id", "bank", "status", "stage_label"]
 	can_read_applications = frappe.has_permission("A2C Loan Application", "read")
 	# Read-only summary; this grants no permission on the application or on loan_snapshot.
 	sees_loan_terms = can_read_applications or bool(
-		BANK_HELPDESK_ROLE in frappe.get_roles() and get_user_bank(frappe.session.user)
+		get_user_bank(frappe.session.user) and frappe.has_permission("A2C Lead", "view_loan_terms")
 	)
 	if sees_loan_terms:
 		fields += [*LOAN_SNAPSHOT_FIELDS, "loan_amount"]

@@ -43,3 +43,4 @@ oan_a2c.patches.scope_lead_agents_to_assigned_leads #2026-12-24 bank admins now 
 oan_a2c.patches.hide_internal_ids_in_history
 oan_a2c.patches.untick_inactive_banks
 oan_a2c.patches.reword_visit_sms
+oan_a2c.patches.grant_lead_permission_types
