@@ -94,10 +94,13 @@ pipeline {
             printf '[{"url":"https://github.com/Centre-for-Open-Societal-Systems/oan_auth_service.git","branch":"%s"},{"url":"https://github.com/Centre-for-Open-Societal-Systems/oan_a2c_service.git","branch":"%s"},{"url":"%s","branch":"%s"}]' \
               "${AUTH_BRANCH}" "${BRANCH_NAME}" "${CONNECTOR_REPO}" "${AUTH_BRANCH}" > /tmp/apps.json
 
+            # apps.json is a secret naming only a branch, so it does not change the layer cache key:
+            # without CACHE_BUST a new commit can be served the previous build's app code.
             cd frappe_docker
             DOCKER_BUILDKIT=1 docker buildx build \
               --build-arg FRAPPE_PATH=${FRAPPE_PATH} \
               --build-arg FRAPPE_BRANCH=${FRAPPE_BRANCH} \
+              --build-arg CACHE_BUST=${GIT_COMMIT} \
               --secret id=apps_json,src=/tmp/apps.json \
               --tag ${IMAGE_URI}:${IMMUTABLE_TAG} \
               --tag ${IMAGE_URI}:${MOVING_TAG} \
