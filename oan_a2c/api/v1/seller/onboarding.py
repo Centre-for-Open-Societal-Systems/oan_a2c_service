@@ -899,6 +899,8 @@ def list_users():
 			"staff_id": m["staff_id"],
 			"enabled": m["enabled"],
 			"role": m["role"],
+			# A Bank Admin's record is changed in the registry only.
+			"editable": m["role"] != "BANK_ADMIN",
 			"last_active": None,
 			"must_change_password": False,
 			"registry_managed": True,
