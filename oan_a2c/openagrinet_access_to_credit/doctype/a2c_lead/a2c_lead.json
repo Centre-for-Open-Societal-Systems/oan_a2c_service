@@ -161,7 +161,7 @@
  "index_web_pages_for_search": 0,
  "is_submittable": 0,
  "links": [],
- "modified": "2026-12-24 14:00:00.000000",
+ "modified": "2026-12-26 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "OpenAgriNet Access to Credit",
  "name": "A2C Lead",
@@ -178,6 +178,7 @@
    "report": 0,
    "role": "A2C Development Agent",
    "share": 0,
+   "work": 1,
    "write": 0
   },
   {
@@ -190,6 +191,7 @@
    "report": 0,
    "role": "A2C Bank Agent",
    "share": 0,
+   "work": 1,
    "write": 0
   },
   {
@@ -202,6 +204,8 @@
    "report": 0,
    "role": "A2C Bank Helpdesk",
    "share": 0,
+   "view_loan_terms": 1,
+   "work": 1,
    "write": 1
   },
   {
@@ -214,6 +218,7 @@
    "report": 0,
    "role": "A2C ATI Helpdesk",
    "share": 0,
+   "work": 1,
    "write": 1
   },
   {
@@ -226,6 +231,8 @@
    "report": 1,
    "role": "System Manager",
    "share": 1,
+   "view_loan_terms": 1,
+   "work": 1,
    "write": 1
   },
   {
@@ -238,6 +245,8 @@
    "report": 1,
    "role": "A2C Administrator",
    "share": 1,
+   "view_loan_terms": 1,
+   "work": 1,
    "write": 1
   },
   {

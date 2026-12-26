@@ -2,6 +2,7 @@ import functools
 
 import frappe
 from frappe import _
+from frappe.core.doctype.permission_type.permission_type import get_doctype_ptype_map
 
 from oan_a2c.a2c_marketplace.lead_status import (
 	ASSIGNED_BANK_AGENT,
@@ -31,6 +32,11 @@ A2C_MODULES = ("OpenAgriNet Access to Credit", "A2C Marketplace")
 PERMISSION_ACTIONS = ("read", "create", "write", "delete", "report")
 
 
+def permission_actions(doctype: str) -> tuple[str, ...]:
+	"""The standard actions plus the custom Permission Types of `doctype`."""
+	return PERMISSION_ACTIONS + tuple(get_doctype_ptype_map().get(doctype, []))
+
+
 def a2c_doctypes() -> list[str]:
 	"""This app's DocTypes (child tables excluded), the ones its permissions are reported on."""
 	return sorted(
@@ -46,7 +52,7 @@ def role_grants() -> dict[str, frozenset[str]]:
 		for row in frappe.get_meta(doctype).permissions:
 			if row.permlevel:
 				continue
-			for action in PERMISSION_ACTIONS:
+			for action in permission_actions(doctype):
 				if row.get(action):
 					grants.setdefault(row.role, set()).add(f"{doctype}:{action}")
 	return {role: frozenset(g) for role, g in grants.items()}
@@ -185,7 +191,7 @@ LEAD_WORK_GRANTS = frozenset(
 	f"{doctype}:{action}"
 	for doctype in ("A2C Visit Schedule", "A2C Credit Information")
 	for action in ("write", "create")
-)
+) | {"A2C Lead:work"}
 
 
 def outranks(roles, target_grants) -> bool:
@@ -198,19 +204,14 @@ def outranks(roles, target_grants) -> bool:
 
 
 def views_leads_only(roles) -> bool:
-	"""True for a Bank Admin: every lead to read, none to change. Told apart from an agent by
-	managing a bank."""
+	"""True for a Bank Admin: every lead to read, none to work (no `work` on A2C Lead)."""
 	grants = grants_of(roles)
-	return (
-		"A2C Lead:read" in grants
-		and "A2C Lead:write" not in grants
-		and "A2C Participating Bank:write" in grants
-	)
+	return "A2C Lead:read" in grants and "A2C Lead:work" not in grants
 
 
 def assert_can_work_lead(user=None) -> None:
-	"""Refuse an action on a lead to whoever may only view leads."""
-	if views_leads_only(frappe.get_roles(user or frappe.session.user)):
+	"""Refuse an action on a lead without the `work` permission on A2C Lead."""
+	if not frappe.has_permission("A2C Lead", "work", user=user or frappe.session.user):
 		frappe.throw(_("You can view leads but not change them."), frappe.PermissionError)
 
 
