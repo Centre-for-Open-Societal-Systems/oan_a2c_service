@@ -5953,10 +5953,10 @@ components:
           type: string
           nullable: true
         bank_code:
-          description: 'Required. Tax registration number (TIN): 9 to 10 digits (0-9), no spaces or special
+          description: 'Required. TIN: 9 to 10 digits (0-9), no spaces or special
             characters; surrounding spaces trimmed, saved as entered. Invalid: 400 VALIDATION_ERROR with
-            details.bank_code "Tax registration number must be 9–10 digits, with no spaces or special
-            characters."; missing or blank: "Tax registration number is required."'
+            details.bank_code "TIN must be 9–10 digits, with no spaces or special
+            characters."; missing or blank: "TIN is required."'
           maxLength: 10
           minLength: 9
           pattern: ^[0-9]{9,10}$
@@ -6035,11 +6035,11 @@ components:
       type: object
       properties:
         bank_code:
-          description: 'Left out means unchanged. Tax registration number (TIN): 9 to 10 digits (0-9),
+          description: 'Left out means unchanged. TIN: 9 to 10 digits (0-9),
             no spaces or special characters; surrounding spaces trimmed, saved as entered. Invalid: 400
-            VALIDATION_ERROR with details.bank_code "Tax registration number must be 9–10 digits, with
-            no spaces or special characters."; blank: "Tax registration number is required." A TIN already
-            used by another bank: "This registration number is already in use."'
+            VALIDATION_ERROR with details.bank_code "TIN must be 9–10 digits, with
+            no spaces or special characters."; blank: "TIN is required." A TIN already
+            used by another bank: "This TIN is already in use."'
           maxLength: 10
           minLength: 9
           pattern: ^[0-9]{9,10}$
