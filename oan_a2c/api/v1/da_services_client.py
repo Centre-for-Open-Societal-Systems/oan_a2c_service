@@ -31,11 +31,10 @@ def plan(payload: dict) -> str:
 	return _post("", payload)["name"]
 
 
-def reschedule(visit_id: str, *, scheduled_at: str, reason: str | None = None) -> str:
+def reschedule(visit_id: str, *, scheduled_date: str, scheduled_time: str, reason: str | None = None) -> str:
 	"""DA Services supersedes the visit with a new one; return the new id."""
-	return _post(f"/{quote(visit_id, safe='')}/reschedule", {"scheduled_at": scheduled_at, "reason": reason})[
-		"name"
-	]
+	payload = {"scheduled_date": scheduled_date, "scheduled_time": scheduled_time, "reason": reason}
+	return _post(f"/{quote(visit_id, safe='')}/reschedule", payload)["name"]
 
 
 def cancel(visit_id: str) -> None:
