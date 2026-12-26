@@ -84,9 +84,10 @@ Permission Manager, like `read` or `write`.
 | Permission                 | Allows                                                          | Held by default                                                                     |
 | -------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `A2C Lead:work`            | Act on a lead: consent, profile, comments, visits, applications | Development Agent, Bank Agent, both helpdesks, Administrator, System Manager        |
+| `A2C Lead:reject`          | Reject a lead the user can see                                  | Development Agent, Bank Agent, both helpdesks, Administrator, System Manager        |
 | `A2C Lead:view_loan_terms` | A bank user sees its bank's loan terms in a lead's timeline     | Bank Helpdesk, Administrator, System Manager (reading applications also shows them) |
 
-`A2C Bank Admin` holds neither: it reads leads without working them.
+`A2C Bank Admin` holds none of these: it reads leads without working them.
 
 ### Leads: two levels, no hook
 

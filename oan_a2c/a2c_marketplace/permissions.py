@@ -194,7 +194,7 @@ LEAD_WORK_GRANTS = frozenset(
 	f"{doctype}:{action}"
 	for doctype in ("A2C Visit Schedule", "A2C Credit Information")
 	for action in ("write", "create")
-) | {"A2C Lead:work"}
+) | {"A2C Lead:work", "A2C Lead:reject"}
 
 
 def outranks(roles, target_grants) -> bool:

@@ -1,7 +1,8 @@
 """The A2C Lead Workflow: the lead's states and the moves between them, as data.
 
-People take two kinds of action on a lead, and only the helpdesks and platform admins may:
-assigning it (once verified, to a bank's agent or to a Development Agent) and rejecting it. Every other
+People take two kinds of action on a lead: assigning it (once verified, to a bank's agent or to a
+Development Agent), which only the helpdesks and platform admins may, and rejecting it, which whoever
+holds `reject` on A2C Lead may (the API checks it and makes the move as the system). Every other
 move is the system's, made as it follows consent (Verify) and the loan application
 (the "Loan <state>" statuses); those are allowed to System Manager and made through
 set_lead_status, which acts as Administrator.
@@ -34,7 +35,7 @@ from oan_a2c.oan_messaging.bell import notify_bell
 
 WORKFLOW_NAME = "A2C Lead Workflow"
 SYSTEM_ROLE = "System Manager"
-# Who may assign or reject a lead: whoever holds write on it.
+# Who may assign a lead, or reject it from the desk.
 HELPDESK_ROLES = ("A2C Bank Helpdesk", "A2C ATI Helpdesk", "A2C Administrator", SYSTEM_ROLE)
 
 FUNNEL_STYLES = {
