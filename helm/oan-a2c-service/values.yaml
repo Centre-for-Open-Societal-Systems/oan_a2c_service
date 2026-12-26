@@ -49,7 +49,6 @@ global:
 iamServices:
 - key: agent
   label: Agent
-  user_type: field
   enabled: 1
   sort_order: 20
   base_url: "https://staff-iam.{{ .Values.global.baseDomain }}"
@@ -59,7 +58,6 @@ iamServices:
   application: a2c-service
 - key: partner
   label: Partner
-  user_type: bank
   enabled: 1
   sort_order: 25
   # Partner logins go through the same IAM host as staff; provider 13 is the `partner` realm on it.
@@ -70,7 +68,6 @@ iamServices:
   application: a2c-service
 - key: beneficiary
   label: National ID (eSignet)
-  user_type: farmer
   enabled: 1
   sort_order: 30
   base_url: "https://bene-iam.{{ .Values.global.baseDomain }}"
