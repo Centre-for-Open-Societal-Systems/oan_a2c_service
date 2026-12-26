@@ -1038,7 +1038,7 @@ def get_assignable_agents(**kwargs):
 	page_len = kwargs.get("page_length") or 20
 
 	woreda, kebele = _lead_place(lead_id)
-	agents = registry_agents.list_agents(
+	agents, has_next = registry_agents.list_agents(
 		source,
 		bank=get_user_bank(frappe.session.user),
 		woreda=woreda,
@@ -1055,7 +1055,7 @@ def get_assignable_agents(**kwargs):
 			"start": start_idx,
 			"page_length": page_len,
 			"total_count": len(agents),
-			"has_next": len(agents) == page_len,
+			"has_next": has_next,
 		},
 		meta={"sources": sources, "source": source},
 	)
@@ -1180,7 +1180,7 @@ def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
 	held for, so the caller cannot name anyone else.
 	"""
 	woreda, kebele = _lead_place(lead_id)
-	listed = registry_agents.list_agents(
+	listed, _has_next = registry_agents.list_agents(
 		kind,
 		bank=get_user_bank(frappe.session.user),
 		woreda=woreda,
