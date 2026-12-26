@@ -117,11 +117,10 @@ frappe:
       host_name: https://a2c-service.qa.oanstaging.com
       # Frappe sets mute_emails on a new site, which stops the Email Queue from sending anything (password resets included).
       mute_emails: 0
-    # Demo data. Built and pushed alongside the service image from ci/seed.
+    # Seed data. Built and pushed alongside the service image from ci/seed.
     seed:
       enabled: true
-      # Needs frappe-service 8.0.91-oan.6 or later; earlier charts ignore it and load every pack.
-      packs: master,demo
+      packs: master
       image:
         repository: 379220350808.dkr.ecr.ap-south-1.amazonaws.com/eoan/oan-a2c-service/a2c-seed
         tag: demo-20261108
