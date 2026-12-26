@@ -33,6 +33,8 @@ from frappe.utils import now_datetime
 from oan_auth_service.api.utils import to_tz_aware_iso
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
+from oan_a2c.a2c_marketplace.farmer_identity import uses_farmer_id
+
 SETTINGS_DOCTYPE = "A2C OpenG2P Settings"
 TOKEN_CACHE_KEY = "openg2p_partner_token"
 LEGACY_SOURCE = "Aggregation Layer (legacy)"
@@ -140,7 +142,13 @@ def _mask_phone(value) -> str | None:
 
 
 def _fayda_digits(value) -> str:
-	"""A Fayda ID with any "FAN-" prefix and spacing removed, so IDs compare by their digits."""
+	"""A Fayda ID with any "FAN-" prefix and spacing removed, so IDs compare by their digits.
+
+	A Farmer ID ("FR-...") is the registry's own id and is sent as written.
+	"""
+	text = str(value or "").strip()
+	if text.startswith("FR-"):
+		return text
 	return "".join(ch for ch in str(value or "") if ch.isdigit())
 
 
@@ -479,13 +487,17 @@ class OpenG2PClient:
 		if not match:
 			return None
 		return {
-			"fayda_id": _fayda_digits(match.get("foundational_id")) or None,
+			# The ID consents are raised on, which profiles hold as `fayda_id`.
+			"fayda_id": farmer_id
+			if uses_farmer_id()
+			else _fayda_digits(match.get("foundational_id")) or None,
 			"first_name": _display_value(match, "first_name"),
 			"last_name": _display_value(match, "last_name"),
 		}
 
 	def lookup_beneficiary(self, national_id) -> dict:
-		"""Find the farmer's registry record by national (Fayda) ID."""
+		"""Find the farmer's registry record by the ID consents are raised on: the national
+		(Fayda) ID, or the Farmer ID when the subject ID type is FARMER_ID."""
 		if not (self.settings.agent_api_url and self.settings.get("farmer_register_id")):
 			frappe.throw(_("OpenG2P integration is not configured. Please contact the administrator."))
 
@@ -532,9 +544,10 @@ class OpenG2PClient:
 			)
 			frappe.throw(_(error_message or "Farmer lookup failed."))
 
-		# A search is a text match, so only a hit whose foundational ID is exactly this one counts.
+		# A search is a text match, so only a hit whose ID is exactly this one counts.
 		hits = (body.get("response_body") or {}).get("response_payload") or []
-		match = next((h for h in hits if _fayda_digits(h.get("foundational_id")) == wanted), None)
+		id_field = "functional_record_id" if uses_farmer_id() else "foundational_id"
+		match = next((h for h in hits if _fayda_digits(h.get(id_field)) == wanted), None)
 		if not match:
 			frappe.throw(
 				_("Farmer with Fayda ID '{0}' not found.").format(national_id), frappe.DoesNotExistError

@@ -40,13 +40,21 @@ NOT_OWN_FAYDA_ID_MESSAGE = "You can only apply for yourself."
 FILLED_PROFILE_FILTER = {"first_name": ["is", "set"]}
 
 
+def uses_farmer_id() -> bool:
+	"""True when consents are raised on the registry's Farmer ID (`FR-...`), not the Fayda ID."""
+	return frappe.get_cached_doc("A2C OpenG2P Settings").get("subject_id_type") == "FARMER_ID"
+
+
 def normalize_fayda_id(value) -> str:
 	"""Compare Fayda IDs by their digits, so "FAN-1234 5678" equals "12345678".
 
-	Same rule as the registry lookup (openg2p_client._fayda_digits). A value with
-	no digits at all falls back to its trimmed text.
+	Same rule as the registry lookup (openg2p_client._fayda_digits). A Farmer ID
+	("FR-...") is kept as written, and a value with no digits at all falls back to
+	its trimmed text.
 	"""
 	text = str(value or "").strip()
+	if text.startswith("FR-"):
+		return text
 	digits = "".join(ch for ch in text if ch.isdigit())
 	return digits or text
 
