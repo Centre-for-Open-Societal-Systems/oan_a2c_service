@@ -280,6 +280,27 @@ def user_by_email(email: str | None) -> str | None:
 	return frappe.db.exists("User", email) or frappe.db.get_value("User", {"oan_login_email": email}, "name")
 
 
+def _phone_number(user) -> str | None:
+	"""The number on the account, else the one the staff member's registry holds.
+
+	A staff sign-in often carries no `phone_number` claim, while the Participant Registry
+	or DA registry has the number.
+	"""
+	from oan_a2c.a2c_marketplace.registry_agents import registry_mobile
+
+	number = user.mobile_no or user.phone
+	# Only staff read leads; a farmer is in neither registry.
+	if number or not frappe.has_permission("A2C Lead", "read"):
+		return number
+	try:
+		return registry_mobile(user.name)
+	except Exception:
+		# The profile still opens when the registry is down or not configured.
+		frappe.clear_last_message()
+		frappe.log_error(frappe.get_traceback(), "Profile: registry phone lookup", defer_insert=True)
+		return None
+
+
 @me_route("/profile", methods=("GET",), summary="Get user profile", tier="authenticated-core")
 @handle_api_errors
 @api_doc(summary="Get the current user's full profile", tags=["Identity & Access"])
@@ -322,7 +343,7 @@ def get_user_profile():
 				# The address the user signed up with, not the synthetic account id (A2C-596).
 				"email_address": account_email(user),
 				"gender": getattr(user, "gender", None),
-				"phone_number": getattr(user, "mobile_no", None) or getattr(user, "phone", None),
+				"phone_number": _phone_number(user),
 				"language": _language_display_name(getattr(user, "language", None)),
 			},
 			"account_information": {
