@@ -262,6 +262,33 @@ services:
         redis_host: redis
         redis_port: 6379
         allow_degradation: true
+  - name: oan-a2c-auth-session-public-post
+    description: Logged-in user calls (e.g. /me), token refresh and logout. Cheap and frequent; a throttled
+      logout would leave the refresh token alive.
+    labels:
+      app: oan-a2c
+      tier: auth-session
+      auth: public
+    uris:
+    - /v1/auth/logout
+    - /v1/auth/refresh
+    methods:
+    - POST
+    plugins:
+      limit-count:
+        rules:
+        - count: 120
+          time_window: 60
+          key: $remote_addr:min
+        - count: 4000
+          time_window: 3600
+          key: $remote_addr:hour
+        rejected_code: 429
+        show_limit_quota_header: true
+        policy: redis
+        redis_host: redis
+        redis_port: 6379
+        allow_degradation: true
   - name: oan-a2c-authenticated-core-bearer-delete
     description: Identity/profile/notifications -- any signed-in caller, low cost per call.
     labels:
@@ -754,11 +781,9 @@ services:
       auth: public
     uris:
     - /v1/auth/login
-    - /v1/auth/logout
     - /v1/auth/password/forgot
     - /v1/auth/password/initial
     - /v1/auth/password/reset
-    - /v1/auth/refresh
     - /v1/auth/register
     methods:
     - POST

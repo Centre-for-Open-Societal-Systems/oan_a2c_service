@@ -146,10 +146,9 @@ def postal_code(*, allow_none: bool) -> BeforeValidator:
 
 # "9-10" with an en dash, as the form shows it (chr() for RUF001, as above).
 TIN_MESSAGE = (
-	f"Tax registration number must be {TIN_MIN_LENGTH}{chr(0x2013)}{TIN_MAX_LENGTH} digits, "
-	"with no spaces or special characters."
+	f"TIN must be {TIN_MIN_LENGTH}{chr(0x2013)}{TIN_MAX_LENGTH} digits, with no spaces or special characters."
 )
-TIN_REQUIRED_MESSAGE = "Tax registration number is required."
+TIN_REQUIRED_MESSAGE = "TIN is required."
 
 
 def tax_registration_number(*, allow_none: bool) -> BeforeValidator:
