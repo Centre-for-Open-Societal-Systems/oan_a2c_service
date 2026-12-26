@@ -206,7 +206,8 @@ def _latest_application_amounts(lead_ids: list[str]) -> dict[str, float]:
 	"""Amount on each lead's latest loan application: approved once the bank sets it.
 
 	Scoped like the loan terms in the lead timeline: an application reader gets what it may
-	read, a bank's user with `view_loan_terms` gets its own bank's, anyone else gets none.
+	read, `view_loan_terms` gets the caller's bank's (every bank's for a caller bound to
+	none), anyone else gets none.
 	One query for all the leads.
 	"""
 	query = {
@@ -216,7 +217,7 @@ def _latest_application_amounts(lead_ids: list[str]) -> dict[str, float]:
 	}
 	if frappe.has_permission("A2C Loan Application", "read"):
 		apps = frappe.get_list("A2C Loan Application", limit_page_length=0, **query)
-	elif frappe.has_permission("A2C Lead", "view_loan_terms") and get_user_bank(frappe.session.user):
+	elif frappe.has_permission("A2C Lead", "view_loan_terms"):
 		query["filters"] = bank_filters(base=query["filters"])
 		apps = frappe.get_all("A2C Loan Application", **query)  # bank-scope-exempt: bank_filters above
 	else:
@@ -1460,15 +1461,14 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	"""Return loan application audit events for all loan applications linked to a lead.
 
 	The caller has been checked against the lead. A helpdesk reads that history but not the
-	applications. A bank's user with `view_loan_terms` on A2C Lead (the Bank Helpdesk) also
-	gets each event's loan terms, for its own bank only; for any other such caller only what
-	labels an event is looked up.
+	applications. With `view_loan_terms` on A2C Lead it also gets each event's loan terms: a
+	bank's user (the Bank Helpdesk) for its own bank only, a caller bound to no bank (the ATI
+	Helpdesk) for every bank. For any other such caller only what labels an event is looked up.
 	"""
 	fields = ["name", "external_id", "bank", "status", "stage_label"]
 	can_read_applications = frappe.has_permission("A2C Loan Application", "read")
 	# Read-only summary; this grants no permission on the application or on loan_snapshot.
-	may_view_terms = frappe.has_permission("A2C Lead", "view_loan_terms")
-	sees_loan_terms = can_read_applications or bool(may_view_terms and get_user_bank(frappe.session.user))
+	sees_loan_terms = can_read_applications or frappe.has_permission("A2C Lead", "view_loan_terms")
 	if sees_loan_terms:
 		fields += [*LOAN_SNAPSHOT_FIELDS, "loan_amount"]
 	if can_read_applications:
