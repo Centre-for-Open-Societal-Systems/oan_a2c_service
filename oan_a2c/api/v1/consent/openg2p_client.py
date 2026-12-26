@@ -144,10 +144,10 @@ def _mask_phone(value) -> str | None:
 def _fayda_digits(value) -> str:
 	"""A Fayda ID with any "FAN-" prefix and spacing removed, so IDs compare by their digits.
 
-	A Farmer ID ("FR-...") is the registry's own id and is sent as written.
+	When consents are raised on the Farmer ID, the value is only trimmed.
 	"""
 	text = str(value or "").strip()
-	if text.startswith("FR-"):
+	if uses_farmer_id():
 		return text
 	return "".join(ch for ch in str(value or "") if ch.isdigit())
 
