@@ -23,15 +23,20 @@ class A2CFarmerProfile(Document):
 		ID in another form (e.g. with a "FAN-" prefix, as beneficiary360 sends it)
 		is fine. A System Manager can still correct a wrong one.
 		"""
-		from oan_a2c.a2c_marketplace.farmer_identity import is_same_fayda_id
+		from oan_a2c.a2c_marketplace.farmer_identity import is_farmer_id, is_same_fayda_id
 
 		if self.is_new() or not self.user:
 			return
 		before = self.get_doc_before_save()
-		if not before or not before.fayda_id:
+		if not before or "System Manager" in frappe.get_roles():
 			return
-		if is_same_fayda_id(before.fayda_id, self.fayda_id):
+		from_registry = self.flags.from_registry
+		# A Farmer ID identifies the farmer as much as the Fayda ID does.
+		if not from_registry and self.farmer_id != before.farmer_id and is_farmer_id(self.farmer_id):
+			frappe.throw(_("The Farmer ID of a farmer's account cannot be changed."), frappe.ValidationError)
+		if not before.fayda_id or is_same_fayda_id(before.fayda_id, self.fayda_id):
 			return
-		if "System Manager" in frappe.get_roles():
+		# A farmer first known by their Farmer ID gets the registry's Fayda ID at consent.
+		if from_registry and is_farmer_id(before.fayda_id) and self.farmer_id == before.fayda_id:
 			return
 		frappe.throw(_("The Fayda ID of a farmer's account cannot be changed."), frappe.ValidationError)

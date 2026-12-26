@@ -11,7 +11,6 @@ profile column. A field the record lacks raises, so a changed use case shows up 
 """
 
 from oan_a2c.a2c_marketplace.administrative_area import resolve_area
-from oan_a2c.a2c_marketplace.farmer_identity import uses_farmer_id
 
 
 def _record(message):
@@ -100,8 +99,4 @@ def extract_profile_fields(message) -> dict:
 	}
 	# The area link is the one stored location; the profile's region..kebele names derive from it.
 	fields["administrative_area"] = resolve_area(extract_location(record))
-	# `fayda_id` holds the ID consents are raised on. A record's Fayda ID must not
-	# replace a Farmer ID, or the next consent and the farmer's own checks would fail.
-	if uses_farmer_id():
-		fields["fayda_id"] = extract_farmer_id(message)
 	return {k: v for k, v in fields.items() if v not in (None, "")}

@@ -10,6 +10,10 @@ The consent webhook later fills the rest of that same profile. Until then the
 profile has no first name; that is what tells it apart from a filled one (see
 is_filled_profile), so "has the farmer's data arrived" keeps meaning what it did.
 
+A farmer is known by either of two IDs: the Fayda ID (`fayda_id`) or the registry's
+Farmer ID (`farmer_id`, recognised by the settings `farmer_id_pattern`). A consent can
+be raised on either one, so the checks here accept both.
+
 The ID cannot be changed on the profile afterwards (A2C Farmer Profile.validate),
 because farmers have write permission on their own profile.
 
@@ -30,6 +34,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 
 DEFAULT_NATIONAL_ID_PATTERN = r"^\d{12}(\d{4})?$"
 DEFAULT_NATIONAL_ID_HINT = "a 12- or 16-digit number"
+DEFAULT_FARMER_ID_PATTERN = r"^FR-\d{10}$"
 
 # One message for "someone else's ID" and "not in the registry", so the answer
 # never tells a farmer whether another person exists.
@@ -40,20 +45,31 @@ NOT_OWN_FAYDA_ID_MESSAGE = "You can only apply for yourself."
 FILLED_PROFILE_FILTER = {"first_name": ["is", "set"]}
 
 
-def uses_farmer_id() -> bool:
-	"""True when consents are raised on the registry's Farmer ID, not the Fayda ID."""
-	return frappe.get_cached_doc("A2C OpenG2P Settings").get("subject_id_type") == "FARMER_ID"
+def is_farmer_id(value) -> bool:
+	"""True when `value` is a registry Farmer ID, not a Fayda ID."""
+	settings = frappe.get_cached_doc("A2C OpenG2P Settings")
+	pattern = (settings.get("farmer_id_pattern") or "").strip() or DEFAULT_FARMER_ID_PATTERN
+	return bool(re.fullmatch(pattern, str(value or "").strip()))
+
+
+def subject_id_type_for(value) -> str:
+	"""The consent subject type of `value`: FARMER_ID for a Farmer ID, else the Fayda
+	type named in the settings (`subject_id_type`)."""
+	if is_farmer_id(value):
+		return "FARMER_ID"
+	configured = frappe.get_cached_doc("A2C OpenG2P Settings").get("subject_id_type")
+	# A site set up for Farmer IDs only still sends its Fayda IDs as such.
+	return configured if configured and configured != "FARMER_ID" else "FAYDA_FAN"
 
 
 def normalize_fayda_id(value) -> str:
 	"""Compare Fayda IDs by their digits, so "FAN-1234 5678" equals "12345678".
 
-	Same rule as the registry lookup (openg2p_client._fayda_digits). When consents
-	are raised on the Farmer ID the value is only trimmed, and so is one with no
-	digits at all.
+	Same rule as the registry lookup (openg2p_client._fayda_digits). A Farmer ID is
+	only trimmed, and so is a value with no digits at all.
 	"""
 	text = str(value or "").strip()
-	if uses_farmer_id():
+	if is_farmer_id(text):
 		return text
 	digits = "".join(ch for ch in text if ch.isdigit())
 	return digits or text
@@ -61,6 +77,21 @@ def normalize_fayda_id(value) -> str:
 
 def is_same_fayda_id(a, b) -> bool:
 	return bool(a) and bool(b) and normalize_fayda_id(a) == normalize_fayda_id(b)
+
+
+def is_own_id(value, user=None) -> bool:
+	"""True when `value` is either ID recorded on the user's farmer profile."""
+	row = frappe.db.get_value(
+		"A2C Farmer Profile", {"user": user or frappe.session.user}, ["fayda_id", "farmer_id"], as_dict=True
+	)
+	return bool(row) and is_profile_id(value, row.fayda_id, row.farmer_id)
+
+
+def is_profile_id(value, fayda_id, farmer_id) -> bool:
+	"""True when `value` is the Fayda ID or the Farmer ID of a profile holding these."""
+	if is_farmer_id(value) and is_same_fayda_id(value, farmer_id):
+		return True
+	return is_same_fayda_id(value, fayda_id)
 
 
 def is_filled_profile(first_name) -> bool:
@@ -116,7 +147,8 @@ def bind_fayda_id(fayda_id, user=None) -> None:
 
 
 def find_profiles_by_fayda_id(fayda_id) -> list[str]:
-	"""Names of the farmer profiles holding `fayda_id`, compared by digits."""
+	"""Names of the farmer profiles holding `fayda_id`: a Fayda ID, compared by digits,
+	or a Farmer ID."""
 	needle = normalize_fayda_id(fayda_id)
 	if not needle:
 		return []
@@ -125,17 +157,23 @@ def find_profiles_by_fayda_id(fayda_id) -> list[str]:
 		filters={"fayda_id": ("like", f"%{needle}%")},
 		fields=["name", "fayda_id"],
 	)
-	return [r.name for r in rows if is_same_fayda_id(r.fayda_id, needle)]
+	names = [r.name for r in rows if is_same_fayda_id(r.fayda_id, needle)]
+	if is_farmer_id(needle):
+		numbered = frappe.get_all("A2C Farmer Profile", filters={"farmer_id": needle}, pluck="name")
+		names += [name for name in numbered if name not in names]
+	return names
 
 
 def validate_fayda_id_format(fayda_id) -> str:
 	"""Normalize and validate `fayda_id` against the configurable pattern in A2C OpenG2P Settings."""
 	needle = normalize_fayda_id(fayda_id)
+	if is_farmer_id(needle):
+		return needle
 	settings = frappe.get_cached_doc("A2C OpenG2P Settings")
 	pattern = (settings.get("national_id_pattern") or "").strip() or DEFAULT_NATIONAL_ID_PATTERN
 	hint = (settings.get("national_id_format_hint") or "").strip() or DEFAULT_NATIONAL_ID_HINT
 	if not needle or not re.fullmatch(pattern, needle):
-		frappe.throw(_("Fayda ID must be {0}.").format(hint), frappe.ValidationError)
+		frappe.throw(_("Enter a Farmer ID, or a Fayda ID that is {0}.").format(hint), frappe.ValidationError)
 	return needle
 
 
@@ -164,6 +202,7 @@ def get_or_create_profile_for_fayda_id(fayda_id) -> str:
 			{
 				"doctype": "A2C Farmer Profile",
 				"fayda_id": needle,
+				"farmer_id": needle if is_farmer_id(needle) else None,
 			}
 		)
 		.insert(ignore_permissions=True, ignore_mandatory=True)
@@ -176,8 +215,8 @@ def refuse_not_own_fayda_id():
 
 
 def assert_own_fayda_id(fayda_id, user=None) -> None:
-	"""Raise PermissionError unless `fayda_id` is the user's recorded Fayda ID."""
-	if not is_same_fayda_id(get_own_fayda_id(user), fayda_id):
+	"""Raise PermissionError unless `fayda_id` is one of the user's recorded IDs."""
+	if not is_own_id(fayda_id, user):
 		refuse_not_own_fayda_id()
 
 
