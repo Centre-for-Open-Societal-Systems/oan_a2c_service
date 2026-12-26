@@ -45,3 +45,4 @@ oan_a2c.patches.untick_inactive_banks
 oan_a2c.patches.reword_visit_sms
 oan_a2c.patches.grant_lead_permission_types
 oan_a2c.patches.backfill_location_codes
+oan_a2c.patches.default_farmer_id_pattern

@@ -42,6 +42,7 @@
     "purpose_code",
     "use_case",
     "subject_id_type",
+    "farmer_id_pattern",
     "timeframe",
     "sec_mds_geography",
     "mds_base_url",
@@ -229,10 +230,17 @@
     },
     {
       "default": "FAYDA_FAN",
-      "description": "Type of the Fayda ID sent as the consent subject and used to query the Aggregation Layer. It must be one of the partner binding's allowed subject ID types (e.g. FAYDA_FAN or FIN).",
+      "description": "Subject type sent for a Fayda ID (e.g. FAYDA_FAN or FIN). An ID matching Farmer ID Pattern is sent as FARMER_ID instead. The partner binding must allow both types.",
       "fieldname": "subject_id_type",
       "fieldtype": "Data",
       "label": "Subject ID Type"
+    },
+    {
+      "default": "^FR-\\d{10}$",
+      "description": "Regular expression of a registry Farmer ID. An ID that matches is looked up and consented as FARMER_ID; any other ID is treated as a Fayda ID.",
+      "fieldname": "farmer_id_pattern",
+      "fieldtype": "Data",
+      "label": "Farmer ID Pattern"
     },
     {
       "default": "Timeframe-Medium",
@@ -337,7 +345,7 @@
   ],
   "issingle": 1,
   "links": [],
-  "modified": "2026-12-25 14:00:00.000000",
+  "modified": "2026-12-26 19:30:00.000000",
   "modified_by": "Administrator",
   "module": "A2C Marketplace",
   "name": "A2C OpenG2P Settings",
