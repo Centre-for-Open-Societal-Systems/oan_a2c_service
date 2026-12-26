@@ -22,8 +22,7 @@ from frappe.utils import get_system_timezone, get_time, getdate, today
 from oan_messaging_service.api import queue_sms
 
 from oan_a2c.a2c_marketplace.administrative_area import LOCATION_LEVELS, location_names
-from oan_a2c.a2c_marketplace.permissions import get_user_bank
-from oan_a2c.a2c_marketplace.registry_agents import da_mobile
+from oan_a2c.a2c_marketplace.registry_agents import registry_mobile
 
 from .events import event_for_transition, visit_deadline
 
@@ -188,37 +187,40 @@ def _upcoming_visit(lead: str) -> Any | None:
 	return None
 
 
-def notify_assignee(lead: Any, visit: Any | None = None) -> str | None:
+def notify_assignee(lead: Any, visit: Any | None = None) -> None:
 	"""Tell the agent a lead is assigned to, and when its visit is if one is scheduled.
 
 	A lead with no agent sends nothing, so a visit on an unassigned lead is silent. ``visit``
 	is the one just scheduled; without it the lead's next upcoming visit is looked up.
 	"""
-	assignee = lead.get("assigned_to")
+	if not lead.get("assigned_to"):
+		return
+	# The agent's number is in their registry; ask it outside the request.
+	frappe.enqueue(
+		"oan_a2c.oan_messaging.notify.text_assignee",
+		queue="short",
+		enqueue_after_commit=True,
+		lead=lead.name,
+		visit=visit.name if visit else None,
+	)
+
+
+def text_assignee(lead: str, visit: str | None = None) -> str | None:
+	"""Background job: text the lead's agent at their registry number, else at `User.mobile_no`."""
+	doc = frappe.get_doc("A2C Lead", lead)
+	assignee = doc.get("assigned_to")
 	if not assignee:
 		return None
-	if not get_user_bank(assignee):
-		# A Development Agent's number is in the DA registry; ask it outside the request.
-		frappe.enqueue(
-			"oan_a2c.oan_messaging.notify.notify_development_agent",
-			queue="short",
-			enqueue_after_commit=True,
-			lead=lead.name,
-			visit=visit.name if visit else None,
+	try:
+		phone = registry_mobile(assignee)
+	except Exception as exc:
+		frappe.log_error(
+			f"A2C registry mobile lookup failed for {lead}: {type(exc).__name__}", "OAN Messaging"
 		)
-		return None
-	phone = frappe.db.get_value("User", assignee, "mobile_no")
-	return _send_to_assignee(lead, phone, visit) if phone else None
-
-
-def notify_development_agent(lead: str, visit: str | None = None) -> str | None:
-	"""Background job: text the lead's Development Agent at their DA registry number."""
-	doc = frappe.get_doc("A2C Lead", lead)
-	# The DA-ID is their login's `preferred_username`, kept as `User.username`.
-	username = frappe.db.get_value("User", doc.get("assigned_to"), "username") or ""
-	phone = da_mobile(username.upper())
+		phone = None
+	phone = phone or frappe.db.get_value("User", assignee, "mobile_no")
 	if not phone:
-		frappe.log_error(f"A2C SMS not queued for {lead}: no DA registry mobile number", "OAN Messaging")
+		frappe.log_error(f"A2C SMS not queued for {lead}: the agent has no mobile number", "OAN Messaging")
 		return None
 	return _send_to_assignee(doc, phone, frappe.get_doc("A2C Visit Schedule", visit) if visit else None)
 

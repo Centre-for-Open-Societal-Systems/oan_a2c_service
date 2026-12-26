@@ -20,6 +20,10 @@ openg2pSettings:
   # the composite.
   farmer_data_source: "Aggregation Layer (legacy)"
   composite_url: "https://aggregation.{{ .Values.global.baseDomain }}"
+  # Field visits of DA-held leads are mirrored to DA Services. The desk host serves /api/v1/da-services;
+  # the gateway host serves /v1/da-services, which the client does not call. To turn mirroring off, clear
+  # DA Services URL on `A2C OpenG2P Settings` in the desk too: an empty value here keeps what the DB has.
+  da_services_url: "https://da-services-desk.{{ .Values.global.baseDomain }}"
 
 # Dev sends SMS to the fake 8028 gateway that OAN Campaigns runs, never to the real one.
 messagingSettings:

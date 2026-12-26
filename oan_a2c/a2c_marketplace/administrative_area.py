@@ -7,6 +7,8 @@ DOCTYPE = "A2C Administrative Area"
 MAX_LIMIT = 500
 # The tiers a record's place is read at, and the fields holding their names.
 LOCATION_LEVELS = {"Region": "region", "Zone": "zone", "Woreda": "woreda", "Kebele": "kebele"}
+# The tiers the programme dashboards match places at, by the Master Data code.
+CODE_FIELDS = ("region_code", "zone_code", "woreda_code")
 
 
 def get_ancestors(area_id_or_path: str) -> dict:
@@ -49,6 +51,17 @@ def location_names(area: str) -> dict:
 		if field:
 			names[field] = crumb["area_name"]
 	return names
+
+
+def location_codes(area: str | None) -> dict:
+	"""The region, zone and woreda codes on the path down to `area`; "" for a tier not on it."""
+	codes = dict.fromkeys(CODE_FIELDS, "")
+	if area:
+		for crumb in get_ancestors(area)["breadcrumbs"]:
+			field = f"{LOCATION_LEVELS.get(crumb['level_name'])}_code"
+			if field in codes:
+				codes[field] = crumb["code"] or ""
+	return codes
 
 
 def resolve_area(names: list[str]) -> str | None:

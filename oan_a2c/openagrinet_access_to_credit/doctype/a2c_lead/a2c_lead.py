@@ -15,7 +15,7 @@ class A2CLead(Document):
 	def _enforce_assignment_rules(self):
 		"""Only whoever manages leads assigns them, and only to an agent they may reach.
 
-		An agent creating a lead takes it for themselves; nothing else lets an agent assign.
+		Someone who works leads takes the lead they create; nothing else lets them assign.
 		"""
 		if self.flags.ignore_permissions or not self.assigned_to:
 			return
@@ -24,7 +24,11 @@ class A2CLead(Document):
 		caller = frappe.session.user
 		if can_manage_all_leads(caller):
 			check_lead_assignee(caller, self.assigned_to)
-		elif not (self.is_new() and self.assigned_to == caller):
+		elif not (
+			self.is_new()
+			and self.assigned_to == caller
+			and frappe.has_permission("A2C Lead", "work", user=caller)
+		):
 			frappe.throw(_("Only a helpdesk can assign leads."), frappe.PermissionError)
 
 	def after_insert(self):

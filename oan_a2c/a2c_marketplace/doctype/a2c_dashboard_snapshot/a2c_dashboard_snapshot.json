@@ -14,6 +14,9 @@
   "woreda",
   "region_key",
   "woreda_key",
+  "region_code",
+  "zone_code",
+  "woreda_code",
   "col_dims",
   "outcome",
   "product",
@@ -79,6 +82,22 @@
    "fieldname": "woreda_key",
    "fieldtype": "Data",
    "label": "Woreda Key"
+  },
+  {
+   "description": "Master Data codes of the place; what the dashboards match on.",
+   "fieldname": "region_code",
+   "fieldtype": "Data",
+   "label": "Region Code"
+  },
+  {
+   "fieldname": "zone_code",
+   "fieldtype": "Data",
+   "label": "Zone Code"
+  },
+  {
+   "fieldname": "woreda_code",
+   "fieldtype": "Data",
+   "label": "Woreda Code"
   },
   {
    "fieldname": "col_dims",
@@ -154,7 +173,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-01 00:00:00.000000",
+ "modified": "2026-12-26 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "A2C Marketplace",
  "name": "A2C Dashboard Snapshot",

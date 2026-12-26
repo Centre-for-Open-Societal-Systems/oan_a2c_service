@@ -11,7 +11,7 @@ from typing import Literal
 
 import frappe
 from frappe import _
-from frappe.utils import sanitize_html, strip_html
+from frappe.utils import get_time, getdate, sanitize_html, strip_html
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import (
 	RequiredPhone,
@@ -27,7 +27,7 @@ from oan_auth_service.api.utils import (
 from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace import registry_agents
-from oan_a2c.a2c_marketplace.administrative_area import LOCATION_LEVELS, location_names
+from oan_a2c.a2c_marketplace.administrative_area import LOCATION_LEVELS, get_ancestors, location_names
 from oan_a2c.a2c_marketplace.farmer_identity import (
 	find_profiles_by_fayda_id,
 	get_or_create_profile_for_fayda_id,
@@ -553,7 +553,8 @@ def create_lead(**kwargs):
 	# A lead an agent creates is theirs: assigned to the creator so it shows up as "my
 	# lead" and they can take its consent. It stays Active until verification, which then
 	# moves it to the assigned status. A helpdesk's stays unassigned, for it to hand out.
-	if not can_manage_all_leads():
+	# Only someone who works leads can hold one.
+	if not can_manage_all_leads() and frappe.has_permission("A2C Lead", "work"):
 		lead.assigned_to = frappe.session.user
 		lead.assigned_date = frappe.utils.nowdate()
 	lead.insert(ignore_permissions=False)
@@ -1041,6 +1042,7 @@ def get_assignable_agents(**kwargs):
 		source,
 		bank=get_user_bank(frappe.session.user),
 		woreda=woreda,
+		woreda_code=_lead_woreda_code(lead_id),
 		kebele=kebele,
 		search=kwargs.get("search_query") or "",
 		start=start_idx,
@@ -1066,6 +1068,16 @@ def _lead_place(lead_id: str) -> tuple[str | None, str | None]:
 		return None, None
 	woreda, kebele = frappe.db.get_value("A2C Farmer Profile", profile, ["woreda", "kebele"]) or (None, None)
 	return woreda, kebele
+
+
+def _lead_woreda_code(lead_id: str) -> str | None:
+	"""The code of the woreda of the lead's farmer, when their place is linked to the area tree."""
+	profile = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
+	area = profile and frappe.db.get_value("A2C Farmer Profile", profile, "administrative_area")
+	if not area:
+		return None
+	crumbs = get_ancestors(area)["breadcrumbs"]
+	return next((c["code"] for c in crumbs if c["level_name"] == "Woreda"), None)
 
 
 @route(
@@ -1172,6 +1184,7 @@ def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
 		kind,
 		bank=get_user_bank(frappe.session.user),
 		woreda=woreda,
+		woreda_code=_lead_woreda_code(lead_id),
 		kebele=kebele,
 		search=agent_id if kind == registry_agents.DA else email,
 		page_length=20,
@@ -1209,7 +1222,8 @@ def apply_pending_assignments(user: str) -> bool:
 	Returns whether any lead was handed over.
 	"""
 	row = frappe.db.get_value("User", user, ["username", "email", "oan_login_email"], as_dict=True)
-	if not row:
+	# Assigned with ignore_permissions below, so the assignee is checked here.
+	if not row or not frappe.has_permission("A2C Lead", "work", user=user):
 		return False
 	emails = {e.strip().lower() for e in (row.email, row.oan_login_email) if e}
 	held = []
@@ -1337,12 +1351,12 @@ def _loan_audit_details(apps: list[dict], events: list[dict]) -> dict[str, dict]
 	"""Per audit event: the application's loan fields, and what a bank update changed in them.
 
 	A bank update saves them on its event; any other event shows the application as it is now.
-	Empty fields are left out. `apps` must already be permission-checked.
+	Empty fields are left out. `apps` must already be scoped to what the caller may see.
 	"""
 	app_by_name = {a["name"]: a for a in apps}
 	snapshots = {
 		row["name"]: frappe.parse_json(row["loan_snapshot"])
-		for row in frappe.get_all(  # bank-scope-exempt: the events of applications the caller reads
+		for row in frappe.get_all(  # bank-scope-exempt: the events of applications the caller sees
 			"A2C Loan Application Audit Event",
 			filters={"name": ["in", [e["name"] for e in events]], "loan_snapshot": ["is", "set"]},
 			fields=["name", "loan_snapshot"],
@@ -1360,6 +1374,12 @@ def _loan_audit_details(apps: list[dict], events: list[dict]) -> dict[str, dict]
 		if not values:
 			continue
 		previous = {k: v for k, v in (snapshot.get("previous") or {}).items() if k in values}
+		# Only a bank update saves a snapshot, and it stores the bank's amount as
+		# requested_amount. Name it for what it is.
+		if event["name"] in snapshots and "requested_amount" in values:
+			values["reported_amount"] = values["requested_amount"]
+			if "requested_amount" in previous:
+				previous["reported_amount"] = previous["requested_amount"]
 		for group in (values, previous):
 			if group.get("loan_reason"):
 				group["loan_reason"] = _EMAIL.sub("", group["loan_reason"]).strip()
@@ -1402,12 +1422,18 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	"""Return loan application audit events for all loan applications linked to a lead.
 
 	The caller has been checked against the lead. A helpdesk reads that history but not the
-	applications, so only what labels an event is looked up for it.
+	applications. A bank's user with `view_loan_terms` on A2C Lead (the Bank Helpdesk) also
+	gets each event's loan terms, for its own bank only; for any other such caller only what
+	labels an event is looked up.
 	"""
 	fields = ["name", "external_id", "bank", "status", "stage_label"]
 	can_read_applications = frappe.has_permission("A2C Loan Application", "read")
-	if can_read_applications:
+	# Read-only summary; this grants no permission on the application or on loan_snapshot.
+	may_view_terms = frappe.has_permission("A2C Lead", "view_loan_terms")
+	sees_loan_terms = can_read_applications or bool(may_view_terms and get_user_bank(frappe.session.user))
+	if sees_loan_terms:
 		fields += [*LOAN_SNAPSHOT_FIELDS, "loan_amount"]
+	if can_read_applications:
 		apps = frappe.get_list("A2C Loan Application", filters={"lead_id": lead_id}, fields=fields)
 	else:
 		apps = frappe.get_all(  # bank-scope-exempt: bank_filters applies the caller's bank
@@ -1449,7 +1475,7 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 		):
 			bank_map[b["name"]] = b
 
-	loan_details = _loan_audit_details(apps, events) if can_read_applications else {}
+	loan_details = _loan_audit_details(apps, events) if sees_loan_terms else {}
 	actors = _loan_audit_actors([e.get("owner") for e in events])
 	for event in events:
 		app_row = app_by_name.get(event.get("loan_application"), {})
@@ -1582,6 +1608,32 @@ class RescheduleVisitSchema(BaseModel):
 		]
 		| None
 	) = None
+	# The visit's place and notes; left as they are when not sent. A2C only: DA Services keeps its own.
+	administrative_area: str | None = Field(None, min_length=1, max_length=140)
+	meeting_location: str | None = Field(None, max_length=255)
+	notes: str | None = Field(None, max_length=2000)
+
+
+# DA Services requires both on every visit; A2C asks the user for neither.
+DA_VISIT_TYPE = "Services"
+DA_VISIT_DURATION_MIN = 60
+
+
+def _da_visit_time(schedule) -> dict:
+	"""The schedule's date and time as DA Services reads them; the time may arrive as `10:00 AM`."""
+	return {
+		"scheduled_date": getdate(schedule.visit_date).isoformat(),
+		"scheduled_time": get_time(schedule.visit_time).strftime("%H:%M:%S"),
+	}
+
+
+def _da_visit_geo(area: str) -> dict:
+	"""`region_code` to `kebele_code` from the path down to `area`; both sites use the same codes."""
+	return {
+		f"{LOCATION_LEVELS[crumb['level_name']]}_code": crumb["code"]
+		for crumb in get_ancestors(area)["breadcrumbs"]
+		if crumb["level_name"] in LOCATION_LEVELS
+	}
 
 
 def _plan_da_visit(schedule) -> str | None:
@@ -1619,7 +1671,10 @@ def _plan_da_visit(schedule) -> str | None:
 			"farmer_id": farmer.farmer_id,
 			"farmer_name": " ".join(part for part in (farmer.first_name, farmer.last_name) if part)
 			or farmer.farmer_id,
-			"scheduled_at": f"{schedule.visit_date} {schedule.visit_time}",
+			"visit_type": DA_VISIT_TYPE,
+			"duration_min": DA_VISIT_DURATION_MIN,
+			**_da_visit_time(schedule),
+			**_da_visit_geo(schedule.administrative_area),
 			"purpose": (schedule.meeting_location or "")[:140] or None,
 			# A2C sends the farmer's SMS itself (oan_messaging/notify.py).
 			"notify_farmer_sms": False,
@@ -1839,7 +1894,10 @@ def update_visit_schedule_status(**kwargs):
 @handle_api_errors
 @api_doc(summary="Move a visit to a new time", tags=["CRM - Leads & Field Ops"])
 def reschedule_visit(**kwargs):
-	"""Move a Scheduled visit to a new date and time. The schedule id stays the same."""
+	"""Move a Scheduled visit to a new date and time. The schedule id stays the same.
+
+	`administrative_area`, `meeting_location` and `notes` may be changed along with it.
+	"""
 	schedule_id = kwargs.get("schedule_id")
 
 	lead = frappe.db.get_value("A2C Visit Schedule", schedule_id, "lead")
@@ -1855,6 +1913,10 @@ def reschedule_visit(**kwargs):
 
 	schedule.visit_date = kwargs.get("visit_date")
 	schedule.visit_time = kwargs.get("visit_time")
+	for field in ("administrative_area", "meeting_location", "notes"):
+		value = kwargs.get(field)
+		if value is not None:
+			schedule.set(field, sanitize_html(value) if field == "notes" else value)
 	schedule.save()
 
 	if schedule.da_visit_id and da_services_client.enabled():
@@ -1862,7 +1924,7 @@ def reschedule_visit(**kwargs):
 			"da_visit_id",
 			da_services_client.reschedule(
 				schedule.da_visit_id,
-				scheduled_at=f"{schedule.visit_date} {schedule.visit_time}",
+				**_da_visit_time(schedule),
 				reason=kwargs.get("reason"),
 			),
 		)
