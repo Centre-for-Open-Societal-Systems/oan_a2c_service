@@ -17,6 +17,7 @@ global:
 iamServices:
 - key: agent
   label: Agent
+  user_type: field
   enabled: 1
   sort_order: 20
   base_url: "https://staff-iam-oan.{{ .Values.global.baseDomain }}"
@@ -27,6 +28,7 @@ iamServices:
 # eSignet and its IAM portal do not run on ATI: the option is written disabled, so the login page does not offer it.
 - key: beneficiary
   label: National ID (eSignet)
+  user_type: farmer
   enabled: 0
   sort_order: 30
   base_url: "https://bene-iam-oan.{{ .Values.global.baseDomain }}"
