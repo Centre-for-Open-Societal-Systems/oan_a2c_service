@@ -337,7 +337,10 @@ def _farmer_profiles(farmer_id: str, reported_lead: str | None) -> list[str]:
 		frappe.log_error(title="Loan status: farmer registry lookup failed", defer_insert=True)
 		return known
 
-	matches = find_profiles_by_fayda_id(record["fayda_id"])
+	# Profiles known by the Fayda ID, and those that consented on the Farmer ID.
+	matches = dict.fromkeys(
+		find_profiles_by_fayda_id(record["fayda_id"]) + find_profiles_by_fayda_id(farmer_id)
+	)
 	for profile in matches:
 		# An empty id, or the registry's internal record id; another FR- id is left alone.
 		if not str(frappe.db.get_value("A2C Farmer Profile", profile, "farmer_id") or "").startswith("FR-"):

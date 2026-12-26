@@ -17,12 +17,14 @@ class A2COpenG2PSettings(Document):
 		for df in self.meta.get("fields", {"fieldtype": "Data", "options": "URL"}):
 			self.set(df.fieldname, (self.get(df.fieldname) or "").rstrip("/"))
 
-		pattern = (self.get("national_id_pattern") or "").strip()
-		if pattern:
-			try:
-				re.compile(pattern)
-			except re.error as err:
-				frappe.throw(_("Invalid National ID Pattern: {0}").format(str(err)))
+		for fieldname in ("national_id_pattern", "farmer_id_pattern"):
+			pattern = (self.get(fieldname) or "").strip()
+			if pattern:
+				try:
+					re.compile(pattern)
+				except re.error as err:
+					label = self.meta.get_label(fieldname)
+					frappe.throw(_("Invalid {0}: {1}").format(_(label), str(err)))
 
 	def on_update(self):
 		# Only a change to what the sync reads queues one. A deploy saves these settings twice

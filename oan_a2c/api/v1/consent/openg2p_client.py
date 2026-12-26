@@ -33,7 +33,7 @@ from frappe.utils import now_datetime
 from oan_auth_service.api.utils import to_tz_aware_iso
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
-from oan_a2c.a2c_marketplace.farmer_identity import uses_farmer_id
+from oan_a2c.a2c_marketplace.farmer_identity import is_farmer_id, subject_id_type_for
 
 SETTINGS_DOCTYPE = "A2C OpenG2P Settings"
 TOKEN_CACHE_KEY = "openg2p_partner_token"
@@ -144,10 +144,10 @@ def _mask_phone(value) -> str | None:
 def _fayda_digits(value) -> str:
 	"""A Fayda ID with any "FAN-" prefix and spacing removed, so IDs compare by their digits.
 
-	When consents are raised on the Farmer ID, the value is only trimmed.
+	A Farmer ID is only trimmed.
 	"""
 	text = str(value or "").strip()
-	if uses_farmer_id():
+	if is_farmer_id(text):
 		return text
 	return "".join(ch for ch in str(value or "") if ch.isdigit())
 
@@ -487,17 +487,13 @@ class OpenG2PClient:
 		if not match:
 			return None
 		return {
-			# The ID consents are raised on, which profiles hold as `fayda_id`.
-			"fayda_id": farmer_id
-			if uses_farmer_id()
-			else _fayda_digits(match.get("foundational_id")) or None,
+			"fayda_id": _fayda_digits(match.get("foundational_id")) or None,
 			"first_name": _display_value(match, "first_name"),
 			"last_name": _display_value(match, "last_name"),
 		}
 
 	def lookup_beneficiary(self, national_id) -> dict:
-		"""Find the farmer's registry record by the ID consents are raised on: the national
-		(Fayda) ID, or the Farmer ID when the subject ID type is FARMER_ID."""
+		"""Find the farmer's registry record by their national (Fayda) ID or Farmer ID."""
 		if not (self.settings.agent_api_url and self.settings.get("farmer_register_id")):
 			frappe.throw(_("OpenG2P integration is not configured. Please contact the administrator."))
 
@@ -546,12 +542,10 @@ class OpenG2PClient:
 
 		# A search is a text match, so only a hit whose ID is exactly this one counts.
 		hits = (body.get("response_body") or {}).get("response_payload") or []
-		id_field = "functional_record_id" if uses_farmer_id() else "foundational_id"
+		id_field = "functional_record_id" if is_farmer_id(wanted) else "foundational_id"
 		match = next((h for h in hits if _fayda_digits(h.get(id_field)) == wanted), None)
 		if not match:
-			frappe.throw(
-				_("Farmer with Fayda ID '{0}' not found.").format(national_id), frappe.DoesNotExistError
-			)
+			frappe.throw(_("Farmer with ID '{0}' not found.").format(national_id), frappe.DoesNotExistError)
 		payload = {
 			"internal_record_id": match.get("internal_record_id"),
 			"register_id": self.settings.get("farmer_register_id"),
@@ -669,7 +663,7 @@ class OpenG2PClient:
 		body = {
 			"method": "otp",
 			"subject_id": {
-				"type": self.settings.subject_id_type or "FAYDA_FAN",
+				"type": subject_id_type_for(national_id),
 				"value": _fayda_digits(national_id),
 			},
 			"purpose": {"code": purpose},
@@ -754,7 +748,7 @@ class OpenG2PClient:
 		}
 		message = {
 			"subject": {
-				"type": self.settings.subject_id_type or "FAYDA_FAN",
+				"type": subject_id_type_for(national_id),
 				"value": _fayda_digits(national_id),
 			},
 			"parameters": {},

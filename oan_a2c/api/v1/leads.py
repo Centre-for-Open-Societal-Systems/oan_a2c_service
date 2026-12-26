@@ -41,7 +41,7 @@ from oan_a2c.a2c_marketplace.lead_status import (
 	lead_statuses,
 	terminal_lead_statuses,
 )
-from oan_a2c.a2c_marketplace.lead_workflow import log_lead_status_change
+from oan_a2c.a2c_marketplace.lead_workflow import log_lead_status_change, set_lead_status
 from oan_a2c.a2c_marketplace.loan_workflow import LOAN_SNAPSHOT_FIELDS
 from oan_a2c.a2c_marketplace.permissions import (
 	assert_can_work_lead,
@@ -858,7 +858,7 @@ def update_lead_status(**kwargs):
 	follows the lead's assignment, its consent or its loan application.
 	Enforces:
 	  - JWT authentication.
-	  - 'write' on A2C Lead, which only the helpdesks and platform admins hold.
+	  - 'reject' on A2C Lead, for a lead the caller can see (an agent: an assigned lead).
 	  - The A2C Lead Workflow: a rejected lead, or one on a loan application, cannot be rejected.
 	  - Inserts the reason as part of the status timeline event.
 	"""
@@ -869,7 +869,7 @@ def update_lead_status(**kwargs):
 		reason = sanitize_html(reason)
 
 	# Enforce permissions before the existence check to prevent pre-auth resource enumeration
-	frappe.has_permission("A2C Lead", "write", doc=lead_id, throw=True)
+	frappe.has_permission("A2C Lead", "reject", doc=lead_id, throw=True)
 
 	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
 	if not lead_status:
@@ -880,10 +880,9 @@ def update_lead_status(**kwargs):
 			frappe.ValidationError,
 		)
 
-	# The workflow gates this: only a lead not yet on a loan can be rejected, and only by a
-	# helpdesk or platform admin. A move it has no transition for is refused.
-	apply_status_transition(frappe.get_doc("A2C Lead", lead_id), REJECTED)
-	log_lead_status_change(lead_id, REJECTED, reason)
+	# The permission above decides who; the workflow decides from which states, so a lead
+	# on a loan application has no transition and is refused.
+	set_lead_status(lead_id, REJECTED, reason)
 
 	return success_response(
 		data={"lead_id": lead_id, "new_status": REJECTED}, message="Lead status updated successfully."

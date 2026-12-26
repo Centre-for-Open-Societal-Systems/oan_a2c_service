@@ -38,24 +38,32 @@ def get_registry_data(consent_request):
 
 
 def get_profile_data_consent(profile):
-	"""The farmer's newest consent request that delivered data, matched by Fayda ID; None if none.
+	"""The farmer's newest consent request that delivered data, matched by Fayda ID or
+	Farmer ID; None if none.
 
 	A profile keeps no pointer to it: a later consent still pending leaves the earlier
 	one's data as the profile's until the new one delivers.
 	"""
-	from oan_a2c.a2c_marketplace.farmer_identity import is_same_fayda_id, normalize_fayda_id
+	from oan_a2c.a2c_marketplace.farmer_identity import is_farmer_id, is_profile_id, normalize_fayda_id
 
-	fayda_id = frappe.db.get_value("A2C Farmer Profile", profile, "fayda_id") if profile else None
-	needle = normalize_fayda_id(fayda_id)
-	if not needle:
+	ids = frappe.db.get_value("A2C Farmer Profile", profile, ["fayda_id", "farmer_id"]) if profile else None
+	if not ids:
+		return None
+	fayda_id, farmer_id = ids
+	needles = [normalize_fayda_id(fayda_id)]
+	if is_farmer_id(farmer_id):
+		needles.append(normalize_fayda_id(farmer_id))
+	needles = [needle for needle in needles if needle]
+	if not needles:
 		return None
 	for row in frappe.get_all(
 		"A2C Consent Request",
-		filters={**CONSENT_WITH_DATA, "farmer_fayda_id": ("like", f"%{needle}%")},
+		filters=CONSENT_WITH_DATA,
+		or_filters=[["farmer_fayda_id", "like", f"%{needle}%"] for needle in needles],
 		fields=["name", "farmer_fayda_id"],
 		order_by="data_fetched_at desc",
 	):
-		if is_same_fayda_id(row.farmer_fayda_id, needle):
+		if is_profile_id(row.farmer_fayda_id, fayda_id, farmer_id):
 			return row.name
 	return None
 

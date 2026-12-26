@@ -8,7 +8,7 @@ Nobody types a lead's status except a helpdesk rejecting it. The system moves it
          -> Loan <state> (the state of its loan application, as the loan moves; one per
             A2C Loan Application Workflow state after the draft, so a state added there
             appears here too)
-  any state before a loan -> Rejected (a helpdesk)
+  any state before a loan -> Rejected (whoever holds `reject`)
 
 The funnel states are constants; the loan states are read from the loan workflow, so they
 are functions.

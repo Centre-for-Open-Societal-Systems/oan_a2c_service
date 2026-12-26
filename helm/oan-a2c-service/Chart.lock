@@ -1,6 +1,6 @@
 dependencies:
 - name: frappe-service
   repository: ""
-  version: 8.0.91-oan.4
-digest: sha256:508f5a6d8bf184783dfee16f4857971ddfe6987294af25e811ef930a2f1bb83d
-generated: "2026-11-24T15:31:50.784229+05:30"
+  version: 8.0.91-oan.8
+digest: sha256:ce217570c35d19a15ad12dfb83445dfc8de07d0a4b3403c46f57485b3bad73d4
+generated: "2026-12-26T18:11:10.879709+05:30"

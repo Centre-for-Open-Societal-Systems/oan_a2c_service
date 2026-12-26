@@ -22,7 +22,8 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	assert_own_fayda_id,
 	bind_fayda_id,
 	get_own_fayda_id,
-	is_same_fayda_id,
+	is_own_id,
+	is_profile_id,
 	refuse_not_own_fayda_id,
 )
 from oan_a2c.a2c_marketplace.lead_status import terminal_lead_statuses
@@ -238,7 +239,7 @@ def _lookup_own_record(fayda_id) -> dict:
 	someone else exists. The first ID the registry finds becomes the farmer's own.
 	"""
 	own = get_own_fayda_id()
-	if own and not is_same_fayda_id(own, fayda_id):
+	if own and not is_own_id(fayda_id):
 		refuse_not_own_fayda_id()
 
 	try:
@@ -482,12 +483,14 @@ def request_otp(**kwargs):
 		frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 		assert_can_work_lead()
 		linked_profile = frappe.db.get_value("A2C Lead", lead_id, "farmer_profile")
-		linked_fayda = (
-			frappe.db.get_value("A2C Farmer Profile", linked_profile, "fayda_id") if linked_profile else None
+		linked_fayda, linked_farmer = (
+			frappe.db.get_value("A2C Farmer Profile", linked_profile, ["fayda_id", "farmer_id"])
+			if linked_profile
+			else (None, None)
 		)
-		if linked_fayda and not is_same_fayda_id(fayda_id, linked_fayda):
+		if linked_fayda and not is_profile_id(fayda_id, linked_fayda, linked_farmer):
 			frappe.throw(
-				_("The Fayda ID does not match the farmer linked to this lead."),
+				_("The ID does not match the farmer linked to this lead."),
 				frappe.ValidationError,
 			)
 	elif not _acts_for_self():

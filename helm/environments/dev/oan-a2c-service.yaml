@@ -20,10 +20,10 @@ openg2pSettings:
   # the composite.
   farmer_data_source: "Aggregation Layer (legacy)"
   composite_url: "https://aggregation.{{ .Values.global.baseDomain }}"
-  # Field visits of DA-held leads are mirrored to DA Services. The desk host serves /api/v1/da-services;
-  # the gateway host serves /v1/da-services, which the client does not call. To turn mirroring off, clear
-  # DA Services URL on `A2C OpenG2P Settings` in the desk too: an empty value here keeps what the DB has.
-  da_services_url: "https://da-services-desk.{{ .Values.global.baseDomain }}"
+  # Field visits of DA-held leads are mirrored to DA Services, through its gateway host. To turn mirroring
+  # off, clear DA Services URL on `A2C OpenG2P Settings` in the desk too: an empty value here keeps what the
+  # DB has.
+  da_services_url: "https://da-services.{{ .Values.global.baseDomain }}"
 
 # Dev sends SMS to the fake 8028 gateway that OAN Campaigns runs, never to the real one.
 messagingSettings:
@@ -55,11 +55,10 @@ frappe:
   siteConfig:
     values:
       host_name: https://a2c-service.development.oanstaging.com
-    # Demo data. Built and pushed alongside the service image from ci/seed.
+    # Seed data. Built and pushed alongside the service image from ci/seed.
     seed:
       enabled: true
-      # Needs frappe-service 8.0.91-oan.6 or later; earlier charts ignore it and load every pack.
-      packs: master,demo
+      packs: master
       image:
         repository: 379220350808.dkr.ecr.ap-south-1.amazonaws.com/eoan/oan-a2c-service/a2c-seed
         tag: demo-20261108

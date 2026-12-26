@@ -13,7 +13,7 @@ from oan_auth_service.api.utils import (
 )
 from pydantic import BaseModel, Field, ValidationError
 
-from oan_a2c.a2c_marketplace.farmer_identity import is_filled_profile
+from oan_a2c.a2c_marketplace.farmer_identity import is_farmer_id, is_filled_profile
 from oan_a2c.a2c_marketplace.lead_workflow import notify_lead_event
 from oan_a2c.api.v1.consent.bene360 import extract_farmer_id, extract_profile_fields
 
@@ -227,6 +227,21 @@ def process_consent_data(data, consent_doc_name, consent_request_id):
 			farmer_profile = frappe.get_doc("A2C Farmer Profile", existing_profile_name)
 		else:
 			farmer_profile = frappe.new_doc("A2C Farmer Profile")
+
+		# The consent may be on either ID. A Farmer ID goes to `farmer_id` and never
+		# replaces a Fayda ID; a record's Fayda ID may replace it in `fayda_id`.
+		if is_farmer_id(consent_doc.farmer_fayda_id):
+			updates["farmer_id"] = consent_doc.farmer_fayda_id
+		if (
+			farmer_profile.fayda_id
+			and is_farmer_id(updates.get("fayda_id"))
+			and not is_farmer_id(farmer_profile.fayda_id)
+		):
+			del updates["fayda_id"]
+		# A status-only redelivery carries the registry record id, not the Farmer ID.
+		if is_farmer_id(farmer_profile.farmer_id) and not is_farmer_id(updates.get("farmer_id")):
+			del updates["farmer_id"]
+		farmer_profile.flags.from_registry = True
 
 		for k, v in updates.items():
 			if v is not None and v != "":
