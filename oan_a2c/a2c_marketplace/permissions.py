@@ -88,8 +88,8 @@ def can_manage_all_leads(user=None) -> bool:
 
 
 def lead_worker_roles() -> list[str]:
-	"""Roles that work leads without managing them: read A2C Lead but may not write it."""
-	return [role for role in role_grants() if works_leads_only([role])]
+	"""Roles that work leads without managing them: `work` on A2C Lead but not `write`."""
+	return [role for role, g in role_grants().items() if "A2C Lead:work" in g and works_leads_only([role])]
 
 
 def assigned_status_for(user) -> str:
@@ -111,11 +111,14 @@ def visible_lead_statuses(user=None) -> tuple[str, ...]:
 def check_lead_assignee(caller, assignee) -> None:
 	"""Raise unless `caller` may hand a lead to `assignee`.
 
-	An assignee works leads (reads them without writing them). One bound to a bank must
-	share the caller's bank, so a Bank Helpdesk reaches its own bank's agents and every
-	Development Agent, and the ATI Helpdesk (no bank) reaches Development Agents only.
-	Platform admins may assign to anyone.
+	An assignee holds `work` on A2C Lead, whoever assigns. An agent also reads leads
+	without writing them, and one bound to a bank must share the caller's bank, so a Bank
+	Helpdesk reaches its own bank's agents and every Development Agent, and the ATI
+	Helpdesk (no bank) reaches Development Agents only. Platform admins are held to the
+	`work` rule alone.
 	"""
+	if not frappe.has_permission("A2C Lead", "work", user=assignee):
+		frappe.throw(_("Leads can only be assigned to agents who work leads."), frappe.PermissionError)
 	if is_platform_admin(caller):
 		return
 	if not works_leads_only(frappe.get_roles(assignee)):

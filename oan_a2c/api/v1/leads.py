@@ -553,7 +553,8 @@ def create_lead(**kwargs):
 	# A lead an agent creates is theirs: assigned to the creator so it shows up as "my
 	# lead" and they can take its consent. It stays Active until verification, which then
 	# moves it to the assigned status. A helpdesk's stays unassigned, for it to hand out.
-	if not can_manage_all_leads():
+	# Only someone who works leads can hold one.
+	if not can_manage_all_leads() and frappe.has_permission("A2C Lead", "work"):
 		lead.assigned_to = frappe.session.user
 		lead.assigned_date = frappe.utils.nowdate()
 	lead.insert(ignore_permissions=False)
@@ -1221,7 +1222,8 @@ def apply_pending_assignments(user: str) -> bool:
 	Returns whether any lead was handed over.
 	"""
 	row = frappe.db.get_value("User", user, ["username", "email", "oan_login_email"], as_dict=True)
-	if not row:
+	# Assigned with ignore_permissions below, so the assignee is checked here.
+	if not row or not frappe.has_permission("A2C Lead", "work", user=user):
 		return False
 	emails = {e.strip().lower() for e in (row.email, row.oan_login_email) if e}
 	held = []
@@ -1372,6 +1374,12 @@ def _loan_audit_details(apps: list[dict], events: list[dict]) -> dict[str, dict]
 		if not values:
 			continue
 		previous = {k: v for k, v in (snapshot.get("previous") or {}).items() if k in values}
+		# Only a bank update saves a snapshot, and it stores the bank's amount as
+		# requested_amount. Name it for what it is.
+		if event["name"] in snapshots and "requested_amount" in values:
+			values["reported_amount"] = values["requested_amount"]
+			if "requested_amount" in previous:
+				previous["reported_amount"] = previous["requested_amount"]
 		for group in (values, previous):
 			if group.get("loan_reason"):
 				group["loan_reason"] = _EMAIL.sub("", group["loan_reason"]).strip()
