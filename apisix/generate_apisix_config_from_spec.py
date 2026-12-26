@@ -125,14 +125,16 @@ TIERS = {
 MIRRORED_TIERS = {
 	("POST", "/v1/auth/register"): "public-auth",
 	("POST", "/v1/auth/login"): "public-auth",
-	("POST", "/v1/auth/refresh"): "public-auth",
-	("POST", "/v1/auth/logout"): "public-auth",
 	("POST", "/v1/auth/password/forgot"): "public-auth",
 	("POST", "/v1/auth/password/reset"): "public-auth",
 	("POST", "/v1/auth/password/initial"): "public-auth",
 	# Tiers of oan_auth_service (gw.AUTH_TIERS), as the other OAN apps throttle them.
 	("GET", "/v1/auth/iam/providers"): "auth-public-read",
 	("POST", "/v1/auth/iam/login"): "auth-credentials",
+	# Not credential guessing, and every UI user shares the UI server's address: at the
+	# `public-auth` rate, sign-out was refused and the SSO session lived on (A2C-642).
+	("POST", "/v1/auth/refresh"): "auth-session",
+	("POST", "/v1/auth/logout"): "auth-session",
 	("GET", "/v1/auth/me"): "authenticated-core",
 	("GET", "/v1/notifications"): "authenticated-core",
 	("PATCH", "/v1/notifications"): "authenticated-core",
