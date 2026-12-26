@@ -29,6 +29,7 @@ from frappe.query_builder.functions import Coalesce, Count, Sum
 from frappe.utils import getdate, now_datetime
 from pypika.functions import NullIf, Trim
 
+from oan_a2c.a2c_marketplace.administrative_area import CODE_FIELDS, location_codes
 from oan_a2c.a2c_marketplace.farmer_identity import FILLED_PROFILE_FILTER
 from oan_a2c.a2c_marketplace.loan_workflow import (
 	draft_state,
@@ -85,6 +86,7 @@ FIELDS = (
 	"woreda",
 	"region_key",
 	"woreda_key",
+	*CODE_FIELDS,
 	"outcome",
 	"product",
 	"month",
@@ -164,7 +166,7 @@ def ensure_built():
 def _row(family, **values):
 	row = dict.fromkeys(FIELDS)
 	row.update(family=family, **values)
-	for text in ("bank", "first_bank", "region", "woreda", "region_key", "woreda_key"):
+	for text in ("bank", "first_bank", "region", "woreda", "region_key", "woreda_key", *CODE_FIELDS):
 		row[text] = row[text] or ""
 	for number in ("total", "records"):
 		row[number] = int(row[number] or 0)
@@ -173,10 +175,22 @@ def _row(family, **values):
 	return row
 
 
-def _place(region, woreda) -> dict:
+def _place(region, woreda, area=None) -> dict:
 	region = " ".join(str(region or "").split())
 	woreda = " ".join(str(woreda or "").split())
-	return {"region": region, "woreda": woreda, "region_key": norm(region), "woreda_key": norm(woreda)}
+	codes = frappe.local_cache("a2c_area_codes", area or "", lambda: location_codes(area))
+	return {
+		"region": region,
+		"woreda": woreda,
+		"region_key": norm(region),
+		"woreda_key": norm(woreda),
+		**codes,
+	}
+
+
+def _place_key(place: dict) -> tuple:
+	"""What tells two places apart: woreda names repeat, so the codes count too."""
+	return tuple(place[f] for f in ("region_key", "woreda_key", *CODE_FIELDS))
 
 
 def _insert(today, now, rows):
@@ -247,6 +261,7 @@ def _application_rows() -> list[dict]:
 			LoanApplication.status.as_("status"),
 			region.as_("region"),
 			woreda.as_("woreda"),
+			FarmerProfile.administrative_area.as_("area"),
 			product.as_("product"),
 			month.as_("month"),
 			Count("*").as_("applications"),
@@ -258,6 +273,7 @@ def _application_rows() -> list[dict]:
 			LoanApplication.status,
 			region,
 			woreda,
+			FarmerProfile.administrative_area,
 			product,
 			month,
 		)
@@ -267,7 +283,8 @@ def _application_rows() -> list[dict]:
 	merged: dict[tuple, dict] = {}
 	for row in rows:
 		outcome = _outcome(row)
-		key = (row.bank or "", outcome, row.region or "", row.woreda or "", row.product or "", str(row.month))
+		place = _place(row.region, row.woreda, row.area)
+		key = (row.bank or "", outcome, *_place_key(place), row.product or "", str(row.month))
 		target = merged.setdefault(
 			key,
 			_row(
@@ -276,7 +293,7 @@ def _application_rows() -> list[dict]:
 				outcome=outcome,
 				product=row.product or "",
 				month=row.month,
-				**_place(row.region, row.woreda),
+				**place,
 			),
 		)
 		target["total"] += int(row.applications)
@@ -291,17 +308,17 @@ def _farmer_rows() -> list[dict]:
 	# Only profiles consent has filled: the empty one a farmer's first Fayda lookup
 	# creates (A2C-563) is not an enrolled farmer.
 	places = {
-		p.name: _place(p.region, p.woreda)
+		p.name: _place(p.region, p.woreda, p.administrative_area)
 		for p in frappe.get_all(
 			"A2C Farmer Profile",
 			filters=FILLED_PROFILE_FILTER,
-			fields=["name", "region", "woreda"],
+			fields=["name", "region", "woreda", "administrative_area"],
 			ignore_permissions=True,
 		)
 	}
 	counts: dict[tuple, int] = defaultdict(int)
 	for place in places.values():
-		counts[("", place["region_key"], place["woreda_key"])] += 1
+		counts[("", _place_key(place))] += 1
 	applied = (
 		frappe.qb.from_(LoanApplication)
 		.select(LoanApplication.bank, LoanApplication.farmer_profile)
@@ -313,13 +330,13 @@ def _farmer_rows() -> list[dict]:
 	for a in applied:
 		place = places.get(a.farmer_profile)
 		if place and a.bank:
-			counts[(a.bank, place["region_key"], place["woreda_key"])] += 1
+			counts[(a.bank, _place_key(place))] += 1
 
 	# A key is a place's normalised name; show the first spelling seen for it.
 	shown = {}
 	for place in places.values():
-		shown.setdefault((place["region_key"], place["woreda_key"]), place)
-	return [_row("farmer", bank=bank, total=n, **shown[(rk, wk)]) for (bank, rk, wk), n in counts.items()]
+		shown.setdefault(_place_key(place), place)
+	return [_row("farmer", bank=bank, total=n, **shown[key]) for (bank, key), n in counts.items()]
 
 
 def _consent_facts() -> list[dict]:
@@ -340,11 +357,11 @@ def _consent_facts() -> list[dict]:
 		for p in frappe.get_all(
 			"A2C Farmer Profile",
 			filters={"consent_id": ["in", chunk]},
-			fields=["consent_id", "region", "woreda"],
+			fields=["consent_id", "region", "woreda", "administrative_area"],
 			order_by="creation asc",
 			ignore_permissions=True,
 		):
-			places.setdefault(p.consent_id, (p.region, p.woreda))
+			places.setdefault(p.consent_id, (p.region, p.woreda, p.administrative_area))
 		for d in frappe.get_all(
 			"A2C Consent Data",
 			filters={"parent": ["in", chunk], "parenttype": "A2C Consent Request"},
@@ -376,12 +393,12 @@ def _consent_rows(consents: list[dict]) -> list[dict]:
 	for c in consents:
 		outcome = CONSENT_OUTCOME.get(c.status, PENDING)
 		for bank in ("", *c["banks"]):
-			key = (bank, outcome, c["place"]["region_key"], c["place"]["woreda_key"])
+			key = (bank, outcome, _place_key(c["place"]))
 			counts[key] += 1
 			places.setdefault(key, c["place"])
 	return [
-		_row("consent", bank=bank, outcome=outcome, total=n, **places[(bank, outcome, rk, wk)])
-		for (bank, outcome, rk, wk), n in counts.items()
+		_row("consent", bank=bank, outcome=outcome, total=n, **places[(bank, outcome, place)])
+		for (bank, outcome, place), n in counts.items()
 	]
 
 
@@ -403,7 +420,7 @@ def _share_rows(consents: list[dict]) -> list[dict]:
 		seen = getdate(c.modified)
 		place = c["place"]
 		for bank in ("", *c["banks"]):
-			key = (bank, outcome, first_bank, place["region_key"], place["woreda_key"])
+			key = (bank, outcome, first_bank, _place_key(place))
 			s = shares.setdefault(
 				key, _row("share", bank=bank, outcome=outcome, first_bank=first_bank, **place)
 			)
@@ -447,6 +464,7 @@ def _decline_rows() -> list[dict]:
 			LoanApplication.bank.as_("bank"),
 			region.as_("region"),
 			woreda.as_("woreda"),
+			FarmerProfile.administrative_area.as_("area"),
 			Coalesce(LoanApplication.requested_amount, LoanApplication.loan_amount, 0).as_("requested"),
 		)
 		.run(as_dict=True)
@@ -473,8 +491,8 @@ def _decline_rows() -> list[dict]:
 	merged: dict[tuple, dict] = {}
 	for app in declined:
 		reason = reason_by_app.get(app.name) or REASON_NOT_RECORDED
-		place = _place(app.region, app.woreda)
-		key = (app.bank or "", reason, place["region_key"], place["woreda_key"])
+		place = _place(app.region, app.woreda, app.area)
+		key = (app.bank or "", reason, _place_key(place))
 		r = merged.setdefault(key, _row("decline", bank=app.bank, reason=reason, **place))
 		r["total"] += 1
 		r["requested_value"] += float(app.requested or 0)
