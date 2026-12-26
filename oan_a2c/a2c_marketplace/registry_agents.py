@@ -165,11 +165,12 @@ def _bank_agents_in_woreda(partner_id, woreda, woreda_code, search) -> list[dict
 
 def list_agents(
 	source, *, bank, woreda, kebele, woreda_code=None, search="", start=0, page_length=20
-) -> list[dict]:
-	"""Agents of `source` for a lead in `woreda` / `kebele`; `bank` is the caller's bank, or None.
+) -> tuple[list[dict], bool]:
+	"""One page of agents of `source` for a lead in `woreda` / `kebele`; `bank` is the caller's bank, or None.
 
-	Returns `{kind, agent_id, full_name, email, region}`; an agent without a way to sign in
-	(no email for a bank agent, no id for a DA) is left out.
+	Returns `(agents, has_next)`. Each agent is `{kind, agent_id, full_name, email, region}`;
+	one without a way to sign in (no email for a bank agent, no id for a DA) is left out, so
+	a page can hold fewer than `page_length` and still have a next one.
 	"""
 	if source not in caller_sources():
 		frappe.throw(_("You cannot list {0} agents.").format(source), frappe.PermissionError)
@@ -178,13 +179,14 @@ def list_agents(
 	if source == BANK_AGENT:
 		partner_id = frappe.db.get_value("A2C Participating Bank", bank, "partner_id")
 		if not (s.participant_registry_api_url and s.staff_register_id and partner_id):
-			return []
+			return [], False
 		if woreda_code:
 			hits = _bank_agents_in_woreda(partner_id, woreda, woreda_code, search)
-			return [_agent(BANK_AGENT, h, _email(h), woreda) for h in hits[start : start + page_length]]
+			page = hits[start : start + page_length]
+			return [_agent(BANK_AGENT, h, _email(h), woreda) for h in page], len(hits) > start + page_length
 		# A lead whose place is not linked to the area tree has only the woreda's name.
 		if not woreda:
-			return []
+			return [], False
 		hits = _search(
 			s.participant_registry_api_url,
 			s.staff_register_id,
@@ -198,7 +200,7 @@ def list_agents(
 			start,
 			page_length,
 		)
-		return [
+		agents = [
 			_agent(BANK_AGENT, h, _email(h), woreda)
 			for h in hits
 			if _same(_display_value(h, "organisation_id"), partner_id)
@@ -206,9 +208,10 @@ def list_agents(
 			and _same(_display_value(h, "woreda_name"), woreda)
 			and _email(h)
 		]
+		return agents, len(hits) == page_length
 
 	if not (s.da_registry_api_url and s.da_register_id and kebele):
-		return []
+		return [], False
 	hits = _search(
 		s.da_registry_api_url,
 		s.da_register_id,
@@ -218,11 +221,12 @@ def list_agents(
 		start,
 		page_length,
 	)
-	return [
+	agents = [
 		_agent(DA, h, _email(h), _display_value(h, "woreda_name"))
 		for h in hits
 		if _same(_display_value(h, "kebele_name"), kebele) and h.get("functional_record_id")
 	]
+	return agents, len(hits) == page_length
 
 
 def _agent(kind, hit, email, region) -> dict:
