@@ -14,12 +14,12 @@ from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace.farmer_identity import ensure_profile, get_own_fayda_id
 from oan_a2c.a2c_marketplace.permissions import (
-	PERMISSION_ACTIONS,
 	a2c_doctypes,
 	get_user_bank,
 	get_user_farmer_profile,
 	holds,
 	is_bank_enabled,
+	permission_actions,
 	role_grants,
 )
 from oan_a2c.api.utils import FieldValidationError, PersonName
@@ -87,7 +87,7 @@ def _user_permissions(user: str) -> list[str]:
 	return [
 		f"{dt}:{action}"
 		for dt in a2c_doctypes()
-		for action in PERMISSION_ACTIONS
+		for action in permission_actions(dt)
 		if frappe.has_permission(dt, ptype=action, user=user)  # nosemgrep
 	]
 

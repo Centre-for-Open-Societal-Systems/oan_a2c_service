@@ -21,11 +21,12 @@ route can return is limited too:
 - Results are cached per chart, filter set and snapshot, and calls are rate
   limited per IP.
 
-Location: A2C stores region and woreda as the names the farmer registry sent,
-not P-codes, and has no zone. Rows therefore carry names; the dashboards map
-them onto their boundary codes. Filters are names too, and both `region` and
-`woreda` accept a comma-separated list: one boundary unit can match several
-spellings, and a zone selection is sent as its woredas.
+Location: rows carry region and woreda names and, beside them, the Master Data
+codes (`region_code`, `zone_code`, `woreda_code`) of the farmer's administrative
+area. The dashboards match on the codes; a code is left out when the profile has
+no area at that tier, and the name is then all there is. Filters are names, and
+both `region` and `woreda` accept a comma-separated list: one boundary unit can
+match several spellings, and a zone selection is sent as its woredas.
 """
 
 import hashlib
@@ -48,6 +49,7 @@ from oan_auth_service.api.utils import (
 from pydantic import BaseModel, Field, field_validator
 
 from oan_a2c.a2c_marketplace import dashboard_rollup as rollup
+from oan_a2c.a2c_marketplace.administrative_area import CODE_FIELDS
 from oan_a2c.a2c_marketplace.dashboard_rollup import (
 	APPROVED,
 	DECLINED,
@@ -187,11 +189,21 @@ def _consent_status_counts(scope: Scope) -> dict[str, int]:
 	return counts
 
 
-def _farmer_counts(scope: Scope) -> dict[tuple[str, str], int]:
-	"""Enrolled farmers per (region, woreda) name."""
-	counts: dict[tuple[str, str], int] = defaultdict(int)
+def _place(row) -> tuple:
+	"""A row's place: (region, woreda, region_code, zone_code, woreda_code)."""
+	return (row.region or "", row.woreda or "", *(row.get(f) or "" for f in CODE_FIELDS))
+
+
+def _codes(**codes) -> dict:
+	"""The codes a chart row carries: only those that are known."""
+	return {field: code for field, code in codes.items() if code}
+
+
+def _farmer_counts(scope: Scope) -> dict[tuple, int]:
+	"""Enrolled farmers per place (see `_place`)."""
+	counts: dict[tuple, int] = defaultdict(int)
 	for row in _rows("farmer", scope):
-		counts[(row.region, row.woreda)] += int(row.total)
+		counts[_place(row)] += int(row.total)
 	return counts
 
 
@@ -318,20 +330,27 @@ def _by_place(scope: Scope, level: str) -> list[dict]:
 	"""Approved loan value per region or per (region, woreda), including places with
 	enrolled farmers but no loans yet. The map reads its metric from `farmers`."""
 	values: dict[tuple, float] = defaultdict(float)
-	for (region, woreda), _n in _farmer_counts(scope).items():
-		values[(region,) if level == "region" else (region, woreda)] += 0.0
+
+	def key_of(place):
+		region, _woreda, region_code, _zone_code, _woreda_code = place
+		return (region, region_code) if level == "region" else place
+
+	for place in _farmer_counts(scope):
+		values[key_of(place)] += 0.0
 	for row in _application_facts(scope):
-		key = (row.region or "",) if level == "region" else (row.region or "", row.woreda or "")
-		values[key] += _num(row.approved_value)
+		values[key_of(_place(row))] += _num(row.approved_value)
 
 	rows = []
 	for key, value in values.items():
-		if not key[-1]:
+		if level == "region":
+			region, region_code = key
+			if region:
+				rows.append({"region": region, "farmers": value, **_codes(region_code=region_code)})
 			continue
-		row = {"region": key[0], "farmers": value}
-		if level == "woreda":
-			row["woreda"] = key[1]
-		rows.append(row)
+		region, woreda, region_code, zone_code, woreda_code = key
+		if woreda:
+			codes = _codes(region_code=region_code, zone_code=zone_code, woreda_code=woreda_code)
+			rows.append({"region": region, "woreda": woreda, "farmers": value, **codes})
 	rows.sort(key=lambda r: (-r["farmers"], r["region"], r.get("woreda", "")))
 	return rows
 
@@ -347,12 +366,14 @@ def chart_loans_by_woreda(scope: Scope) -> list[dict]:
 def chart_location_summary(scope: Scope) -> list[dict]:
 	summary: dict[tuple, dict] = {}
 
-	def entry(region, woreda):
+	def entry(place):
+		region, woreda, region_code, zone_code, woreda_code = place
 		return summary.setdefault(
-			(region, woreda),
+			place,
 			{
 				"region": region,
 				"woreda": woreda,
+				**_codes(region_code=region_code, zone_code=zone_code, woreda_code=woreda_code),
 				"farmers": 0,
 				"applications": 0,
 				"loans_approved": 0,
@@ -363,9 +384,9 @@ def chart_location_summary(scope: Scope) -> list[dict]:
 			},
 		)
 
-	for (region, woreda), n in _farmer_counts(scope).items():
-		if woreda:
-			entry(region, woreda)["farmers"] += n
+	for place, n in _farmer_counts(scope).items():
+		if place[1]:
+			entry(place)["farmers"] += n
 	outcome_column = {
 		APPROVED: "loans_approved",
 		IN_PROGRESS: "applications_in_progress",
@@ -375,7 +396,7 @@ def chart_location_summary(scope: Scope) -> list[dict]:
 	for row in _application_facts(scope):
 		if not row.woreda:
 			continue
-		e = entry(row.region or "", row.woreda)
+		e = entry(_place(row))
 		e["applications"] += int(row.total)
 		if row.outcome in outcome_column:
 			e[outcome_column[row.outcome]] += int(row.total)
@@ -521,12 +542,17 @@ def chart_filter_providers(scope: Scope) -> list[dict]:
 
 
 def chart_filter_locations(scope: Scope) -> list[dict]:
-	"""Every place A2C reaches, unscoped, as (region, woreda) names."""
+	"""Every place A2C reaches, unscoped: region and woreda names with their codes."""
 	unscoped = Scope(*UNSCOPED)
 	unscoped._snapshot_date = scope.snapshot_date
 	rows = [
-		{"region_name": region, "woreda_name": woreda, "farmers": n}
-		for (region, woreda), n in _farmer_counts(unscoped).items()
+		{
+			"region_name": region,
+			"woreda_name": woreda,
+			**_codes(region_code=region_code, zone_code=zone_code, woreda_code=woreda_code),
+			"farmers": n,
+		}
+		for (region, woreda, region_code, zone_code, woreda_code), n in _farmer_counts(unscoped).items()
 		if region
 	]
 	return sorted(rows, key=lambda r: (r["region_name"], r["woreda_name"]))

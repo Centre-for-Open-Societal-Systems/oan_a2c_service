@@ -53,7 +53,6 @@ from oan_a2c.a2c_marketplace.permissions import (
 	lead_worker_roles,
 	visible_lead_statuses,
 )
-from oan_a2c.a2c_marketplace.roles import BANK_HELPDESK_ROLE
 from oan_a2c.api.auth import (
 	_SYNTHETIC_USER_DOMAINS,
 	account_email,
@@ -554,7 +553,8 @@ def create_lead(**kwargs):
 	# A lead an agent creates is theirs: assigned to the creator so it shows up as "my
 	# lead" and they can take its consent. It stays Active until verification, which then
 	# moves it to the assigned status. A helpdesk's stays unassigned, for it to hand out.
-	if not can_manage_all_leads():
+	# Only someone who works leads can hold one.
+	if not can_manage_all_leads() and frappe.has_permission("A2C Lead", "work"):
 		lead.assigned_to = frappe.session.user
 		lead.assigned_date = frappe.utils.nowdate()
 	lead.insert(ignore_permissions=False)
@@ -1222,7 +1222,8 @@ def apply_pending_assignments(user: str) -> bool:
 	Returns whether any lead was handed over.
 	"""
 	row = frappe.db.get_value("User", user, ["username", "email", "oan_login_email"], as_dict=True)
-	if not row:
+	# Assigned with ignore_permissions below, so the assignee is checked here.
+	if not row or not frappe.has_permission("A2C Lead", "work", user=user):
 		return False
 	emails = {e.strip().lower() for e in (row.email, row.oan_login_email) if e}
 	held = []
@@ -1373,6 +1374,12 @@ def _loan_audit_details(apps: list[dict], events: list[dict]) -> dict[str, dict]
 		if not values:
 			continue
 		previous = {k: v for k, v in (snapshot.get("previous") or {}).items() if k in values}
+		# Only a bank update saves a snapshot, and it stores the bank's amount as
+		# requested_amount. Name it for what it is.
+		if event["name"] in snapshots and "requested_amount" in values:
+			values["reported_amount"] = values["requested_amount"]
+			if "requested_amount" in previous:
+				previous["reported_amount"] = previous["requested_amount"]
 		for group in (values, previous):
 			if group.get("loan_reason"):
 				group["loan_reason"] = _EMAIL.sub("", group["loan_reason"]).strip()
@@ -1415,15 +1422,15 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	"""Return loan application audit events for all loan applications linked to a lead.
 
 	The caller has been checked against the lead. A helpdesk reads that history but not the
-	applications. A Bank Helpdesk also gets each event's loan terms, for its own bank only;
-	for any other such caller only what labels an event is looked up.
+	applications. A bank's user with `view_loan_terms` on A2C Lead (the Bank Helpdesk) also
+	gets each event's loan terms, for its own bank only; for any other such caller only what
+	labels an event is looked up.
 	"""
 	fields = ["name", "external_id", "bank", "status", "stage_label"]
 	can_read_applications = frappe.has_permission("A2C Loan Application", "read")
 	# Read-only summary; this grants no permission on the application or on loan_snapshot.
-	sees_loan_terms = can_read_applications or bool(
-		BANK_HELPDESK_ROLE in frappe.get_roles() and get_user_bank(frappe.session.user)
-	)
+	may_view_terms = frappe.has_permission("A2C Lead", "view_loan_terms")
+	sees_loan_terms = can_read_applications or bool(may_view_terms and get_user_bank(frappe.session.user))
 	if sees_loan_terms:
 		fields += [*LOAN_SNAPSHOT_FIELDS, "loan_amount"]
 	if can_read_applications:
