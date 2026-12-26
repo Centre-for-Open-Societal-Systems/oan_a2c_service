@@ -58,6 +58,17 @@ def setup_genders():
 			frappe.get_doc({"doctype": "Gender", "gender": gender}).insert(ignore_permissions=True)
 
 
+def setup_country():
+	"""Set System Settings `country` to Ethiopia on a site that has none.
+
+	The messaging app reads a number without a country code in this country, and registries
+	hold local `09...` numbers, which it rejects while the field is empty. A country an
+	admin chose is left alone.
+	"""
+	if not frappe.db.get_single_value("System Settings", "country"):
+		frappe.db.set_single_value("System Settings", "country", "Ethiopia")
+
+
 def setup_strict_user_permissions():
 	"""Hide a record whose Link is empty from a user with a User Permission on that Link.
 
@@ -73,6 +84,7 @@ def after_install():
 	ensure_integration_admin_role()
 	setup_strict_user_permissions()
 	setup_genders()
+	setup_country()
 	# Patches do not run on a fresh install. Call both explicitly because doc_events hooks
 	# are not yet loaded during after_install (frappe.local.doc_events_hooks is reset after).
 	install_loan_workflow()
@@ -98,6 +110,7 @@ def after_migrate():
 	ensure_integration_admin_role()
 	setup_strict_user_permissions()
 	setup_genders()
+	setup_country()
 	ensure_partner_service_user()
 	setup_custom_fields()
 	setup_self_registerable_roles()
