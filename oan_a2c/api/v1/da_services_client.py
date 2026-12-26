@@ -15,7 +15,8 @@ from frappe import _
 
 from oan_a2c.a2c_marketplace.registry_agents import TIMEOUT, _service_token
 
-BASE_PATH = "/api/v1/da-services/visits"
+# The path on the DA Services gateway host, which puts `/api` back before Frappe.
+BASE_PATH = "/v1/da-services/visits"
 
 
 def base_url() -> str:

@@ -20,6 +20,10 @@ openg2pSettings:
   # the composite.
   farmer_data_source: "Aggregation Layer (legacy)"
   composite_url: "https://aggregation.{{ .Values.global.baseDomain }}"
+  # Field visits of DA-held leads are mirrored to DA Services, through its gateway host. To turn mirroring
+  # off, clear DA Services URL on `A2C OpenG2P Settings` in the desk too: an empty value here keeps what the
+  # DB has.
+  da_services_url: "https://da-services.{{ .Values.global.baseDomain }}"
 
 frappe:
   image:
