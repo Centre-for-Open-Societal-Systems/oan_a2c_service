@@ -11,7 +11,7 @@ from typing import Literal
 
 import frappe
 from frappe import _
-from frappe.utils import get_time, getdate, sanitize_html, strip_html
+from frappe.utils import flt, get_time, getdate, sanitize_html, strip_html
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import (
 	RequiredPhone,
@@ -200,6 +200,33 @@ class GetVisitSchedulesSchema(BaseModel):
 class UpdateVisitScheduleStatusSchema(BaseModel):
 	schedule_id: str = Field(..., min_length=1)
 	status: Literal["Scheduled", "Completed", "Cancelled", "Missed"]
+
+
+def _latest_application_amounts(lead_ids: list[str]) -> dict[str, float]:
+	"""Amount on each lead's latest loan application: approved once the bank sets it.
+
+	Scoped like the loan terms in the lead timeline: an application reader gets what it may
+	read, `view_loan_terms` gets the caller's bank's (every bank's for a caller bound to
+	none), anyone else gets none.
+	One query for all the leads.
+	"""
+	query = {
+		"filters": {"lead_id": ["in", lead_ids], "docstatus": ["!=", 2]},
+		"fields": ["lead_id", "loan_amount", "approved_amount"],
+		"order_by": "creation desc, name desc",
+	}
+	if frappe.has_permission("A2C Loan Application", "read"):
+		apps = frappe.get_list("A2C Loan Application", limit_page_length=0, **query)
+	elif frappe.has_permission("A2C Lead", "view_loan_terms"):
+		query["filters"] = bank_filters(base=query["filters"])
+		apps = frappe.get_all("A2C Loan Application", **query)  # bank-scope-exempt: bank_filters above
+	else:
+		return {}
+
+	amounts = {}
+	for app in apps:
+		amounts.setdefault(app["lead_id"], flt(app["approved_amount"]) or flt(app["loan_amount"]))
+	return amounts
 
 
 @route("/v1/leads", methods=("GET",), summary="List and search leads", tier="crm-internal")
@@ -421,6 +448,19 @@ def get_leads(**kwargs):
 			info = latest_credit_map.get(lead["name"])
 			lead["loan_type"] = info.get("loan_type") if info else None
 			lead["loan_amount"] = info.get("loan_amount") if info else None
+
+		# What the loan stands at now: the latest application's amount (the bank updates
+		# it), else what the farmer requested. `loan_amount` stays the requested amount,
+		# which the amount filters, the sort and the credit-info form rely on.
+		application_amounts = _latest_application_amounts(lead_names)
+		for lead in leads:
+			amount = application_amounts.get(lead["name"])
+			source = "application"
+			if not amount:
+				amount = lead["loan_amount"]
+				source = "request" if amount else None
+			lead["current_loan_amount"] = amount or None
+			lead["loan_amount_source"] = source
 
 		# Fold each lead's latest visit (date + status) into the list response in a single
 		# query scoped to this page's leads, instead of the frontend bulk-prefetching every
@@ -1421,15 +1461,15 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 	"""Return loan application audit events for all loan applications linked to a lead.
 
 	The caller has been checked against the lead. A helpdesk reads that history but not the
-	applications. A bank's user with `view_loan_terms` on A2C Lead (the Bank Helpdesk) also
-	gets each event's loan terms, for its own bank only; for any other such caller only what
-	labels an event is looked up.
+	applications. With `view_loan_terms` on A2C Lead it also gets each event's loan terms: a
+	bank's user (the Bank Helpdesk) for its own bank only, a caller bound to no bank (the ATI
+	Helpdesk) for every bank. For any other such caller only what labels an event is looked up.
 	"""
 	fields = ["name", "external_id", "bank", "status", "stage_label"]
 	can_read_applications = frappe.has_permission("A2C Loan Application", "read")
 	# Read-only summary; this grants no permission on the application or on loan_snapshot.
 	may_view_terms = frappe.has_permission("A2C Lead", "view_loan_terms")
-	sees_loan_terms = can_read_applications or bool(may_view_terms and get_user_bank(frappe.session.user))
+	sees_loan_terms = can_read_applications or may_view_terms
 	if sees_loan_terms:
 		fields += [*LOAN_SNAPSHOT_FIELDS, "loan_amount"]
 	if can_read_applications:
