@@ -226,7 +226,24 @@ def list_agents(
 		for h in hits
 		if _same(_display_value(h, "kebele_name"), kebele) and h.get("functional_record_id")
 	]
-	return agents, len(hits) == page_length
+	return _with_da_services_user(agents), len(hits) == page_length
+
+
+def _with_da_services_user(agents: list[dict]) -> list[dict]:
+	"""Only the DAs a visit can be planned for: those with a `User` on DA Services.
+
+	Fails open: when DA Services cannot be asked, all are listed, so that its outage does not
+	stop lead assignment. Scheduling a visit still refuses a DA with no `User` there.
+	"""
+	# Imported here: da_services_client imports this module.
+	from oan_a2c.api.v1 import da_services_client
+
+	if not (agents and da_services_client.enabled()):
+		return agents
+	signed_in = da_services_client.signed_in_da_ids()
+	if signed_in is None:
+		return agents
+	return [a for a in agents if a["agent_id"].upper() in signed_in]
 
 
 def _agent(kind, hit, email, region) -> dict:

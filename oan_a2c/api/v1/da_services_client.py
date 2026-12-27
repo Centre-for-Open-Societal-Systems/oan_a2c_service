@@ -14,9 +14,17 @@ import requests
 from frappe import _
 
 from oan_a2c.a2c_marketplace.registry_agents import TIMEOUT, _service_token
+from oan_a2c.api.v1.consent.openg2p_client import _csrf_headers
 
-# The path on the DA Services gateway host, which puts `/api` back before Frappe.
+# Paths on the DA Services gateway host, which puts `/api` back before Frappe.
 BASE_PATH = "/v1/da-services/visits"
+AGENTS_PATH = "/v1/da-services/agents"
+
+SIGNED_IN_CACHE_KEY = "da_services_signed_in_da_ids"
+# Short, so a DA who has just signed in shows up soon. A failure is kept for less.
+SIGNED_IN_TTL, SIGNED_IN_RETRY_TTL = 60, 30
+# The most DAs DA Services returns in one page.
+AGENTS_PAGE = 500
 
 
 def base_url() -> str:
@@ -25,6 +33,57 @@ def base_url() -> str:
 
 def enabled() -> bool:
 	return bool(base_url())
+
+
+def signed_in_da_ids() -> set[str] | None:
+	"""DA-IDs that have a `User` on DA Services, or None when it cannot tell.
+
+	A visit can only be planned for those. Interim, until DA users are provisioned before
+	their first sign-in.
+	"""
+	cached = frappe.cache().get_value(SIGNED_IN_CACHE_KEY)
+	if cached is None:
+		ids = _read_signed_in_da_ids()
+		cached = {"ids": ids}
+		frappe.cache().set_value(
+			SIGNED_IN_CACHE_KEY,
+			cached,
+			expires_in_sec=SIGNED_IN_RETRY_TTL if ids is None else SIGNED_IN_TTL,
+		)
+	return None if cached["ids"] is None else set(cached["ids"])
+
+
+def _read_signed_in_da_ids() -> list[str] | None:
+	"""Every page of the DA Services agent list, which names each agent's `user` or null."""
+	ids, start = [], 0
+	try:
+		# DA Services passes these headers on to the DA registry, which wants the CSRF pair.
+		headers = {"Authorization": f"Bearer {_service_token()}", **_csrf_headers()}
+		while True:
+			response = requests.get(
+				f"{base_url()}{AGENTS_PATH}",
+				params={"limit": AGENTS_PAGE, "start": start},
+				headers=headers,
+				timeout=TIMEOUT,
+			)
+			response.raise_for_status()
+			body = response.json()
+			if isinstance(body.get("message"), dict):
+				body = body["message"]
+			data = body["data"]
+			ids += [agent["da_id"].upper() for agent in data["agents"] if agent["user"]]
+			start += AGENTS_PAGE
+			if start >= data["total"]:
+				return ids
+	except (
+		requests.exceptions.RequestException,
+		frappe.ValidationError,
+		ValueError,
+		KeyError,
+		TypeError,
+	) as e:
+		frappe.log_error(f"DA Services agent list failed: {e}", "DA Services", defer_insert=True)
+		return None
 
 
 def plan(payload: dict) -> str:
