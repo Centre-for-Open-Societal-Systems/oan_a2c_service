@@ -40,6 +40,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	outranks,
 	role_grants,
 )
+from oan_a2c.a2c_marketplace.registry_location import location_fields
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_AGENT_ROLE, BANK_APPLICANT_ROLE
 from oan_a2c.api.auth import (
 	_resolve_gender,
@@ -899,6 +900,8 @@ def list_users():
 			"staff_id": m["staff_id"],
 			"enabled": m["enabled"],
 			"role": m["role"],
+			# A Bank Admin's record is changed in the registry only.
+			"editable": m["role"] != "BANK_ADMIN",
 			"last_active": None,
 			"must_change_password": False,
 			"registry_managed": True,
@@ -927,14 +930,12 @@ def get_team_member(email: str, member_id: str | None = None):
 
 	member = registry_staff.find_member(bank, email, member_id)
 	record = registry_staff.get_record(member["registry_id"])
-	# The registry holds the bare woreda code; the client compares and sends back A2C area ids.
-	# Place names are read off that woreda too: the registry leaves its own name columns as
-	# they were when a woreda is changed from A2C.
-	woreda = record.get("geo_lowest_level_value_id")
-	names = {f"{level}_name": record.get(f"{level}_name") for level in ("region", "zone", "woreda")}
-	area = woreda and frappe.db.get_value(
-		"A2C Administrative Area", {"code": woreda.removeprefix("woreda-"), "level_name": "Woreda"}
-	)
+	# The hierarchy is authoritative after a registry change request is approved.
+	location = location_fields(record)
+	woreda_code = location.get("woreda_code")
+	woreda = woreda_code
+	names = {f"{level}_name": location.get(f"{level}_name") for level in ("region", "zone", "woreda")}
+	area = woreda and frappe.db.get_value("A2C Administrative Area", {"code": woreda, "level_name": "Woreda"})
 	if area:
 		woreda = area
 		place = location_names(area)
