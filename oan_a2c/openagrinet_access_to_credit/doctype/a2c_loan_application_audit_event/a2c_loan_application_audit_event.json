@@ -12,7 +12,20 @@
   "event_type",
   "event_title",
   "event_description",
-  "loan_snapshot"
+  "loan_snapshot",
+  "webhook_details_section",
+  "outcome",
+  "external_id",
+  "loan_application_id_raw",
+  "farmer_id",
+  "reported_lead_id",
+  "reported_status",
+  "error_message",
+  "lead_id_mismatch",
+  "application_id_mismatch",
+  "refiled",
+  "bank_overwritten",
+  "request_payload"
  ],
  "fields": [
   {
@@ -20,8 +33,7 @@
    "fieldtype": "Link",
    "in_list_view": 1,
    "label": "Loan Application",
-   "options": "A2C Loan Application",
-   "reqd": 1
+   "options": "A2C Loan Application"
   },
   {
    "fieldname": "bank",
@@ -36,7 +48,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Event Type",
-   "options": "Status Changed\nDetails Updated\nDocument Uploaded\nDocument Deleted",
+   "options": "Status Changed\nDetails Updated\nDocument Uploaded\nDocument Deleted\nRejected",
    "reqd": 1
   },
   {
@@ -56,6 +68,95 @@
    "fieldname": "loan_snapshot",
    "fieldtype": "JSON",
    "label": "Loan Snapshot",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "webhook_details_section",
+   "fieldtype": "Section Break",
+   "label": "Webhook Details"
+  },
+  {
+   "fieldname": "outcome",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Outcome",
+   "options": "\ncreated\nupdated\nunchanged\nrejected",
+   "read_only": 1
+  },
+  {
+   "fieldname": "external_id",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "External Application ID",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "loan_application_id_raw",
+   "fieldtype": "Data",
+   "label": "Loan Application ID (As Sent)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "farmer_id",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Farmer ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reported_lead_id",
+   "fieldtype": "Data",
+   "label": "Reported Lead ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reported_status",
+   "fieldtype": "Data",
+   "label": "Reported Status",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error_message",
+   "fieldtype": "Text",
+   "label": "Error Message",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "lead_id_mismatch",
+   "fieldtype": "Check",
+   "label": "Lead ID Mismatch",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "application_id_mismatch",
+   "fieldtype": "Check",
+   "label": "Application ID Mismatch",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "refiled",
+   "fieldtype": "Check",
+   "label": "Refiled",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "bank_overwritten",
+   "fieldtype": "Check",
+   "label": "Bank Overwritten by Loan Product",
+   "read_only": 1
+  },
+  {
+   "description": "Raw item payload sent to the loan status webhook.",
+   "fieldname": "request_payload",
+   "fieldtype": "JSON",
+   "label": "Request Payload",
    "permlevel": 1,
    "read_only": 1
   }
