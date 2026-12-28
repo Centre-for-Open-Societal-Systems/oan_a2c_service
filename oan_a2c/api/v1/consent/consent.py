@@ -10,6 +10,7 @@ from frappe.utils import now_datetime
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import (
 	api_doc,
+	error_response,
 	handle_api_errors,
 	rate_limit_per_user,
 	success_response,
@@ -26,13 +27,13 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	is_profile_id,
 	refuse_not_own_fayda_id,
 )
-from oan_a2c.a2c_marketplace.lead_status import terminal_lead_statuses
-from oan_a2c.a2c_marketplace.lead_workflow import verify_lead_on_consent
+from oan_a2c.a2c_marketplace.lead_status import REJECTED, terminal_lead_statuses
+from oan_a2c.a2c_marketplace.lead_workflow import set_lead_status, verify_lead_on_consent
 from oan_a2c.a2c_marketplace.permissions import assert_can_work_lead
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 
 from .bene360 import extract_profile_fields
-from .openg2p_client import OpenG2PClient
+from .openg2p_client import CMRequestError, OpenG2PClient
 from .utils import generate_consent_receipt
 
 route = prefixed("/api")
@@ -638,6 +639,7 @@ def request_otp(**kwargs):
 				"transaction_id": cm_request["id"],
 				"masked_phone": cm_request.get("otp_channel") or "XXXX",
 				"otp_expires_at": cm_request.get("otp_expires_at"),
+				"otp_attempts_left": cm_request.get("otp_attempts_left"),
 			},
 			message="OTP sent successfully. Proceed to verify OTP.",
 		)
@@ -690,7 +692,71 @@ def verify_otp(**kwargs):
 		assert_can_work_lead()
 		_refuse_rejected_lead(lead_id)
 
-	consent = OpenG2PClient().verify_otp(cr_doc.otp_transaction_id, otp_code)
+	client = OpenG2PClient()
+	try:
+		consent = client.verify_otp(cr_doc.otp_transaction_id, otp_code)
+	except CMRequestError as exc:
+		if exc.error_code in ("otp_invalid", "too_many_attempts", "otp_failure_limit_reached"):
+			cm_state = {}
+			try:
+				cm_state = client.get_consent_request(cr_doc.otp_transaction_id)
+			except Exception:
+				frappe.logger().warning(
+					f"Could not fetch consent request state from OpenG2P for {consent_request}"
+				)
+			attempts_left = cm_state.get("otp_attempts_left")
+			exhausted = (
+				exc.error_code in ("too_many_attempts", "otp_failure_limit_reached")
+				or cm_state.get("status") == "cancelled"
+				or (attempts_left is not None and attempts_left <= 0)
+			)
+			if exhausted:
+				attempts_left = 0
+				frappe.db.set_value("A2C Consent Request", consent_request, "status", "Failed")
+				lead_rejected = False
+				lead_status = None
+				if lead_id:
+					current_status = frappe.db.get_value("A2C Lead", lead_id, "status")
+					if current_status and current_status not in terminal_lead_statuses():
+						lead_rejected = set_lead_status(lead_id, REJECTED, reason="OTP verification failed")
+						lead_status = REJECTED
+					else:
+						lead_status = current_status
+				frappe.response["http_status_code"] = 429
+				message = (
+					_("Maximum OTP verification attempts reached. Lead rejected: OTP verification failed.")
+					if lead_rejected
+					else _("Maximum OTP verification attempts reached.")
+				)
+				return error_response(
+					message=message,
+					code="OTP_VERIFICATION_FAILED",
+					details={
+						"error_code": exc.error_code,
+						"otp_attempts_left": attempts_left,
+						"consent_request_status": "Failed",
+						"lead_rejected": lead_rejected,
+						"lead_status": lead_status,
+					},
+				)
+
+			frappe.response["http_status_code"] = 400
+			message = (
+				_("Incorrect OTP. {0} attempt(s) remaining.").format(attempts_left)
+				if attempts_left is not None
+				else _("Incorrect OTP. Please try again.")
+			)
+			return error_response(
+				message=message,
+				code="OTP_INVALID",
+				details={
+					"error_code": exc.error_code,
+					"otp_attempts_left": attempts_left,
+					"consent_request_status": cr_doc.status,
+					"lead_rejected": False,
+				},
+			)
+		raise
 
 	frappe.get_doc(
 		{
@@ -757,6 +823,7 @@ def resend_otp(**kwargs):
 			"transaction_id": cr_doc.otp_transaction_id,
 			"masked_phone": cm_request.get("otp_channel") or "XXXX",
 			"otp_expires_at": cm_request.get("otp_expires_at"),
+			"otp_attempts_left": cm_request.get("otp_attempts_left"),
 		},
 		message="OTP resent successfully.",
 	)

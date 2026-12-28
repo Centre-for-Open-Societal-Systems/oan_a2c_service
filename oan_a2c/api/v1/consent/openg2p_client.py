@@ -191,9 +191,11 @@ class CMConsentRequest(DriftWarnModel):
 	verification_note: str | None = None
 	consent_id: str | None = None
 	subject_authentication: dict[str, Any] | None = None
-	# Where the code went and when it stops working; the code itself is never returned.
+	# Where the code went, when it stops working, and how many verification attempts
+	# remain for the current code; the code itself is never returned.
 	otp_channel: str | None = None
 	otp_expires_at: str | None = None
+	otp_attempts_left: int | None = None
 
 
 class CMConsent(DriftWarnModel):
@@ -230,8 +232,22 @@ CM_ERROR_MESSAGES = {
 	"subject_otp_limit_reached": "Too many OTPs have been sent to this farmer. Please try again later.",
 	"resend_too_soon": "Please wait a minute before requesting another OTP.",
 	"resend_limit_reached": "The OTP resend limit has been reached. Please start a new consent request.",
+	"otp_invalid": "Incorrect OTP. Please try again.",
+	"otp_expired": "The OTP has expired. Please resend the OTP.",
+	"too_many_attempts": "Maximum OTP verification attempts reached.",
+	"otp_failure_limit_reached": "Maximum OTP verification attempts reached.",
 	"not_found": "The consent request was not found.",
 }
+
+
+class CMRequestError(frappe.ValidationError):
+	"""Raised when the Consent Manager returns a structured 4xx/5xx error code."""
+
+	def __init__(self, message: str, *, error_code: str = "", status_code: int = 400):
+		super().__init__(message)
+		self.error_code = error_code
+		self.status_code = status_code
+
 
 # The composite refuses a query with `{"error": reason, "detail": ...}`, or answers 200 with
 # `header.status` "rjct" and a `status_reason_code`.
@@ -394,18 +410,26 @@ class OpenG2PClient:
 			frappe.throw(_("Unable to reach OpenG2P. Please try again later."))
 
 		if response.status_code == 401 and use_partner_token and attempt == 0:
-			# The cached token was revoked or expired early: fetch a fresh one once.
-			frappe.cache().delete_value(TOKEN_CACHE_KEY)
-			return self._request(
-				method,
-				url,
-				json=json,
-				headers=headers,
-				error_messages=error_messages,
-				attempt=1,
-				files=files,
-				data=data,
-			)
+			# Only refresh the cached partner token on a bare auth failure.
+			# An application-level 401 (e.g. Consent Manager's `{"error": "otp_invalid"}`)
+			# must not be retried, or one wrong OTP consumes two verification attempts.
+			try:
+				err_body = response.json()
+			except ValueError:
+				err_body = {}
+			has_app_error = isinstance(err_body, dict) and bool(err_body.get("error"))
+			if not has_app_error:
+				frappe.cache().delete_value(TOKEN_CACHE_KEY)
+				return self._request(
+					method,
+					url,
+					json=json,
+					headers=headers,
+					error_messages=error_messages,
+					attempt=1,
+					files=files,
+					data=data,
+				)
 
 		if response.ok:
 			frappe.cache().delete_value("cb:openg2p_fails")
@@ -439,7 +463,10 @@ class OpenG2PClient:
 			frappe.throw(_("OpenG2P request could not be completed. Please try again later."))
 		# 4xx with an application-level reason (wrong OTP, rate limits, consent refusals):
 		# surface it so the caller sees actionable feedback.
-		frappe.throw(_(message or code or "OpenG2P request could not be completed."))
+		err_msg = _(message or code or "OpenG2P request could not be completed.")
+		if error_messages is CM_ERROR_MESSAGES and code:
+			raise CMRequestError(err_msg, error_code=code, status_code=status)
+		frappe.throw(err_msg)
 
 	@staticmethod
 	def _parse(model, body, what):
@@ -697,6 +724,12 @@ class OpenG2PClient:
 			"POST", self._cm(f"/consent-requests/{request_id}/resend-otp"), error_messages=CM_ERROR_MESSAGES
 		)
 		return self._parse(CMConsentRequest, result, "resend OTP").model_dump()
+
+	def get_consent_request(self, request_id) -> dict:
+		result = self._request(
+			"GET", self._cm(f"/consent-requests/{request_id}"), error_messages=CM_ERROR_MESSAGES
+		)
+		return self._parse(CMConsentRequest, result, "get consent request").model_dump()
 
 	def get_bindings(self) -> list[dict]:
 		"""What this partner may ask for: one binding per data controller, with its scopes and purposes."""
