@@ -25,6 +25,7 @@ from oan_a2c.a2c_marketplace.registry_agents import (
 	_service_token,
 	_settings,
 )
+from oan_a2c.a2c_marketplace.registry_location import location_fields
 from oan_a2c.api.v1.consent.openg2p_client import _csrf_headers, _display_value, _search_envelope
 
 DOCTYPE = "A2C Participating Bank"
@@ -44,10 +45,6 @@ FIELD_MAP = {
 	"registered_phone": "mobile_number",
 	"registered_street": "address_line_1",
 	"registered_postal_code": "postal_code",
-	"registered_region": "region_name",
-	"registered_zone": "zone_name",
-	"registered_woreda_district": "woreda_name",
-	"registered_kebele_village": "kebele_name",
 	"gro_name": "gro_name",
 	"gro_mobile": "gro_mobile",
 	"ops_name": "ops_name",
@@ -71,7 +68,14 @@ def _international(number: str) -> str:
 FILE_FIELDS = ("logo", "kyc_document")
 KYC_SECTION_ID = "org_documents_section_04"
 # Every bank field the registry owns; A2C refuses its own edits of these.
-REGISTRY_OWNED_FIELDS = frozenset(FIELD_MAP) | {"entity_type", *FILE_FIELDS}
+REGISTRY_OWNED_FIELDS = frozenset(FIELD_MAP) | {
+	"registered_region",
+	"registered_zone",
+	"registered_woreda_district",
+	"registered_kebele_village",
+	"entity_type",
+	*FILE_FIELDS,
+}
 
 PAGE_SIZE = 100
 # A guard against a registry that never returns a short page.
@@ -183,6 +187,15 @@ def _apply(hit: dict, record_status: str) -> str:
 
 	record = _record(internal_record_id)
 	values = {field: (str(record.get(source) or "").strip()) for field, source in FIELD_MAP.items()}
+	location = location_fields(record)
+	values.update(
+		{
+			"registered_region": str(location["region_name"] or "").strip(),
+			"registered_zone": str(location["zone_name"] or "").strip(),
+			"registered_woreda_district": str(location["woreda_name"] or "").strip(),
+			"registered_kebele_village": str(location["kebele_name"] or "").strip(),
+		}
+	)
 	for field in PHONE_FIELDS:
 		values[field] = _international(values[field])
 	if not (values["bank_name"] and values["bank_code"]):
@@ -297,3 +310,31 @@ def refresh() -> None:
 	counts = sync_banks()
 	if counts["created"] or counts["updated"]:
 		frappe.logger("bank_registry_sync").info(f"Banks synced: {counts}")
+
+
+@frappe.whitelist()
+def resync_bank(registry_id: str) -> dict:
+	"""Re-read one registry bank after a one-off A2C sync correction."""
+	frappe.only_for("System Manager")
+	registry_id = str(registry_id or "").strip()
+	if not registry_id:
+		frappe.throw("A registry record ID is required.", frappe.ValidationError)
+
+	matches = [
+		(hit, status)
+		for status in (ACTIVE, INACTIVE)
+		for hit in _organisations(status)
+		if registry_id in {str(hit.get("functional_record_id") or ""), str(hit.get("internal_record_id") or "")}
+	]
+	if len(matches) != 1:
+		frappe.throw(
+			f"Expected one registry organisation for {registry_id}; found {len(matches)}.",
+			frappe.ValidationError,
+		)
+	partner_id = str(_display_value(matches[0][0], "partner_id") or "").strip()
+	if not partner_id:
+		frappe.throw(f"Registry organisation {registry_id} has no partner_id.", frappe.ValidationError)
+	frappe.cache().delete_value(f"bank_registry_seen:{partner_id}")
+	hit, status = matches[0]
+	result = _apply(hit, status)
+	return {"registry_id": registry_id, "result": result}

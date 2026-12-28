@@ -17,6 +17,7 @@ from oan_auth_service.api.utils import (
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from oan_a2c.a2c_marketplace import registry_staff
+from oan_a2c.a2c_marketplace.registry_location import location_fields
 from oan_a2c.a2c_marketplace.administrative_area import location_names
 from oan_a2c.a2c_marketplace.bank_profile import (
 	ENTITY_TYPE,
@@ -927,13 +928,13 @@ def get_team_member(email: str, member_id: str | None = None):
 
 	member = registry_staff.find_member(bank, email, member_id)
 	record = registry_staff.get_record(member["registry_id"])
-	# The registry holds the bare woreda code; the client compares and sends back A2C area ids.
-	# Place names are read off that woreda too: the registry leaves its own name columns as
-	# they were when a woreda is changed from A2C.
-	woreda = record.get("geo_lowest_level_value_id")
-	names = {f"{level}_name": record.get(f"{level}_name") for level in ("region", "zone", "woreda")}
+	# The hierarchy is authoritative after a registry change request is approved.
+	location = location_fields(record)
+	woreda_code = location.get("woreda_code")
+	woreda = woreda_code
+	names = {f"{level}_name": location.get(f"{level}_name") for level in ("region", "zone", "woreda")}
 	area = woreda and frappe.db.get_value(
-		"A2C Administrative Area", {"code": woreda.removeprefix("woreda-"), "level_name": "Woreda"}
+		"A2C Administrative Area", {"code": woreda, "level_name": "Woreda"}
 	)
 	if area:
 		woreda = area
