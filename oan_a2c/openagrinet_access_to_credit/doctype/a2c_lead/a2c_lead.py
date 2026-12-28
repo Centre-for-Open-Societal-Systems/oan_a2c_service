@@ -140,6 +140,7 @@ class A2CLead(Document):
 				"name": ("!=", self.name or ""),
 			},
 			"name",
+			for_update=True,
 		)
 		if existing:
 			frappe.throw(

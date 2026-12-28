@@ -21,12 +21,13 @@ from pydantic import BaseModel, Field, model_validator
 
 from oan_a2c.a2c_marketplace.doctype_schemas import MAX_QUERY_AMOUNT, MAX_TENURE_MONTHS
 from oan_a2c.a2c_marketplace.farmer_identity import find_profiles_by_fayda_id
-from oan_a2c.a2c_marketplace.lead_status import lead_status_for_loan
+from oan_a2c.a2c_marketplace.lead_status import lead_status_for_loan, terminal_lead_statuses
 from oan_a2c.a2c_marketplace.loan_workflow import (
 	LOAN_SNAPSHOT_FIELDS,
 	draft_state,
 	entry_state,
 	loan_states,
+	terminal_states,
 )
 from oan_a2c.a2c_marketplace.permissions import get_user_bank
 from oan_a2c.a2c_marketplace.stages import resolve_bank_stage
@@ -169,7 +170,9 @@ def receive_loan_status(**kwargs):
 
 def _apply_update(update: dict) -> dict:
 	"""Record or update one bank-reported application, log it, then move it through the workflow."""
-	external_id = update["loan_application_id"]
+	external_id = update["loan_application_id"].strip()
+	if not external_id:
+		frappe.throw(_("loan_application_id cannot be blank."), frappe.ValidationError)
 	farmer_id = update["farmer_id"]
 
 	bank = get_user_bank()
@@ -195,26 +198,39 @@ def _apply_update(update: dict) -> dict:
 	profiles = _farmer_profiles(farmer_id, reported_lead)
 	# The farmer is known by now, so a lead has to be provably theirs.
 	mismatched = bool(reported_lead) and _lead_farmer_id(reported_lead) != farmer_id
-	lead_id = None if mismatched else reported_lead
-	if not lead_id:
-		lead_id = frappe.db.get_value(
-			"A2C Lead", {"farmer_profile": ("in", profiles)}, "name", order_by="creation desc"
-		)
+	valid_reported_lead = None if mismatched else reported_lead
+
+	# No match on external_id yet: if the bank explicitly sent a valid lead that already holds
+	# an A2C-created application for this bank with a blank external_id, bind to it instead of
+	# creating a duplicate.
+	if not name and valid_reported_lead:
+		name = _find_unbound_application(valid_reported_lead, bank)
 
 	if name:
 		doc = frappe.get_doc("A2C Loan Application", name)
 		before = doc.as_dict()
-		# Filed under another farmer: move it, with the personal details, to the reported one.
+		if not doc.external_id:
+			doc.external_id = external_id
+		# Filed under another farmer: move it, with the personal details, to the reported one,
+		# keeping its existing lead_id only if that lead belongs to the reported farmer.
+		doc_lead_farmer = _lead_farmer_id(doc.lead_id) if doc.lead_id else None
 		refiled = bool(doc.farmer_id and doc.farmer_id != farmer_id) or bool(
-			doc.lead_id and _lead_farmer_id(doc.lead_id) not in (None, "", farmer_id)
+			doc.lead_id and doc_lead_farmer not in (None, "", farmer_id)
 		)
 		if refiled:
-			doc.update(_farmer_fields(farmer_id, lead_id, profiles, name))
+			if valid_reported_lead:
+				target_lead = valid_reported_lead
+			elif doc.lead_id and doc_lead_farmer == farmer_id:
+				target_lead = doc.lead_id
+			else:
+				target_lead = _pick_default_lead(profiles)
+			doc.update(_farmer_fields(farmer_id, target_lead, profiles, name))
 		probe = frappe._dict(doc.as_dict())
 		_set_details(probe, update, state)
 		changes = [
 			doc.meta.get_label(field)
 			for field in (
+				"external_id",
 				"farmer_id",
 				"lead_id",
 				"requested_amount",
@@ -238,6 +254,7 @@ def _apply_update(update: dict) -> dict:
 			)
 		outcome = "updated"
 	else:
+		lead_id = valid_reported_lead or _pick_default_lead(profiles)
 		doc = frappe.new_doc("A2C Loan Application")
 		doc.update(
 			{
@@ -305,6 +322,50 @@ def _apply_update(update: dict) -> dict:
 	audit_event.insert(ignore_permissions=True)
 
 	return _result(doc, outcome, mismatched)
+
+
+def _find_unbound_application(lead_id: str, bank: str) -> str | None:
+	"""Find an A2C-created application on `lead_id` for `bank` with no `external_id` yet."""
+	app = frappe.qb.DocType("A2C Loan Application")
+	rows = (
+		frappe.qb.from_(app)
+		.select(app.name)
+		.where(app.lead_id == lead_id)
+		.where(app.bank == bank)
+		.where((app.external_id.isnull()) | (app.external_id == ""))
+		.where(app.docstatus != 2)
+		.orderby(app.creation, order=frappe.qb.desc)
+		.orderby(app.name, order=frappe.qb.desc)
+		.limit(1)
+		.for_update()
+		.run(pluck=True)
+	)
+	return rows[0] if rows else None
+
+
+def _pick_default_lead(profiles: list[str]) -> str | None:
+	"""Pick the farmer's newest non-terminal lead without an active application,
+	falling back to their newest lead overall."""
+	candidates = frappe.get_all(
+		"A2C Lead",
+		filters={"farmer_profile": ("in", profiles), "status": ("not in", terminal_lead_statuses())},
+		order_by="creation desc, name desc",
+		pluck="name",
+	)
+	if candidates:
+		app_filters = {"lead_id": ("in", candidates), "docstatus": ("!=", 2)}
+		closed_states = terminal_states()
+		if closed_states:
+			app_filters["status"] = ("not in", closed_states)
+		# bank-scope-exempt: checks whether a candidate lead already has any active application
+		busy = set(frappe.get_all("A2C Loan Application", filters=app_filters, pluck="lead_id"))
+		for candidate in candidates:
+			if candidate not in busy:
+				return candidate
+
+	return frappe.db.get_value(
+		"A2C Lead", {"farmer_profile": ("in", profiles)}, "name", order_by="creation desc"
+	)
 
 
 def _lead_farmer_id(lead_id) -> str | None:
