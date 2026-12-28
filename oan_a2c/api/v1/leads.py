@@ -1392,6 +1392,8 @@ def _loan_audit_details(apps: list[dict], events: list[dict]) -> dict[str, dict]
 
 	details = {}
 	for event in events:
+		if event.get("event_type") == "Invalid":
+			continue
 		snapshot = snapshots.get(event["name"])
 		if snapshot is None:
 			app = app_by_name.get(event["loan_application"]) or {}
@@ -1466,20 +1468,23 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 		apps = frappe.get_all(  # bank-scope-exempt: bank_filters applies the caller's bank
 			"A2C Loan Application", filters=bank_filters(base={"lead_id": lead_id}), fields=fields
 		)
-	if not apps:
-		return []
-
 	app_by_name = {a["name"]: a for a in apps}
 	distinct_app_ids = sorted({a["name"] for a in apps if a.get("name")})
 	distinct_external_ids = sorted({a["external_id"] for a in apps if a.get("external_id")})
 	has_mismatch = len(distinct_app_ids) > 1 or len(distinct_external_ids) > 1
 
+	or_filters = [["lead", "=", lead_id]]
+	if app_by_name:
+		or_filters.append(["loan_application", "in", list(app_by_name.keys())])
+
 	events = frappe.get_list(
 		"A2C Loan Application Audit Event",
-		filters={"loan_application": ["in", list(app_by_name.keys())]},
+		or_filters=or_filters,
 		fields=[
 			"name",
 			"loan_application",
+			"lead",
+			"external_id",
 			"bank",
 			"event_type",
 			"event_title",
@@ -1489,6 +1494,8 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 		],
 		order_by="creation asc",
 	)
+	if not events:
+		return []
 
 	bank_ids = {e.get("bank") for e in events if e.get("bank")} | {
 		a.get("bank") for a in apps if a.get("bank")
@@ -1512,7 +1519,7 @@ def _get_lead_loan_application_audit(lead_id: str) -> list[dict]:
 		event["bank_code"] = bank_info.get("bank_code") or bank_id
 		event["bank_name"] = bank_info.get("bank_name") or event["bank_code"]
 		event["loan_details"] = loan_details.get(event["name"])
-		event["external_id"] = app_row.get("external_id")
+		event["external_id"] = app_row.get("external_id") or event.get("external_id")
 		event["application_id_mismatch"] = has_mismatch
 		event["lead_application_ids"] = distinct_app_ids
 		event["lead_external_ids"] = distinct_external_ids
