@@ -6,6 +6,8 @@ a later report with anything changed updates it, and every change is written to 
 application's audit trail. The lead behind the application follows its status.
 """
 
+from functools import wraps
+
 import frappe
 from frappe import _
 from frappe.utils import sanitize_html
@@ -89,6 +91,64 @@ class LoanStatusUpdateRequest(BaseModel):
 		return data
 
 
+def _as_str(value) -> str:
+	if value is None:
+		return ""
+	return value if isinstance(value, str) else str(value)
+
+
+def _audit_validation_errors(func):
+	"""Record Rejected audit events when @validate_request rejects the payload before the loop."""
+
+	@wraps(func)
+	def wrapper(*args, **kwargs):
+		res = func(*args, **kwargs)
+		if isinstance(res, dict) and res.get("status") == "error" and res.get("code") == "VALIDATION_ERROR":
+			_record_validation_rejections(kwargs, res)
+		return res
+
+	return wrapper
+
+
+def _record_validation_rejections(params: dict, res: dict) -> None:
+	try:
+		bank = get_user_bank()
+	except Exception:
+		bank = None
+
+	raw = {k: v for k, v in params.items() if k != "cmd"}
+	is_bulk = isinstance(raw.get("applications"), list)
+	items = raw["applications"] if is_bulk else [raw]
+	if not items:
+		items = [raw]
+
+	details = res.get("details")
+	detail_pairs = [(str(k), str(v)) for k, v in details.items()] if isinstance(details, dict) else []
+	has_any_indexed = any(field.startswith("applications.") for field, _msg in detail_pairs)
+
+	for idx, item in enumerate(items):
+		if not isinstance(item, dict):
+			item = {"raw_item": item}
+		prefix = f"applications.{idx}."
+		matched = [
+			f"{field}: {msg}"
+			for field, msg in detail_pairs
+			if field.startswith(prefix) or (not is_bulk and field.startswith("applications.0."))
+		]
+		if is_bulk and has_any_indexed and not matched:
+			continue
+		err = "; ".join(matched) if matched else (res.get("message") or _("Validation failed"))
+		_write_webhook_audit(
+			bank,
+			item,
+			outcome="rejected",
+			event_type="Rejected",
+			event_title=_("Webhook Rejected"),
+			event_description=err,
+			error_message=err,
+		)
+
+
 @route(
 	"/v1/webhooks/loan-applications",
 	methods=("POST",),
@@ -96,6 +156,7 @@ class LoanStatusUpdateRequest(BaseModel):
 	summary="Receive loan application status updates",
 	tier="bank-partner-standard",
 )
+@_audit_validation_errors
 @validate_request(LoanStatusUpdateRequest)
 @handle_api_errors
 @api_doc(summary="Receive loan application status updates", tags=["Inbound Webhooks"])
@@ -134,28 +195,57 @@ def receive_loan_status(**kwargs):
 	# `**kwargs`, not the two names: Frappe passes only the body keys the signature accepts,
 	# so a single update sent as the body itself would arrive empty.
 	applications, single = kwargs["applications"], kwargs.get("single", False)
-	if not get_user_bank():
+	bank = get_user_bank()
+	if not bank:
 		frappe.throw(_("Only a bank's own user can report loan status."), frappe.PermissionError)
 
 	results = []
 	for update in applications:
-		# Frappe commits a POST that returns normally, and handle_api_errors returns the error
-		# envelope without rolling back, so each update's writes go back together.
+		meta = {}
+		# Each item runs inside a savepoint so a failed item's writes roll back together.
+		# In single mode handle_api_errors rolls back the whole request transaction when the
+		# exception propagates, so commit the rejected audit event before re-raising.
 		frappe.db.savepoint("loan_status_update")
 		try:
-			results.append({"status": "success", **_apply_update(update)})
+			res = _apply_update(update, meta)
 		except Exception as e:
 			frappe.db.rollback(save_point="loan_status_update")
+			err = str(e) or e.__class__.__name__
+			_write_webhook_audit(
+				bank,
+				update,
+				outcome="rejected",
+				event_type="Rejected",
+				event_title=_("Webhook Rejected"),
+				event_description=err,
+				error_message=err,
+				meta=meta,
+			)
 			if single:
+				frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 				raise
 			frappe.local.message_log = []
 			results.append(
 				{
 					"status": "error",
 					"external_id": update["loan_application_id"],
-					"message": str(e) or e.__class__.__name__,
+					"message": err,
 				}
 			)
+		else:
+			if res["outcome"] == "unchanged":
+				_write_webhook_audit(
+					bank,
+					update,
+					outcome="unchanged",
+					event_type="Details Updated",
+					event_title=_("No Change"),
+					event_description=_("Reported by the bank as {0} with no changes").format(
+						res.get("application_status") or update.get("status")
+					),
+					meta=meta,
+				)
+			results.append({"status": "success", **res})
 
 	if single:
 		results[0].pop("status")
@@ -168,8 +258,10 @@ def receive_loan_status(**kwargs):
 	)
 
 
-def _apply_update(update: dict) -> dict:
+def _apply_update(update: dict, meta: dict | None = None) -> dict:
 	"""Record or update one bank-reported application, log it, then move it through the workflow."""
+	if meta is None:
+		meta = {}
 	external_id = update["loan_application_id"].strip()
 	if not external_id:
 		frappe.throw(_("loan_application_id cannot be blank."), frappe.ValidationError)
@@ -198,6 +290,7 @@ def _apply_update(update: dict) -> dict:
 	profiles = _farmer_profiles(farmer_id, reported_lead)
 	# The farmer is known by now, so a lead has to be provably theirs.
 	mismatched = bool(reported_lead) and _lead_farmer_id(reported_lead) != farmer_id
+	meta["lead_id_mismatch"] = mismatched
 	valid_reported_lead = None if mismatched else reported_lead
 
 	# No match on external_id yet: if the bank explicitly sent a valid lead that already holds
@@ -206,9 +299,13 @@ def _apply_update(update: dict) -> dict:
 	if not name and valid_reported_lead:
 		name = _find_unbound_application(valid_reported_lead, bank)
 
+	refiled = False
+	old_farmer_id = None
 	if name:
 		doc = frappe.get_doc("A2C Loan Application", name)
+		meta["loan_application"] = doc.name
 		before = doc.as_dict()
+		old_farmer_id = doc.farmer_id
 		if not doc.external_id:
 			doc.external_id = external_id
 		# Filed under another farmer: move it, with the personal details, to the reported one,
@@ -217,6 +314,7 @@ def _apply_update(update: dict) -> dict:
 		refiled = bool(doc.farmer_id and doc.farmer_id != farmer_id) or bool(
 			doc.lead_id and doc_lead_farmer not in (None, "", farmer_id)
 		)
+		meta["refiled"] = refiled
 		if refiled:
 			if valid_reported_lead:
 				target_lead = valid_reported_lead
@@ -243,7 +341,9 @@ def _apply_update(update: dict) -> dict:
 		]
 		status_changed = doc.status != state or doc.stage_label != resolved["stage_label"]
 		if not changes and not status_changed:
-			return _result(doc, "unchanged", mismatched)
+			res = _result(doc, "unchanged", mismatched)
+			meta["application_id_mismatch"] = bool(res.get("application_id_mismatch"))
+			return res
 		# An application at a terminal state is submitted.
 		if doc.docstatus != 0:
 			frappe.throw(
@@ -277,6 +377,9 @@ def _apply_update(update: dict) -> dict:
 		doc.save()
 	else:
 		doc.insert()
+	meta["loan_application"] = doc.name
+	bank_overwritten_from = doc.flags.get("bank_overwritten_from")
+	meta["bank_overwritten"] = bool(bank_overwritten_from)
 
 	# The bank decided in its own system, so the workflow's role gates (a bank agent moves
 	# it, a development agent or farmer submits it) are passed as Administrator, the way
@@ -305,23 +408,92 @@ def _apply_update(update: dict) -> dict:
 		title = _("Details Updated")
 		description = _("Updated {0}").format(", ".join(changes))
 	description += "\n" + _("External ID: {0}").format(external_id)
+	if refiled:
+		description += "\n" + _("Moved from farmer {0} to farmer {1}").format(
+			old_farmer_id or _("unknown"), farmer_id
+		)
+	if bank_overwritten_from:
+		description += "\n" + _("Bank overwritten from {0} to {1} by loan product").format(
+			bank_overwritten_from, doc.bank
+		)
 	if mismatched:
 		description += "\n" + _("Reported with lead {0}, which is not this farmer's").format(reported_lead)
 	actor_label = user_display_email(frappe.session.user)
 	if actor_label:
 		description += f"\nUpdated by: {actor_label}"
 
-	audit_event = frappe.new_doc("A2C Loan Application Audit Event")
-	audit_event.loan_application = doc.name
-	audit_event.bank = doc.bank
-	audit_event.event_type = "Status Changed" if status_changed else "Details Updated"
-	audit_event.event_title = title
-	audit_event.event_description = description
-	audit_event.loan_snapshot = frappe.as_json(_loan_snapshot(doc, before if name else None))
-	# Append-only audit trail; the service user may not hold create on it.
-	audit_event.insert(ignore_permissions=True)
+	res = _result(doc, outcome, mismatched)
+	meta["application_id_mismatch"] = bool(res.get("application_id_mismatch"))
 
-	return _result(doc, outcome, mismatched)
+	_write_webhook_audit(
+		doc.bank,
+		update,
+		outcome=outcome,
+		event_type="Status Changed" if status_changed else "Details Updated",
+		event_title=title,
+		event_description=description,
+		loan_snapshot=frappe.as_json(_loan_snapshot(doc, before if name else None)),
+		meta=meta,
+	)
+	return res
+
+
+def _write_webhook_audit(
+	bank: str | None,
+	update: dict,
+	outcome: str,
+	event_type: str,
+	event_title: str,
+	event_description: str,
+	error_message: str | None = None,
+	loan_snapshot: str | None = None,
+	meta: dict | None = None,
+) -> None:
+	"""Append one A2C Loan Application Audit Event for a webhook item (including rejected ones).
+
+	Best-effort for rejected/unchanged items so a logging failure never hides the webhook result.
+	"""
+	meta = meta or {}
+	raw_id = _as_str(update.get("loan_application_id"))
+	loan_application = meta.get("loan_application")
+	if loan_application and not frappe.db.exists("A2C Loan Application", loan_application):
+		# A newly inserted application may have been rolled back by the item's savepoint.
+		loan_application = None
+	desc = event_description
+	if outcome in ("rejected", "unchanged"):
+		if raw_id.strip():
+			desc += "\n" + _("External ID: {0}").format(raw_id.strip())
+		actor_label = user_display_email(frappe.session.user)
+		if actor_label:
+			desc += f"\nUpdated by: {actor_label}"
+	try:
+		audit_event = frappe.new_doc("A2C Loan Application Audit Event")
+		audit_event.update(
+			{
+				"loan_application": loan_application,
+				"bank": bank,
+				"event_type": event_type,
+				"event_title": event_title,
+				"event_description": desc,
+				"loan_snapshot": loan_snapshot,
+				"outcome": outcome,
+				"external_id": raw_id.strip(),
+				"loan_application_id_raw": raw_id,
+				"farmer_id": _as_str(update.get("farmer_id")) or None,
+				"reported_lead_id": _as_str(update.get("lead_id")) or None,
+				"reported_status": _as_str(update.get("status")) or None,
+				"error_message": error_message,
+				"lead_id_mismatch": int(bool(meta.get("lead_id_mismatch"))),
+				"application_id_mismatch": int(bool(meta.get("application_id_mismatch"))),
+				"refiled": int(bool(meta.get("refiled"))),
+				"bank_overwritten": int(bool(meta.get("bank_overwritten"))),
+				"request_payload": frappe.as_json(update),
+			}
+		)
+		# Append-only audit trail; the service user may not hold create on it.
+		audit_event.insert(ignore_permissions=True)
+	except Exception:
+		frappe.log_error(title="Loan status webhook audit insert failed", defer_insert=True)
 
 
 def _find_unbound_application(lead_id: str, bank: str) -> str | None:
