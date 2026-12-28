@@ -248,6 +248,7 @@ class CMRequestError(frappe.ValidationError):
 		self.error_code = error_code
 		self.status_code = status_code
 
+
 # The composite refuses a query with `{"error": reason, "detail": ...}`, or answers 200 with
 # `header.status` "rjct" and a `status_reason_code`.
 AL_ERROR_MESSAGES = {
