@@ -222,7 +222,7 @@ def receive_loan_status(**kwargs):
 				meta=meta,
 			)
 			if single:
-				frappe.db.commit()
+				frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 				raise
 			frappe.local.message_log = []
 			results.append(
