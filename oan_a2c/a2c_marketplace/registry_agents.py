@@ -3,8 +3,8 @@
 Two kinds, one list:
 - `da`: Development Agents, from the DA registry, narrowed to the lead's kebele.
 - `bank_agent`: Bank Agents, from the Participant Registry's Staff register, narrowed to the
-  caller's bank and the lead's woreda. The woreda is matched on its code, and on its name
-  only for a record without one: the registry does not set the name when A2C writes the code.
+  caller's bank and the lead's woreda. The woreda is matched from the full record's hierarchy,
+  with flat registry columns used only for old records without a hierarchy.
 
 Every read uses one `staff`-realm service account. A bank login reaches both registries;
 any other login (the ATI helpdesk) reaches the DA registry only. The DA scope is the same
@@ -22,6 +22,7 @@ import requests
 from frappe import _
 
 from oan_a2c.a2c_marketplace.permissions import get_user_bank
+from oan_a2c.a2c_marketplace.registry_location import location_fields
 from oan_a2c.api.v1.consent.openg2p_client import _csrf_headers, _display_value, _search_envelope
 
 DA = "da"
@@ -131,8 +132,8 @@ def _same(a, b) -> bool:
 def _bank_agents_in_woreda(partner_id, woreda, woreda_code, search) -> list[dict]:
 	"""Every Bank Agent hit of `partner_id` in the woreda.
 
-	The search neither returns nor filters on the woreda code, so each of the bank's agents is
-	read in full. A record with a code is matched on it alone, as its name can be out of date.
+	The search neither returns nor filters on the hierarchy, so each of the bank's agents is
+	read in full. The hierarchy code is preferred; the name handles an unlinked A2C woreda.
 	"""
 	from oan_a2c.a2c_marketplace.registry_staff import get_record
 
@@ -151,12 +152,9 @@ def _bank_agents_in_woreda(partner_id, woreda, woreda_code, search) -> list[dict
 				and _email(h)
 			):
 				continue
-			code = get_record(h.get("internal_record_id")).get("geo_lowest_level_value_id")
-			if (
-				_same(code.removeprefix("woreda-"), woreda_code)
-				if code
-				else _same(_display_value(h, "woreda_name"), woreda)
-			):
+			location = location_fields(get_record(h.get("internal_record_id")))
+			code = location.get("woreda_code")
+			if _same(code, woreda_code) if woreda_code else _same(location.get("woreda_name"), woreda):
 				found.append(h)
 		if len(hits) < SCAN_PAGE:
 			return found
@@ -180,35 +178,11 @@ def list_agents(
 		partner_id = frappe.db.get_value("A2C Participating Bank", bank, "partner_id")
 		if not (s.participant_registry_api_url and s.staff_register_id and partner_id):
 			return [], False
-		if woreda_code:
-			hits = _bank_agents_in_woreda(partner_id, woreda, woreda_code, search)
-			page = hits[start : start + page_length]
-			return [_agent(BANK_AGENT, h, _email(h), woreda) for h in page], len(hits) > start + page_length
-		# A lead whose place is not linked to the area tree has only the woreda's name.
-		if not woreda:
+		if not (woreda_code or woreda):
 			return [], False
-		hits = _search(
-			s.participant_registry_api_url,
-			s.staff_register_id,
-			_service_token(),
-			search,
-			{
-				"organisation_id": {"eq": partner_id},
-				"role": {"eq": BANK_AGENT_ROLE},
-				"woreda_name": {"eq": woreda},
-			},
-			start,
-			page_length,
-		)
-		agents = [
-			_agent(BANK_AGENT, h, _email(h), woreda)
-			for h in hits
-			if _same(_display_value(h, "organisation_id"), partner_id)
-			and _same(_display_value(h, "role"), BANK_AGENT_ROLE)
-			and _same(_display_value(h, "woreda_name"), woreda)
-			and _email(h)
-		]
-		return agents, len(hits) == page_length
+		hits = _bank_agents_in_woreda(partner_id, woreda, woreda_code, search)
+		page = hits[start : start + page_length]
+		return [_agent(BANK_AGENT, h, _email(h), woreda) for h in page], len(hits) > start + page_length
 
 	if not (s.da_registry_api_url and s.da_register_id and kebele):
 		return [], False
