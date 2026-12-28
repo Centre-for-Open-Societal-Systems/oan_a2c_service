@@ -324,7 +324,8 @@ def resync_bank(registry_id: str) -> dict:
 		(hit, status)
 		for status in (ACTIVE, INACTIVE)
 		for hit in _organisations(status)
-		if registry_id in {str(hit.get("functional_record_id") or ""), str(hit.get("internal_record_id") or "")}
+		if registry_id
+		in {str(hit.get("functional_record_id") or ""), str(hit.get("internal_record_id") or "")}
 	]
 	if len(matches) != 1:
 		frappe.throw(

@@ -35,9 +35,7 @@ def location_fields(record: dict) -> dict:
 	hierarchy = _hierarchy(record.get("geo_code_hierarchy_json"))
 	if not hierarchy:
 		return {
-			f"{level}_{kind}": record.get(f"{level}_{kind}")
-			for level in LEVELS
-			for kind in ("name", "code")
+			f"{level}_{kind}": record.get(f"{level}_{kind}") for level in LEVELS for kind in ("name", "code")
 		}
 
 	values = {f"{level}_{kind}": None for level in LEVELS for kind in ("name", "code")}

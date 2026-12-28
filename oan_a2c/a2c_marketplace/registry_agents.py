@@ -154,11 +154,7 @@ def _bank_agents_in_woreda(partner_id, woreda, woreda_code, search) -> list[dict
 				continue
 			location = location_fields(get_record(h.get("internal_record_id")))
 			code = location.get("woreda_code")
-			if (
-				_same(code, woreda_code)
-				if woreda_code
-				else _same(location.get("woreda_name"), woreda)
-			):
+			if _same(code, woreda_code) if woreda_code else _same(location.get("woreda_name"), woreda):
 				found.append(h)
 		if len(hits) < SCAN_PAGE:
 			return found

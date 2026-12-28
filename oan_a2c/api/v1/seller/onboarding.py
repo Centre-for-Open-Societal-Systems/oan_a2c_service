@@ -17,7 +17,6 @@ from oan_auth_service.api.utils import (
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from oan_a2c.a2c_marketplace import registry_staff
-from oan_a2c.a2c_marketplace.registry_location import location_fields
 from oan_a2c.a2c_marketplace.administrative_area import location_names
 from oan_a2c.a2c_marketplace.bank_profile import (
 	ENTITY_TYPE,
@@ -41,6 +40,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	outranks,
 	role_grants,
 )
+from oan_a2c.a2c_marketplace.registry_location import location_fields
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_AGENT_ROLE, BANK_APPLICANT_ROLE
 from oan_a2c.api.auth import (
 	_resolve_gender,
@@ -933,9 +933,7 @@ def get_team_member(email: str, member_id: str | None = None):
 	woreda_code = location.get("woreda_code")
 	woreda = woreda_code
 	names = {f"{level}_name": location.get(f"{level}_name") for level in ("region", "zone", "woreda")}
-	area = woreda and frappe.db.get_value(
-		"A2C Administrative Area", {"code": woreda, "level_name": "Woreda"}
-	)
+	area = woreda and frappe.db.get_value("A2C Administrative Area", {"code": woreda, "level_name": "Woreda"})
 	if area:
 		woreda = area
 		place = location_names(area)
