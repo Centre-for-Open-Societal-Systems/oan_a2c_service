@@ -208,6 +208,7 @@ class A2CLoanApplication(Document):
 			return
 
 		if self.bank != product_bank:
+			self.flags.bank_overwritten_from = self.bank
 			self.bank = product_bank
 
 	def _sync_loan_type_from_product(self):
