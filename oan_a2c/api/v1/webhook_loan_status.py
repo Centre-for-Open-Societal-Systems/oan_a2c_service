@@ -110,6 +110,33 @@ def _audit_validation_errors(func):
 	return wrapper
 
 
+def _resolve_invalid_target(bank: str | None, item: dict) -> tuple[str | None, str | None]:
+	"""Resolve which application or lead an Invalid webhook event belongs to.
+
+	Matches an existing application by (bank, stripped external_id); else falls back to the
+	reported lead_id only if it exists and belongs to the reported farmer_id.
+	"""
+	ext_id = _as_str(item.get("loan_application_id")).strip()
+	if bank and ext_id:
+		app_row = frappe.db.get_value(
+			"A2C Loan Application",
+			{"bank": bank, "external_id": ext_id},
+			["name", "lead_id"],
+			as_dict=True,
+		)
+		if app_row:
+			return app_row.get("name"), app_row.get("lead_id")
+
+	reported_lead = _as_str(item.get("lead_id")).strip()
+	farmer_id = _as_str(item.get("farmer_id")).strip()
+	if reported_lead and frappe.db.exists("A2C Lead", reported_lead):
+		lead_farmer = _lead_farmer_id(reported_lead)
+		if farmer_id and lead_farmer == farmer_id:
+			return None, reported_lead
+
+	return None, None
+
+
 def _record_validation_rejections(params: dict, res: dict) -> None:
 	try:
 		bank = get_user_bank()
@@ -138,14 +165,16 @@ def _record_validation_rejections(params: dict, res: dict) -> None:
 		if is_bulk and has_any_indexed and not matched:
 			continue
 		err = "; ".join(matched) if matched else (res.get("message") or _("Validation failed"))
+		app_name, lead_name = _resolve_invalid_target(bank, item)
 		_write_webhook_audit(
 			bank,
 			item,
-			outcome="rejected",
-			event_type="Rejected",
-			event_title=_("Webhook Rejected"),
+			outcome="invalid",
+			event_type="Invalid",
+			event_title=_("Invalid update from bank"),
 			event_description=err,
 			error_message=err,
+			meta={"loan_application": app_name, "lead": lead_name},
 		)
 
 
@@ -211,12 +240,19 @@ def receive_loan_status(**kwargs):
 		except Exception as e:
 			frappe.db.rollback(save_point="loan_status_update")
 			err = str(e) or e.__class__.__name__
+			app_name = meta.get("loan_application")
+			lead_name = meta.get("lead")
+			if not app_name or not frappe.db.exists("A2C Loan Application", app_name):
+				app_name, fallback_lead = _resolve_invalid_target(bank, update)
+				lead_name = lead_name or fallback_lead
+			meta["loan_application"] = app_name
+			meta["lead"] = lead_name
 			_write_webhook_audit(
 				bank,
 				update,
-				outcome="rejected",
-				event_type="Rejected",
-				event_title=_("Webhook Rejected"),
+				outcome="invalid",
+				event_type="Invalid",
+				event_title=_("Invalid update from bank"),
 				event_description=err,
 				error_message=err,
 				meta=meta,
@@ -460,17 +496,21 @@ def _write_webhook_audit(
 		# A newly inserted application may have been rolled back by the item's savepoint.
 		loan_application = None
 	desc = event_description
-	if outcome in ("rejected", "unchanged"):
+	if outcome in ("invalid", "unchanged"):
 		if raw_id.strip():
 			desc += "\n" + _("External ID: {0}").format(raw_id.strip())
 		actor_label = user_display_email(frappe.session.user)
 		if actor_label:
 			desc += f"\nUpdated by: {actor_label}"
+	lead = meta.get("lead")
+	if lead and not frappe.db.exists("A2C Lead", lead):
+		lead = None
 	try:
 		audit_event = frappe.new_doc("A2C Loan Application Audit Event")
 		audit_event.update(
 			{
 				"loan_application": loan_application,
+				"lead": lead,
 				"bank": bank,
 				"event_type": event_type,
 				"event_title": event_title,
