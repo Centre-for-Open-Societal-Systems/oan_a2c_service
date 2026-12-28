@@ -17,6 +17,7 @@ import re
 
 import frappe
 import requests
+from frappe import _
 
 from oan_a2c.a2c_marketplace.registry_agents import (
 	TIMEOUT,
@@ -318,7 +319,7 @@ def resync_bank(registry_id: str) -> dict:
 	frappe.only_for("System Manager")
 	registry_id = str(registry_id or "").strip()
 	if not registry_id:
-		frappe.throw("A registry record ID is required.", frappe.ValidationError)
+		frappe.throw(_("A registry record ID is required."), frappe.ValidationError)
 
 	matches = [
 		(hit, status)
@@ -329,12 +330,14 @@ def resync_bank(registry_id: str) -> dict:
 	]
 	if len(matches) != 1:
 		frappe.throw(
-			f"Expected one registry organisation for {registry_id}; found {len(matches)}.",
+			_("Expected one registry organisation for {0}; found {1}.").format(registry_id, len(matches)),
 			frappe.ValidationError,
 		)
 	partner_id = str(_display_value(matches[0][0], "partner_id") or "").strip()
 	if not partner_id:
-		frappe.throw(f"Registry organisation {registry_id} has no partner_id.", frappe.ValidationError)
+		frappe.throw(
+			_("Registry organisation {0} has no partner_id.").format(registry_id), frappe.ValidationError
+		)
 	frappe.cache().delete_value(f"bank_registry_seen:{partner_id}")
 	hit, status = matches[0]
 	result = _apply(hit, status)
