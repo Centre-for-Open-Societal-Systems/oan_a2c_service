@@ -48,3 +48,4 @@ oan_a2c.patches.grant_lead_reject_permission
 oan_a2c.patches.grant_ati_helpdesk_loan_terms
 oan_a2c.patches.backfill_location_codes
 oan_a2c.patches.default_farmer_id_pattern
+oan_a2c.patches.rename_webhook_rejected_audit_events

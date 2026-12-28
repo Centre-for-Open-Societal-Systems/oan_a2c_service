@@ -8,6 +8,7 @@
  "engine": "InnoDB",
  "field_order": [
   "loan_application",
+  "lead",
   "bank",
   "event_type",
   "event_title",
@@ -36,6 +37,15 @@
    "options": "A2C Loan Application"
   },
   {
+   "fieldname": "lead",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Lead",
+   "options": "A2C Lead",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
    "fieldname": "bank",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -48,7 +58,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Event Type",
-   "options": "Status Changed\nDetails Updated\nDocument Uploaded\nDocument Deleted\nRejected",
+   "options": "Status Changed\nDetails Updated\nDocument Uploaded\nDocument Deleted\nInvalid",
    "reqd": 1
   },
   {
@@ -82,7 +92,7 @@
    "fieldtype": "Select",
    "in_standard_filter": 1,
    "label": "Outcome",
-   "options": "\ncreated\nupdated\nunchanged\nrejected",
+   "options": "\ncreated\nupdated\nunchanged\ninvalid",
    "read_only": 1
   },
   {
