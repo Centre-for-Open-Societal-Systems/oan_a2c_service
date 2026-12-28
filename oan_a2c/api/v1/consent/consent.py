@@ -723,11 +723,7 @@ def verify_otp(**kwargs):
 					else:
 						lead_status = current_status
 				frappe.response["http_status_code"] = 429
-				message = (
-					_("Maximum OTP verification attempts reached. Lead rejected: OTP verification failed.")
-					if lead_rejected
-					else _("Maximum OTP verification attempts reached.")
-				)
+				message = _("Too many incorrect attempts. Consent could not be verified.")
 				return error_response(
 					message=message,
 					code="OTP_VERIFICATION_FAILED",
@@ -741,11 +737,12 @@ def verify_otp(**kwargs):
 				)
 
 			frappe.response["http_status_code"] = 400
-			message = (
-				_("Incorrect OTP. {0} attempt(s) remaining.").format(attempts_left)
-				if attempts_left is not None
-				else _("Incorrect OTP. Please try again.")
-			)
+			if attempts_left == 1:
+				message = _("Incorrect code. 1 attempt left.")
+			elif attempts_left is not None:
+				message = _("Incorrect code. {0} attempts left.").format(attempts_left)
+			else:
+				message = _("Incorrect code. Please try again.")
 			return error_response(
 				message=message,
 				code="OTP_INVALID",

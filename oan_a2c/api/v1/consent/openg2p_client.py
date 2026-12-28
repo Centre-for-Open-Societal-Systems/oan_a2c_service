@@ -232,10 +232,10 @@ CM_ERROR_MESSAGES = {
 	"subject_otp_limit_reached": "Too many OTPs have been sent to this farmer. Please try again later.",
 	"resend_too_soon": "Please wait a minute before requesting another OTP.",
 	"resend_limit_reached": "The OTP resend limit has been reached. Please start a new consent request.",
-	"otp_invalid": "Incorrect OTP. Please try again.",
-	"otp_expired": "The OTP has expired. Please resend the OTP.",
-	"too_many_attempts": "Maximum OTP verification attempts reached.",
-	"otp_failure_limit_reached": "Maximum OTP verification attempts reached.",
+	"otp_invalid": "Incorrect code. Please try again.",
+	"otp_expired": "This code has expired. Request a new code.",
+	"too_many_attempts": "Too many incorrect attempts. Consent could not be verified.",
+	"otp_failure_limit_reached": "Too many incorrect attempts. Consent could not be verified.",
 	"not_found": "The consent request was not found.",
 }
 
