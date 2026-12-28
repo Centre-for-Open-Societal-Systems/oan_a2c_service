@@ -326,19 +326,19 @@ def _apply_update(update: dict) -> dict:
 
 def _find_unbound_application(lead_id: str, bank: str) -> str | None:
 	"""Find an A2C-created application on `lead_id` for `bank` with no `external_id` yet."""
-	rows = frappe.db.sql(
-		"""
-		SELECT name FROM `tabA2C Loan Application`
-		WHERE lead_id = %s
-		  AND bank = %s
-		  AND (external_id IS NULL OR external_id = '')
-		  AND docstatus != 2
-		ORDER BY creation DESC, name DESC
-		LIMIT 1
-		FOR UPDATE
-		""",
-		(lead_id, bank),
-		pluck=True,
+	app = frappe.qb.DocType("A2C Loan Application")
+	rows = (
+		frappe.qb.from_(app)
+		.select(app.name)
+		.where(app.lead_id == lead_id)
+		.where(app.bank == bank)
+		.where((app.external_id.isnull()) | (app.external_id == ""))
+		.where(app.docstatus != 2)
+		.orderby(app.creation, order=frappe.qb.desc)
+		.orderby(app.name, order=frappe.qb.desc)
+		.limit(1)
+		.for_update()
+		.run(pluck=True)
 	)
 	return rows[0] if rows else None
 
