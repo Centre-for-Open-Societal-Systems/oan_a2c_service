@@ -6,6 +6,8 @@ a later report with anything changed updates it, and every change is written to 
 application's audit trail. The lead behind the application follows its status.
 """
 
+from functools import wraps
+
 import frappe
 from frappe import _
 from frappe.utils import sanitize_html
@@ -89,6 +91,64 @@ class LoanStatusUpdateRequest(BaseModel):
 		return data
 
 
+def _as_str(value) -> str:
+	if value is None:
+		return ""
+	return value if isinstance(value, str) else str(value)
+
+
+def _audit_validation_errors(func):
+	"""Record Rejected audit events when @validate_request rejects the payload before the loop."""
+
+	@wraps(func)
+	def wrapper(*args, **kwargs):
+		res = func(*args, **kwargs)
+		if isinstance(res, dict) and res.get("status") == "error" and res.get("code") == "VALIDATION_ERROR":
+			_record_validation_rejections(kwargs, res)
+		return res
+
+	return wrapper
+
+
+def _record_validation_rejections(params: dict, res: dict) -> None:
+	try:
+		bank = get_user_bank()
+	except Exception:
+		bank = None
+
+	raw = {k: v for k, v in params.items() if k != "cmd"}
+	is_bulk = isinstance(raw.get("applications"), list)
+	items = raw["applications"] if is_bulk else [raw]
+	if not items:
+		items = [raw]
+
+	details = res.get("details")
+	detail_pairs = [(str(k), str(v)) for k, v in details.items()] if isinstance(details, dict) else []
+	has_any_indexed = any(field.startswith("applications.") for field, _msg in detail_pairs)
+
+	for idx, item in enumerate(items):
+		if not isinstance(item, dict):
+			item = {"raw_item": item}
+		prefix = f"applications.{idx}."
+		matched = [
+			f"{field}: {msg}"
+			for field, msg in detail_pairs
+			if field.startswith(prefix) or (not is_bulk and field.startswith("applications.0."))
+		]
+		if is_bulk and has_any_indexed and not matched:
+			continue
+		err = "; ".join(matched) if matched else (res.get("message") or _("Validation failed"))
+		_write_webhook_audit(
+			bank,
+			item,
+			outcome="rejected",
+			event_type="Rejected",
+			event_title=_("Webhook Rejected"),
+			event_description=err,
+			error_message=err,
+		)
+
+
 @route(
 	"/v1/webhooks/loan-applications",
 	methods=("POST",),
@@ -96,6 +156,7 @@ class LoanStatusUpdateRequest(BaseModel):
 	summary="Receive loan application status updates",
 	tier="bank-partner-standard",
 )
+@_audit_validation_errors
 @validate_request(LoanStatusUpdateRequest)
 @handle_api_errors
 @api_doc(summary="Receive loan application status updates", tags=["Inbound Webhooks"])
@@ -141,8 +202,9 @@ def receive_loan_status(**kwargs):
 	results = []
 	for update in applications:
 		meta = {}
-		# Frappe commits a POST that returns normally, and handle_api_errors returns the error
-		# envelope without rolling back, so each update's writes go back together.
+		# Each item runs inside a savepoint so a failed item's writes roll back together.
+		# In single mode handle_api_errors rolls back the whole request transaction when the
+		# exception propagates, so commit the rejected audit event before re-raising.
 		frappe.db.savepoint("loan_status_update")
 		try:
 			res = _apply_update(update, meta)
@@ -160,6 +222,7 @@ def receive_loan_status(**kwargs):
 				meta=meta,
 			)
 			if single:
+				frappe.db.commit()
 				raise
 			frappe.local.message_log = []
 			results.append(
@@ -376,7 +439,7 @@ def _apply_update(update: dict, meta: dict | None = None) -> dict:
 
 
 def _write_webhook_audit(
-	bank: str,
+	bank: str | None,
 	update: dict,
 	outcome: str,
 	event_type: str,
@@ -391,7 +454,7 @@ def _write_webhook_audit(
 	Best-effort for rejected/unchanged items so a logging failure never hides the webhook result.
 	"""
 	meta = meta or {}
-	raw_id = update.get("loan_application_id") or ""
+	raw_id = _as_str(update.get("loan_application_id"))
 	loan_application = meta.get("loan_application")
 	if loan_application and not frappe.db.exists("A2C Loan Application", loan_application):
 		# A newly inserted application may have been rolled back by the item's savepoint.
@@ -416,9 +479,9 @@ def _write_webhook_audit(
 				"outcome": outcome,
 				"external_id": raw_id.strip(),
 				"loan_application_id_raw": raw_id,
-				"farmer_id": update.get("farmer_id"),
-				"reported_lead_id": update.get("lead_id"),
-				"reported_status": update.get("status"),
+				"farmer_id": _as_str(update.get("farmer_id")) or None,
+				"reported_lead_id": _as_str(update.get("lead_id")) or None,
+				"reported_status": _as_str(update.get("status")) or None,
 				"error_message": error_message,
 				"lead_id_mismatch": int(bool(meta.get("lead_id_mismatch"))),
 				"application_id_mismatch": int(bool(meta.get("application_id_mismatch"))),
