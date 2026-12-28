@@ -212,12 +212,18 @@ def _apply_update(update: dict) -> dict:
 		if not doc.external_id:
 			doc.external_id = external_id
 		# Filed under another farmer: move it, with the personal details, to the reported one,
-		# keeping its existing lead_id unless the bank explicitly sent a valid lead for that farmer.
+		# keeping its existing lead_id only if that lead belongs to the reported farmer.
+		doc_lead_farmer = _lead_farmer_id(doc.lead_id) if doc.lead_id else None
 		refiled = bool(doc.farmer_id and doc.farmer_id != farmer_id) or bool(
-			doc.lead_id and _lead_farmer_id(doc.lead_id) not in (None, "", farmer_id)
+			doc.lead_id and doc_lead_farmer not in (None, "", farmer_id)
 		)
 		if refiled:
-			target_lead = valid_reported_lead or doc.lead_id
+			if valid_reported_lead:
+				target_lead = valid_reported_lead
+			elif doc.lead_id and doc_lead_farmer == farmer_id:
+				target_lead = doc.lead_id
+			else:
+				target_lead = _pick_default_lead(profiles)
 			doc.update(_farmer_fields(farmer_id, target_lead, profiles, name))
 		probe = frappe._dict(doc.as_dict())
 		_set_details(probe, update, state)
