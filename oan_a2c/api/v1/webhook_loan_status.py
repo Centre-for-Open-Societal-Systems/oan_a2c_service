@@ -63,7 +63,11 @@ class LoanStatusUpdate(BaseModel):
 	lead_id: str | None = Field(
 		None,
 		max_length=140,
-		description="Used only if it is this farmer's lead; else the farmer's latest lead is used.",
+		description=(
+			"For an existing application, must match its linked lead (or attach when none is linked), "
+			"otherwise the update is refused as Invalid. For a new application, used only if it is this "
+			"farmer's lead; else a suitable lead for the farmer is used."
+		),
 	)
 	loan_details: LoanDetails
 	status: str = Field(
@@ -209,12 +213,13 @@ def receive_loan_status(**kwargs):
 	hold no profile of is refused if the registry does not have them either. Until the farmer consents, the application carries their name and farmer id,
 	not their Fayda ID or contact details from their profile.
 
-	Each update is matched on (bank, loan_application_id). `farmer_id` comes first: a
-	`lead_id` that is not that farmer's is not used, the application is filed against the
-	farmer's latest lead (else no lead) and the audit trail notes the mismatch.
-	  - new: the application is recorded and moved to the reported status;
+	Each update is matched on (bank, loan_application_id). On a matched application, any
+	conflict with its `farmer_id` or linked `lead_id` is refused as Invalid and nothing on
+	the application changes.
+	  - new: the application is recorded and moved to the reported status (if a `lead_id` is
+	    not this farmer's, it is ignored and a suitable lead for the farmer is used);
 	  - known, something changed: the details and status are updated, and an audit event
-	    records the change. One filed under another farmer is moved to the reported one;
+	    records the change;
 	  - known, nothing changed: left alone.
 	The lead follows the application to "Loan <state>" (a2c_marketplace.lead_workflow.sync_lead_with_loan).
 
@@ -301,7 +306,9 @@ def _apply_update(update: dict, meta: dict | None = None) -> dict:
 	external_id = update["loan_application_id"].strip()
 	if not external_id:
 		frappe.throw(_("loan_application_id cannot be blank."), frappe.ValidationError)
-	farmer_id = update["farmer_id"]
+	farmer_id = update["farmer_id"].strip()
+	if not farmer_id:
+		frappe.throw(_("farmer_id cannot be blank."), frappe.ValidationError)
 
 	bank = get_user_bank()
 
@@ -320,12 +327,39 @@ def _apply_update(update: dict, meta: dict | None = None) -> dict:
 	name = frappe.db.get_value(
 		"A2C Loan Application", {"bank": bank, "external_id": external_id}, "name", for_update=True
 	)
-	reported_lead = update.get("lead_id")
+	reported_lead = (update.get("lead_id") or "").strip() or None
 	if reported_lead and not frappe.db.exists("A2C Lead", reported_lead):
 		frappe.throw(_("Lead {0} not found").format(reported_lead), frappe.DoesNotExistError)
+
+	# Check farmer conflict on an already-matched application before calling _farmer_profiles so a
+	# refused refiled update never touches the registry or mutates any Farmer Profile.
+	if name:
+		existing_doc = frappe.db.get_value(
+			"A2C Loan Application", name, ["name", "farmer_id", "lead_id"], as_dict=True
+		)
+		doc_farmer_id = (existing_doc.get("farmer_id") or "").strip()
+		doc_lead_id = (existing_doc.get("lead_id") or "").strip() or None
+		doc_lead_farmer = (_lead_farmer_id(doc_lead_id) or "").strip() if doc_lead_id else ""
+		refiled = bool(doc_farmer_id and doc_farmer_id != farmer_id) or bool(
+			doc_lead_id and doc_lead_farmer and doc_lead_farmer != farmer_id
+		)
+		if refiled:
+			meta["loan_application"] = name
+			meta["lead"] = doc_lead_id
+			meta["refiled"] = True
+			existing_farmer = (
+				doc_farmer_id if doc_farmer_id and doc_farmer_id != farmer_id else doc_lead_farmer
+			)
+			frappe.throw(
+				_("Application {0} belongs to farmer {1}, not {2}.").format(
+					external_id, existing_farmer, farmer_id
+				),
+				frappe.ValidationError,
+			)
+
 	profiles = _farmer_profiles(farmer_id, reported_lead)
 	# The farmer is known by now, so a lead has to be provably theirs.
-	mismatched = bool(reported_lead) and _lead_farmer_id(reported_lead) != farmer_id
+	mismatched = bool(reported_lead) and (_lead_farmer_id(reported_lead) or "").strip() != farmer_id
 	meta["lead_id_mismatch"] = mismatched
 	valid_reported_lead = None if mismatched else reported_lead
 
@@ -335,30 +369,49 @@ def _apply_update(update: dict, meta: dict | None = None) -> dict:
 	if not name and valid_reported_lead:
 		name = _find_unbound_application(valid_reported_lead, bank)
 
-	refiled = False
-	old_farmer_id = None
 	if name:
 		doc = frappe.get_doc("A2C Loan Application", name)
 		meta["loan_application"] = doc.name
+		meta["lead"] = doc.lead_id
 		before = doc.as_dict()
-		old_farmer_id = doc.farmer_id
+		doc_farmer_id = (doc.farmer_id or "").strip()
+		doc_lead_id = (doc.lead_id or "").strip() or None
+		# Refuse farmer or lead conflicts on a matched application (including one just bound by
+		# blank external_id) instead of silently moving or ignoring them.
+		doc_lead_farmer = (_lead_farmer_id(doc_lead_id) or "").strip() if doc_lead_id else ""
+		refiled = bool(doc_farmer_id and doc_farmer_id != farmer_id) or bool(
+			doc_lead_id and doc_lead_farmer and doc_lead_farmer != farmer_id
+		)
+		if refiled:
+			meta["refiled"] = True
+			existing_farmer = (
+				doc_farmer_id if doc_farmer_id and doc_farmer_id != farmer_id else doc_lead_farmer
+			)
+			frappe.throw(
+				_("Application {0} belongs to farmer {1}, not {2}.").format(
+					external_id, existing_farmer, farmer_id
+				),
+				frappe.ValidationError,
+			)
+		if mismatched:
+			meta["lead_id_mismatch"] = True
+			frappe.throw(
+				_("Lead {0} does not belong to farmer {1}.").format(reported_lead, farmer_id),
+				frappe.ValidationError,
+			)
+		if valid_reported_lead and doc_lead_id and valid_reported_lead != doc_lead_id:
+			meta["lead_id_mismatch"] = True
+			frappe.throw(
+				_("Application {0} is linked to lead {1}, not {2}.").format(
+					external_id, doc_lead_id, valid_reported_lead
+				),
+				frappe.ValidationError,
+			)
 		if not doc.external_id:
 			doc.external_id = external_id
-		# Filed under another farmer: move it, with the personal details, to the reported one,
-		# keeping its existing lead_id only if that lead belongs to the reported farmer.
-		doc_lead_farmer = _lead_farmer_id(doc.lead_id) if doc.lead_id else None
-		refiled = bool(doc.farmer_id and doc.farmer_id != farmer_id) or bool(
-			doc.lead_id and doc_lead_farmer not in (None, "", farmer_id)
-		)
-		meta["refiled"] = refiled
-		if refiled:
-			if valid_reported_lead:
-				target_lead = valid_reported_lead
-			elif doc.lead_id and doc_lead_farmer == farmer_id:
-				target_lead = doc.lead_id
-			else:
-				target_lead = _pick_default_lead(profiles)
-			doc.update(_farmer_fields(farmer_id, target_lead, profiles, name))
+		if valid_reported_lead and not doc_lead_id:
+			doc.update(_farmer_fields(farmer_id, valid_reported_lead, profiles, name))
+			meta["lead"] = doc.lead_id
 		probe = frappe._dict(doc.as_dict())
 		_set_details(probe, update, state)
 		changes = [
@@ -444,10 +497,6 @@ def _apply_update(update: dict, meta: dict | None = None) -> dict:
 		title = _("Details Updated")
 		description = _("Updated {0}").format(", ".join(changes))
 	description += "\n" + _("External ID: {0}").format(external_id)
-	if refiled:
-		description += "\n" + _("Moved from farmer {0} to farmer {1}").format(
-			old_farmer_id or _("unknown"), farmer_id
-		)
 	if bank_overwritten_from:
 		description += "\n" + _("Bank overwritten from {0} to {1} by loan product").format(
 			bank_overwritten_from, doc.bank
@@ -703,7 +752,7 @@ def _farmer_fields(farmer_id: str, lead_id: str | None, profiles: list[str], app
 def _set_details(doc, update: dict, state: str) -> None:
 	"""Copy the reported loan details onto the application (or a dict standing in for it)."""
 	details = update["loan_details"]
-	doc.farmer_id = update["farmer_id"]
+	doc.farmer_id = update["farmer_id"].strip()
 	doc.loan_amount = doc.requested_amount = details["amount"]
 	# At a Success-styled state (Approved, Disbursed) the amount is the one the bank lends.
 	if frappe.get_cached_value("Workflow State", state, "style") == "Success":

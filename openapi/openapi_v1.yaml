@@ -5954,7 +5954,9 @@ components:
           type: string
           nullable: true
           maxLength: 140
-          description: Used only if it is this farmer's lead; else the farmer's latest lead is used.
+          description: For an existing application, must match its linked lead (or attach when none is
+            linked), otherwise the update is refused as Invalid. For a new application, used only if it
+            is this farmer's lead; else a suitable lead for the farmer is used.
         loan_details:
           $ref: '#/components/schemas/LoanStatusDetails'
         status:
