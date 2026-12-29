@@ -36,6 +36,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 )
 from oan_a2c.a2c_marketplace.stages import (
 	build_status_payloads,
+	get_stage_map,
 	get_visible_stages,
 	resolve_status_filter,
 	status_payload,
@@ -47,6 +48,7 @@ from oan_a2c.api.utils import (
 	assert_product_bank_active,
 	check_status_transition,
 	file_download_response,
+	resolve_workflow_transition,
 )
 from oan_a2c.api.v1.consent.bene360 import extract_identifier, extract_profile_fields
 from oan_a2c.api.v1.consent.registry_view import build_registry_view
@@ -603,6 +605,32 @@ def update_basic_profile(
 	)
 
 
+def _allowed_stages_for_user(doc) -> list[dict]:
+	"""Return the bank stages the current user may move `doc` to, per the active workflow."""
+	if doc.docstatus != 0 or not frappe.has_permission("A2C Loan Application", "report"):
+		return []
+
+	current_state = doc.get("workflow_state") or doc.status
+	roles = frappe.get_roles()
+	allowed = []
+	for stage_id, info in get_stage_map(doc.bank).items():
+		if stage_id == doc.stage_id:
+			continue
+		target_archetype = info["archetype_state"]
+		if target_archetype == current_state or resolve_workflow_transition(
+			doc, target_archetype, roles=roles
+		)["allowed"]:
+			allowed.append(
+				{
+					"stage_id": stage_id,
+					"label": info["label"],
+					"archetype_state": target_archetype,
+					"sequence": info["sequence"],
+				}
+			)
+	return allowed
+
+
 @route(
 	"/v1/loan-applications/<application_id>/full-profile",
 	methods=("GET",),
@@ -653,6 +681,7 @@ def get_full_profile(**kwargs):
 		"sequence": status_info["sequence"],
 		"is_terminal": status_info["is_terminal"],
 		"is_successful": status_info["is_successful"],
+		"allowed_stages": _allowed_stages_for_user(doc),
 		"loan_officer": user_display_email(doc.loan_officer) if doc.loan_officer else None,
 		"loan_officer_name": loan_officer_name,
 		"creation": to_tz_aware_iso(doc.creation),
@@ -1357,8 +1386,7 @@ def update_loan_status(**kwargs):
 	"""
 	Updates the status of a loan application. Cannot update if current status is terminal.
 	Accepts a loan workflow state ('Disbursed') or a bank-defined stage ID/label.
-	Moves only forward through the bank's stages, or to Rejected; the order is kept by
-	A2CLoanApplication.validate() (A2C-605).
+	Allowed transitions are governed by the active A2C Loan Application Workflow.
 	"""
 	application_id = kwargs.get("application_id")
 	status_input = kwargs.get("status")
@@ -1398,8 +1426,7 @@ def update_loan_status(**kwargs):
 	check_status_transition(doc, target_archetype)
 
 	# The stage is saved BEFORE the transition, through a real save:
-	# - validate() keeps the stage order (A2C-605), and a Completed or Rejected application
-	#   is submitted, so Frappe refuses the change to its stage fields;
+	# - Completed or Rejected applications are submitted, so Frappe refuses stage changes;
 	# - on_update -> stats_cache.on_application_change buckets the dashboard's
 	#   `stage_counts` on `stage_label`, so the counter follows the move, including one
 	#   between two stages of the same archetype, where apply_status_transition does nothing;
