@@ -494,7 +494,7 @@ def _open_consent_request(lead_id, fayda_id, linked_fayda, linked_farmer):
 	rows = frappe.db.get_values(
 		"A2C Consent Request",
 		{"reference_doctype": "A2C Lead", "reference_name": lead_id, "status": "Pending OTP"},
-		["name", "farmer_fayda_id", "otp_transaction_id"],
+		["name", "farmer_fayda_id", "otp_transaction_id", "otp_failures_carried"],
 		order_by="creation desc",
 		for_update=True,
 		as_dict=True,
@@ -531,6 +531,61 @@ def _cancelled_for_wrong_codes(cm_state) -> bool:
 	)
 
 
+def _carry_failures(cm_state, carried) -> dict:
+	"""`cm_state` with the wrong codes of the requests this one replaced taken off.
+
+	The Consent Manager counts per request, so a replacement starts from zero there.
+	"""
+	left = cm_state.get("otp_failures_left")
+	if not carried or left is None:
+		return cm_state
+	return {**cm_state, "otp_failures_left": max(0, left - carried)}
+
+
+def _open_cm_request(client, open_request):
+	"""The Consent Manager's copy of an open consent request, or None if it has none."""
+	try:
+		return client.get_consent_request(open_request.otp_transaction_id)
+	except frappe.DoesNotExistError:
+		frappe.clear_last_message()
+		return None
+
+
+def _same_selection(client, cm_request, options) -> bool:
+	"""True when `options` ask for what `cm_request` already asks for, in any order."""
+	purpose, selected_scopes, validity_months = options
+	purpose = purpose or client.settings.purpose_code or "loan_origination"
+
+	def fields(grants):
+		return {(g["data_controller"], scope) for g in grants for scope in g["data_scopes"]}
+
+	valid_from, valid_until = cm_request.get("valid_from"), cm_request.get("valid_until")
+	days = None
+	if valid_from and valid_until:
+		period = datetime.fromisoformat(valid_until) - datetime.fromisoformat(valid_from)
+		days = round(period.total_seconds() / 86400)
+
+	return (
+		(cm_request.get("purpose") or {}).get("code") == purpose
+		and fields(cm_request.get("grants") or []) == fields(client.otp_grants(purpose, selected_scopes))
+		and days == (validity_months * 30 if validity_months is not None else None)
+	)
+
+
+def _close_replaced_request(client, replaced):
+	"""Close a consent request that a new one took over from.
+
+	The Consent Manager cancel is best effort: verify, resend and upload only act on a
+	"Pending OTP" request here, so the old code is unusable through this service anyway.
+	"""
+	frappe.db.set_value("A2C Consent Request", replaced.name, "status", "Failed")
+	try:
+		client.cancel_consent_request(replaced.otp_transaction_id)
+	except Exception:
+		frappe.clear_messages()
+		frappe.logger().warning(f"Could not cancel replaced consent request {replaced.name} at OpenG2P")
+
+
 def _resend_open_request(client, open_request, lead_id):
 	"""Send a new code on a lead's open consent request, so that the Consent Manager's
 	count of wrong codes carries over when the page is closed and reopened.
@@ -560,6 +615,8 @@ def _resend_open_request(client, open_request, lead_id):
 			return None
 		# No new code, but the farmer may still hold one that works.
 		refused_resend = exc.error_code in ("resend_too_soon", "resend_limit_reached")
+		if exc.details:
+			exc.details = otp_counts(_carry_failures(exc.details, open_request.otp_failures_carried))
 		if not (refused_resend and _code_is_usable(cm_request)):
 			raise
 		message = _("A code was already sent. Enter it to continue.")
@@ -571,7 +628,7 @@ def _resend_open_request(client, open_request, lead_id):
 			"transaction_id": open_request.otp_transaction_id,
 			"masked_phone": cm_request.get("otp_channel") or "XXXX",
 			"otp_expires_at": cm_request.get("otp_expires_at"),
-			**otp_counts(cm_request),
+			**otp_counts(_carry_failures(cm_request, open_request.otp_failures_carried)),
 		},
 		message=message,
 	)
@@ -607,8 +664,9 @@ def _cache_otp_response(idempotency_key, kwargs, response, consent_request):
 def request_otp(**kwargs):
 	"""Open a pending consent request; the Consent Manager sends the farmer an OTP.
 
-	A lead that already has one open for this farmer gets a new code on it instead, keeping
-	its original purpose, data fields and validity.
+	A lead that already has one open for this farmer gets a new code on it instead, if the
+	purpose, data fields and validity asked for are the same. If any differ, a new request is
+	opened and the old one is closed; wrong codes already used still count against the lead.
 	"""
 	fayda_id = kwargs.get("fayda_id")
 	lead_id = kwargs.get("lead_id")
@@ -706,7 +764,21 @@ def request_otp(**kwargs):
 		open_request = (
 			_open_consent_request(lead_id, fayda_id, linked_fayda, linked_farmer) if lead_id else None
 		)
-		if open_request and (resent := _resend_open_request(client, open_request, lead_id)):
+		options = None
+		cm_open = None
+		resent = None
+		if open_request:
+			frappe.has_permission("A2C Consent Request", "write", doc=open_request.name, throw=True)
+			options = _resolve_consent_options(client, kwargs)
+			cm_open = _open_cm_request(client, open_request)
+			if cm_open and _cancelled_for_wrong_codes(cm_open):
+				failed = _fail_consent_for_otp(
+					open_request.name, lead_id, "otp_failure_limit_reached", cm_open
+				)
+				resent = failed, False
+			elif cm_open and cm_open["status"] == "pending" and _same_selection(client, cm_open, options):
+				resent = _resend_open_request(client, open_request, lead_id)
+		if resent:
 			response, cacheable = resent
 			if cacheable:
 				_cache_otp_response(idempotency_key, kwargs, response, open_request.name)
@@ -727,7 +799,7 @@ def request_otp(**kwargs):
 		else:
 			farmer = client.lookup_beneficiary(fayda_id)
 
-		purpose, selected_scopes, validity_months = _resolve_consent_options(client, kwargs)
+		purpose, selected_scopes, validity_months = options or _resolve_consent_options(client, kwargs)
 		otp_kwargs = {}
 		if purpose is not None:
 			otp_kwargs["purpose"] = purpose
@@ -780,6 +852,16 @@ def request_otp(**kwargs):
 					"A2C Farmer Profile", profile_name, "consent_id", doc.name, update_modified=False
 				)
 
+		if open_request:
+			carried = open_request.otp_failures_carried or 0
+			old_left = (cm_open or {}).get("otp_failures_left")
+			new_left = cm_request.get("otp_failures_left")
+			# A new request has the full allowance, so the difference is what the old one used.
+			if old_left is not None and new_left is not None:
+				carried += max(0, new_left - old_left)
+			doc.otp_failures_carried = carried
+			cm_request = _carry_failures(cm_request, carried)
+
 		# Record what was actually asked for: purpose and scopes are fixed here, not at submit.
 		doc.otp_transaction_id = cm_request["id"]
 		doc.purpose_id = doc.purpose = (cm_request.get("purpose") or {}).get("code")
@@ -788,6 +870,10 @@ def request_otp(**kwargs):
 			for scope in grant.get("data_scopes") or []:
 				doc.append("requested_data_fields", {"field_value": scope, "field_name": scope})
 		doc.save(ignore_permissions=False)
+
+		# Only after the new request exists, so a failed one leaves the old one usable.
+		if open_request:
+			_close_replaced_request(client, open_request)
 
 		res_payload = success_response(
 			data={
@@ -848,6 +934,7 @@ def verify_otp(**kwargs):
 				frappe.logger().warning(
 					f"Could not fetch consent request state from OpenG2P for {consent_request}"
 				)
+			cm_state = _carry_failures(cm_state, cr_doc.otp_failures_carried)
 			counts = otp_counts(cm_state)
 			attempts_left = counts["otp_attempts_left"]
 			exhausted = (
@@ -875,6 +962,8 @@ def verify_otp(**kwargs):
 					"lead_rejected": False,
 				},
 			)
+		if exc.details:
+			exc.details = otp_counts(_carry_failures(exc.details, cr_doc.otp_failures_carried))
 		raise
 
 	frappe.get_doc(
@@ -935,14 +1024,19 @@ def resend_otp(**kwargs):
 		assert_can_work_lead()
 		_refuse_rejected_lead(lead_id)
 
-	cm_request = OpenG2PClient().resend_otp(cr_doc.otp_transaction_id)
+	try:
+		cm_request = OpenG2PClient().resend_otp(cr_doc.otp_transaction_id)
+	except CMRequestError as exc:
+		if exc.details:
+			exc.details = otp_counts(_carry_failures(exc.details, cr_doc.otp_failures_carried))
+		raise
 	return success_response(
 		data={
 			"consent_request": consent_request,
 			"transaction_id": cr_doc.otp_transaction_id,
 			"masked_phone": cm_request.get("otp_channel") or "XXXX",
 			"otp_expires_at": cm_request.get("otp_expires_at"),
-			**otp_counts(cm_request),
+			**otp_counts(_carry_failures(cm_request, cr_doc.otp_failures_carried)),
 		},
 		message="OTP resent successfully.",
 	)

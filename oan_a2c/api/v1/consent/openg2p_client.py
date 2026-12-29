@@ -695,23 +695,7 @@ class OpenG2PClient:
 		them by default, or narrowed to `selected_scopes` when the caller specifies them).
 		"""
 		purpose = purpose or self.settings.purpose_code or "loan_origination"
-		grants = []
-		for b in self.get_bindings():
-			if purpose not in b["allowed_purposes"] or not b["allowed_data_scopes"]:
-				continue
-			if selected_scopes is not None:
-				allowed = set(selected_scopes.get(b["data_controller"], ()))
-				scopes = [s for s in b["allowed_data_scopes"] if s in allowed]
-			else:
-				scopes = b["allowed_data_scopes"]
-			if scopes:
-				grants.append({"data_controller": b["data_controller"], "data_scopes": scopes})
-		if not grants:
-			frappe.throw(
-				_(
-					"The Consent Manager allows no data scopes for purpose '{0}'. Please contact the administrator."
-				).format(purpose)
-			)
+		grants = self.otp_grants(purpose, selected_scopes)
 
 		body = {
 			"method": "otp",
@@ -735,6 +719,28 @@ class OpenG2PClient:
 		)
 		return self._parse(CMConsentRequest, result, "create consent request").model_dump()
 
+	def otp_grants(self, purpose: str, selected_scopes: dict[str, list[str]] | None = None) -> list[dict]:
+		"""The grants an OTP consent request for `purpose` asks for."""
+		grants = []
+		for b in self.get_bindings():
+			if purpose not in b["allowed_purposes"] or not b["allowed_data_scopes"]:
+				continue
+			if selected_scopes is not None:
+				allowed = set(selected_scopes.get(b["data_controller"], ()))
+				scopes = [s for s in b["allowed_data_scopes"] if s in allowed]
+			else:
+				scopes = b["allowed_data_scopes"]
+			if scopes:
+				grants.append({"data_controller": b["data_controller"], "data_scopes": scopes})
+		if not grants:
+			frappe.throw(
+				_(
+					"The Consent Manager allows no data scopes for purpose '{0}'. Please contact the administrator."
+				).format(purpose)
+			)
+
+		return grants
+
 	def verify_otp(self, request_id, otp) -> dict:
 		"""Verify the farmer's code; a correct code grants the consent."""
 		result = self._request(
@@ -744,6 +750,12 @@ class OpenG2PClient:
 			error_messages=CM_ERROR_MESSAGES,
 		)
 		return self._parse(CMConsent, result, "verify OTP").model_dump()
+
+	def cancel_consent_request(self, request_id) -> None:
+		"""Close a pending consent request; its code stops working."""
+		self._request(
+			"POST", self._cm(f"/consent-requests/{request_id}/cancel"), error_messages=CM_ERROR_MESSAGES
+		)
 
 	def resend_otp(self, request_id) -> dict:
 		result = self._request(

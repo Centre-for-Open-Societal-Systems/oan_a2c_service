@@ -19,6 +19,7 @@
   "openg2p_consent_id",
   "status",
   "otp_transaction_id",
+  "otp_failures_carried",
   "otp_verified_at",
   "data_fetched_at",
   "websub_delivered",
@@ -95,6 +96,14 @@
    "label": "OTP Transaction ID"
   },
   {
+   "default": "0",
+   "description": "Wrong OTP codes used on the requests this one replaced",
+   "fieldname": "otp_failures_carried",
+   "fieldtype": "Int",
+   "label": "OTP Failures Carried",
+   "read_only": 1
+  },
+  {
    "fieldname": "otp_verified_at",
    "fieldtype": "Datetime",
    "label": "OTP Verified At"
@@ -144,7 +153,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-05 22:15:00.000000",
+ "modified": "2026-12-29 18:30:00.000000",
  "modified_by": "Administrator",
  "module": "OpenAgriNet Access to Credit",
  "name": "A2C Consent Request",
