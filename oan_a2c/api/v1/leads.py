@@ -1142,7 +1142,7 @@ def assign_lead(**kwargs):
 
 	agent_kind = kwargs.get("agent_kind")
 	if agent_kind:
-		agent_id = kwargs.get("agent_id") or assigned_to
+		agent_id = (kwargs.get("agent_id") or "").strip()
 		assignee_user = registry_agents.user_for_agent(agent_kind, agent_id, assigned_to)
 		if not assignee_user:
 			return _hold_for_first_sign_in(lead_id, agent_kind, agent_id, assigned_to)
@@ -1206,6 +1206,8 @@ def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
 	assignment at their first sign-in. Only an agent the registry lists for this lead may be
 	held for, so the caller cannot name anyone else.
 	"""
+	agent_id = (agent_id or "").strip()
+	email_key = (email or "").strip().lower()
 	woreda, kebele = _lead_place(lead_id)
 	listed, _has_next = registry_agents.list_agents(
 		kind,
@@ -1213,22 +1215,31 @@ def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
 		woreda=woreda,
 		woreda_code=_lead_woreda_code(lead_id),
 		kebele=kebele,
-		search=agent_id if kind == registry_agents.DA else email,
+		search=agent_id if kind == registry_agents.DA else email_key,
 		page_length=20,
 	)
-	agent = next((a for a in listed if a["agent_id"] == agent_id), None)
+	if agent_id:
+		agent = next((a for a in listed if a["agent_id"] == agent_id), None)
+	else:
+		agent = next(
+			(a for a in listed if email_key and (a.get("email") or "").strip().lower() == email_key),
+			None,
+		)
 	if not agent:
-		frappe.throw(_("Agent '{0}' is not listed for this lead.").format(agent_id), frappe.DoesNotExistError)
+		frappe.throw(
+			_("Agent '{0}' is not listed for this lead.").format(agent_id or email), frappe.DoesNotExistError
+		)
 
+	resolved_id = (agent_id or agent.get("agent_id") or "").strip()
 	frappe.db.set_value(
 		"A2C Lead",
 		lead_id,
 		{
 			"assignee_kind": kind,
 			"assignee_ref": (
-				agent_id.upper()
-				if agent_id
-				else ("" if kind == registry_agents.DA else (email or "").strip().lower())
+				resolved_id.upper()
+				if resolved_id
+				else ("" if kind == registry_agents.DA else email_key)
 			),
 			"assignee_name": agent["full_name"],
 		},
@@ -1248,11 +1259,11 @@ def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
 
 
 def apply_pending_assignments(user: str) -> bool:
-	"""On `user`'s sign-in, hand them the leads held for their registry ID (username).
+	"""On `user`'s sign-in, hand them the leads held for their registry ID (username) or legacy email.
 
 	Matches both `da` and `bank_agent` holds by uppercased `User.username` (same rule as
-	`registry_agents.user_for_agent`), avoiding email collisions between accounts that share
-	an address. Falls back to `bank_agent` email matching only when `User.username` is absent.
+	`registry_agents.user_for_agent`), and also matches legacy `bank_agent` holds that stored
+	an email in `assignee_ref` against `email` / `oan_login_email`.
 
 	Returns whether any lead was handed over.
 	"""
@@ -1260,23 +1271,23 @@ def apply_pending_assignments(user: str) -> bool:
 	# Assigned with ignore_permissions below, so the assignee is checked here.
 	if not row or not frappe.has_permission("A2C Lead", "work", user=user):
 		return False
+	username = (row.username or "").strip().upper()
+	emails = {e.strip().lower() for e in (row.email, row.oan_login_email) if e}
 	held = []
-	if row.username:
+	if username:
 		held += frappe.get_all(
 			"A2C Lead",
-			filters={"assignee_kind": ["in", ["da", "bank_agent"]], "assignee_ref": row.username.upper()},
+			filters={"assignee_kind": ["in", ["da", "bank_agent"]], "assignee_ref": username},
 			pluck="name",
 			ignore_permissions=True,
 		)
-	else:
-		emails = {e.strip().lower() for e in (row.email, row.oan_login_email) if e}
-		if emails:
-			held += frappe.get_all(
-				"A2C Lead",
-				filters={"assignee_kind": "bank_agent", "assignee_ref": ["in", list(emails)]},
-				pluck="name",
-				ignore_permissions=True,
-			)
+	if emails:
+		held += frappe.get_all(
+			"A2C Lead",
+			filters={"assignee_kind": "bank_agent", "assignee_ref": ["in", list(emails)]},
+			pluck="name",
+			ignore_permissions=True,
+		)
 	for lead_id in set(held):
 		_apply_assignment(lead_id, user, ignore_permissions=True)
 	return bool(held)

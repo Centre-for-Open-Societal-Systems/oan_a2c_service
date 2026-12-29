@@ -256,6 +256,7 @@ def user_for_agent(kind, agent_id, email) -> str | None:
 	# Both DA-ID and Staff ID are stored uppercased in User.username from the login's
 	# preferred_username. Matching by registry ID avoids cross-bank or cross-role
 	# collisions when accounts share an email address.
+	agent_id = (agent_id or "").strip()
 	if agent_id:
 		return frappe.db.get_value("User", {"username": agent_id.upper(), "enabled": 1}, "name")
 	if kind == DA:
