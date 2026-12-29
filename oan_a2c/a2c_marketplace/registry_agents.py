@@ -253,9 +253,13 @@ def registry_mobile(user: str) -> str | None:
 
 def user_for_agent(kind, agent_id, email) -> str | None:
 	"""The A2C user who is this registry agent, or None until they first sign in."""
-	if kind == DA:
-		# The DA-ID is their login's `preferred_username`, kept uppercased as `User.username`.
+	# Both DA-ID and Staff ID are stored uppercased in User.username from the login's
+	# preferred_username. Matching by registry ID avoids cross-bank or cross-role
+	# collisions when accounts share an email address.
+	if agent_id:
 		return frappe.db.get_value("User", {"username": agent_id.upper(), "enabled": 1}, "name")
+	if kind == DA:
+		return None
 	from oan_a2c.api.auth import user_by_email
 
 	user = user_by_email(email)
