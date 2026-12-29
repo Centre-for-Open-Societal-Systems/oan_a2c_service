@@ -244,12 +244,33 @@ CM_ERROR_MESSAGES = {
 
 
 class CMRequestError(frappe.ValidationError):
-	"""Raised when the Consent Manager returns a structured 4xx/5xx error code."""
+	"""Raised when the Consent Manager returns a structured 4xx/5xx error code.
 
-	def __init__(self, message: str, *, error_code: str = "", status_code: int = 400):
+	`details` is what the reply says is left of the OTP limits; the API error envelope
+	returns it as its `details`.
+	"""
+
+	def __init__(
+		self, message: str, *, error_code: str = "", status_code: int = 400, details: dict | None = None
+	):
 		super().__init__(message)
 		self.error_code = error_code
 		self.status_code = status_code
+		self.details = details
+
+
+def otp_counts(cm_state) -> dict:
+	"""The OTP limits left, as the Consent Manager reports them.
+
+	Its attempts count is for the code last sent only, so what is shown is also held to the
+	wrong codes left over all codes of the request.
+	"""
+	left = [cm_state.get(key) for key in ("otp_attempts_left", "otp_failures_left")]
+	return {
+		"otp_attempts_left": min((n for n in left if n is not None), default=None),
+		"otp_failures_left": cm_state.get("otp_failures_left"),
+		"otp_sends_left": cm_state.get("otp_sends_left"),
+	}
 
 
 # The composite refuses a query with `{"error": reason, "detail": ...}`, or answers 200 with
@@ -468,7 +489,9 @@ class OpenG2PClient:
 		# surface it so the caller sees actionable feedback.
 		err_msg = _(message or code or "OpenG2P request could not be completed.")
 		if error_messages is CM_ERROR_MESSAGES and code:
-			raise CMRequestError(err_msg, error_code=code, status_code=status)
+			counts = otp_counts(body)
+			details = counts if any(n is not None for n in counts.values()) else None
+			raise CMRequestError(err_msg, error_code=code, status_code=status, details=details)
 		frappe.throw(err_msg)
 
 	@staticmethod

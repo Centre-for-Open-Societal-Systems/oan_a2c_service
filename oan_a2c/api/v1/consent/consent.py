@@ -34,7 +34,7 @@ from oan_a2c.a2c_marketplace.permissions import assert_can_work_lead
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 
 from .bene360 import extract_profile_fields
-from .openg2p_client import CMRequestError, OpenG2PClient
+from .openg2p_client import CMRequestError, OpenG2PClient, otp_counts
 from .utils import generate_consent_receipt
 
 route = prefixed("/api")
@@ -195,6 +195,8 @@ def _lead_for_consent_request(cr_doc, claimed_lead_id=None) -> str | None:
 
 
 LEAD_REJECTED_MESSAGE = "This lead has been rejected."
+# consent-management otp_consent_service.py
+CM_FAILURE_LIMIT_NOTE = "OTP failure limit reached"
 
 
 def _refuse_rejected_lead(lead_id):
@@ -452,20 +454,6 @@ def _resolve_consent_options(
 	return purpose, selected_scopes, validity_months
 
 
-def _otp_counts(cm_state) -> dict:
-	"""The OTP limits left, as the Consent Manager reports them.
-
-	Its attempts count is for the code last sent only, so what is shown is also held to the
-	wrong codes left over all codes of the request.
-	"""
-	left = [cm_state.get(key) for key in ("otp_attempts_left", "otp_failures_left")]
-	return {
-		"otp_attempts_left": min((n for n in left if n is not None), default=None),
-		"otp_failures_left": cm_state.get("otp_failures_left"),
-		"otp_sends_left": cm_state.get("otp_sends_left"),
-	}
-
-
 def _fail_consent_for_otp(consent_request, lead_id, error_code, cm_state):
 	"""Close a consent request whose OTP attempts are used up and reject its lead.
 
@@ -487,7 +475,7 @@ def _fail_consent_for_otp(consent_request, lead_id, error_code, cm_state):
 		code="OTP_VERIFICATION_FAILED",
 		details={
 			"error_code": error_code,
-			**_otp_counts(cm_state),
+			**otp_counts(cm_state),
 			"otp_attempts_left": 0,
 			"consent_request_status": "Failed",
 			"lead_rejected": lead_rejected,
@@ -526,10 +514,21 @@ def _open_consent_request(lead_id, fayda_id, linked_fayda, linked_farmer):
 def _code_is_usable(cm_state) -> bool:
 	"""True when the last code sent can still be verified."""
 	expires_at = cm_state.get("otp_expires_at")
-	if not expires_at or _otp_counts(cm_state)["otp_attempts_left"] == 0:
+	if not expires_at or otp_counts(cm_state)["otp_attempts_left"] == 0:
 		return False
 	expires = datetime.fromisoformat(expires_at)
 	return (expires if expires.tzinfo else expires.replace(tzinfo=UTC)) > datetime.now(UTC)
+
+
+def _cancelled_for_wrong_codes(cm_state) -> bool:
+	"""True when the Consent Manager closed the request at its wrong-code limit.
+
+	It also cancels a request on a manual cancel and when the first code could not be sent,
+	neither of which says anything about the farmer.
+	"""
+	return cm_state.get("status") == "cancelled" and (
+		cm_state.get("otp_failures_left") == 0 or cm_state.get("verification_note") == CM_FAILURE_LIMIT_NOTE
+	)
 
 
 def _resend_open_request(client, open_request, lead_id):
@@ -547,8 +546,12 @@ def _resend_open_request(client, open_request, lead_id):
 		frappe.clear_last_message()
 		return None
 	except CMRequestError as exc:
-		cm_request = client.get_consent_request(open_request.otp_transaction_id)
-		if cm_request["status"] == "cancelled":
+		try:
+			cm_request = client.get_consent_request(open_request.otp_transaction_id)
+		except frappe.DoesNotExistError:
+			frappe.clear_last_message()
+			return None
+		if _cancelled_for_wrong_codes(cm_request):
 			failed = _fail_consent_for_otp(
 				open_request.name, lead_id, "otp_failure_limit_reached", cm_request
 			)
@@ -556,8 +559,8 @@ def _resend_open_request(client, open_request, lead_id):
 		if cm_request["status"] != "pending":
 			return None
 		# No new code, but the farmer may still hold one that works.
-		too_soon = exc.error_code == "resend_too_soon"
-		if not too_soon and not (exc.error_code == "resend_limit_reached" and _code_is_usable(cm_request)):
+		refused_resend = exc.error_code in ("resend_too_soon", "resend_limit_reached")
+		if not (refused_resend and _code_is_usable(cm_request)):
 			raise
 		message = _("A code was already sent. Enter it to continue.")
 
@@ -568,7 +571,7 @@ def _resend_open_request(client, open_request, lead_id):
 			"transaction_id": open_request.otp_transaction_id,
 			"masked_phone": cm_request.get("otp_channel") or "XXXX",
 			"otp_expires_at": cm_request.get("otp_expires_at"),
-			**_otp_counts(cm_request),
+			**otp_counts(cm_request),
 		},
 		message=message,
 	)
@@ -792,7 +795,7 @@ def request_otp(**kwargs):
 				"transaction_id": cm_request["id"],
 				"masked_phone": cm_request.get("otp_channel") or "XXXX",
 				"otp_expires_at": cm_request.get("otp_expires_at"),
-				**_otp_counts(cm_request),
+				**otp_counts(cm_request),
 			},
 			message="OTP sent successfully. Proceed to verify OTP.",
 		)
@@ -845,7 +848,7 @@ def verify_otp(**kwargs):
 				frappe.logger().warning(
 					f"Could not fetch consent request state from OpenG2P for {consent_request}"
 				)
-			counts = _otp_counts(cm_state)
+			counts = otp_counts(cm_state)
 			attempts_left = counts["otp_attempts_left"]
 			exhausted = (
 				exc.error_code in ("too_many_attempts", "otp_failure_limit_reached")
@@ -939,7 +942,7 @@ def resend_otp(**kwargs):
 			"transaction_id": cr_doc.otp_transaction_id,
 			"masked_phone": cm_request.get("otp_channel") or "XXXX",
 			"otp_expires_at": cm_request.get("otp_expires_at"),
-			**_otp_counts(cm_request),
+			**otp_counts(cm_request),
 		},
 		message="OTP resent successfully.",
 	)
