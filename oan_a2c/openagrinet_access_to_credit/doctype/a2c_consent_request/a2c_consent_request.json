@@ -20,6 +20,9 @@
   "status",
   "otp_transaction_id",
   "otp_failures_carried",
+  "otp_sends_carried",
+  "otp_sends_left_at_cancel",
+  "otp_last_sent_at",
   "otp_verified_at",
   "data_fetched_at",
   "websub_delivered",
@@ -104,6 +107,28 @@
    "read_only": 1
   },
   {
+   "default": "0",
+   "description": "OTP codes sent by the requests this one replaced",
+   "fieldname": "otp_sends_carried",
+   "fieldtype": "Int",
+   "label": "OTP Sends Carried",
+   "read_only": 1
+  },
+  {
+   "description": "Sends left when this request was cancelled for a replacement that did not finish",
+   "fieldname": "otp_sends_left_at_cancel",
+   "fieldtype": "Data",
+   "label": "OTP Sends Left At Cancel",
+   "read_only": 1
+  },
+  {
+   "description": "When a code was last sent for this request",
+   "fieldname": "otp_last_sent_at",
+   "fieldtype": "Datetime",
+   "label": "OTP Last Sent At",
+   "read_only": 1
+  },
+  {
    "fieldname": "otp_verified_at",
    "fieldtype": "Datetime",
    "label": "OTP Verified At"
@@ -153,7 +178,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-29 18:30:00.000000",
+ "modified": "2026-12-29 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "OpenAgriNet Access to Credit",
  "name": "A2C Consent Request",
