@@ -63,7 +63,7 @@ class LoanStatusUpdate(BaseModel):
 	lead_id: str | None = Field(
 		None,
 		max_length=140,
-		description="Used only if it is this farmer's lead; else the farmer's latest lead is used.",
+		description="Optional lead id. See _resolve_farmer_and_lead for how farmer and lead are chosen.",
 	)
 	loan_details: LoanDetails
 	status: str = Field(
@@ -209,12 +209,11 @@ def receive_loan_status(**kwargs):
 	hold no profile of is refused if the registry does not have them either. Until the farmer consents, the application carries their name and farmer id,
 	not their Fayda ID or contact details from their profile.
 
-	Each update is matched on (bank, loan_application_id). `farmer_id` comes first: a
-	`lead_id` that is not that farmer's is not used, the application is filed against the
-	farmer's latest lead (else no lead) and the audit trail notes the mismatch.
+	Each update is matched on (bank, loan_application_id). Farmer and lead selection,
+	and the mismatch flags, are decided by `_resolve_farmer_and_lead`:
 	  - new: the application is recorded and moved to the reported status;
-	  - known, something changed: the details and status are updated, and an audit event
-	    records the change. One filed under another farmer is moved to the reported one;
+	  - known, something changed: the details, farmer/lead (if changed) and status are
+	    updated, and an audit event records the change;
 	  - known, nothing changed: left alone.
 	The lead follows the application to "Loan <state>" (a2c_marketplace.lead_workflow.sync_lead_with_loan).
 
@@ -324,41 +323,30 @@ def _apply_update(update: dict, meta: dict | None = None) -> dict:
 	if reported_lead and not frappe.db.exists("A2C Lead", reported_lead):
 		frappe.throw(_("Lead {0} not found").format(reported_lead), frappe.DoesNotExistError)
 	profiles = _farmer_profiles(farmer_id, reported_lead)
-	# The farmer is known by now, so a lead has to be provably theirs.
-	mismatched = bool(reported_lead) and _lead_farmer_id(reported_lead) != farmer_id
-	meta["lead_id_mismatch"] = mismatched
-	valid_reported_lead = None if mismatched else reported_lead
 
 	# No match on external_id yet: if the bank explicitly sent a valid lead that already holds
 	# an A2C-created application for this bank with a blank external_id, bind to it instead of
 	# creating a duplicate.
-	if not name and valid_reported_lead:
-		name = _find_unbound_application(valid_reported_lead, bank)
+	if not name and reported_lead and _lead_farmer_id(reported_lead) == farmer_id:
+		name = _find_unbound_application(reported_lead, bank)
 
-	refiled = False
+	existing_doc = frappe.get_doc("A2C Loan Application", name) if name else None
+	resolved_lead, mismatched, refiled = _resolve_farmer_and_lead(
+		farmer_id, reported_lead, existing_doc, profiles
+	)
+	meta["lead_id_mismatch"] = mismatched
+	meta["refiled"] = refiled
+
 	old_farmer_id = None
-	if name:
-		doc = frappe.get_doc("A2C Loan Application", name)
+	if existing_doc:
+		doc = existing_doc
 		meta["loan_application"] = doc.name
 		before = doc.as_dict()
 		old_farmer_id = doc.farmer_id
 		if not doc.external_id:
 			doc.external_id = external_id
-		# Filed under another farmer: move it, with the personal details, to the reported one,
-		# keeping its existing lead_id only if that lead belongs to the reported farmer.
-		doc_lead_farmer = _lead_farmer_id(doc.lead_id) if doc.lead_id else None
-		refiled = bool(doc.farmer_id and doc.farmer_id != farmer_id) or bool(
-			doc.lead_id and doc_lead_farmer not in (None, "", farmer_id)
-		)
-		meta["refiled"] = refiled
-		if refiled:
-			if valid_reported_lead:
-				target_lead = valid_reported_lead
-			elif doc.lead_id and doc_lead_farmer == farmer_id:
-				target_lead = doc.lead_id
-			else:
-				target_lead = _pick_default_lead(profiles)
-			doc.update(_farmer_fields(farmer_id, target_lead, profiles, name))
+		if refiled or (resolved_lead or None) != (doc.lead_id or None):
+			doc.update(_farmer_fields(farmer_id, resolved_lead, profiles, name))
 		probe = frappe._dict(doc.as_dict())
 		_set_details(probe, update, state)
 		changes = [
@@ -390,14 +378,13 @@ def _apply_update(update: dict, meta: dict | None = None) -> dict:
 			)
 		outcome = "updated"
 	else:
-		lead_id = valid_reported_lead or _pick_default_lead(profiles)
 		doc = frappe.new_doc("A2C Loan Application")
 		doc.update(
 			{
 				"external_id": external_id,
 				"bank": bank,
 				"status": draft_state(),
-				**_farmer_fields(farmer_id, lead_id, profiles),
+				**_farmer_fields(farmer_id, resolved_lead, profiles),
 			}
 		)
 		changes = None
@@ -555,9 +542,52 @@ def _find_unbound_application(lead_id: str, bank: str) -> str | None:
 	return rows[0] if rows else None
 
 
+def _resolve_farmer_and_lead(
+	farmer_id: str,
+	reported_lead: str | None,
+	existing_doc,
+	profiles: list[str],
+) -> tuple[str | None, bool, bool]:
+	"""Single rule for resolving the lead (and mismatch/refile flags) on webhook updates.
+
+	Rules:
+	1. Farmer is always the bank's `farmer_id` (existing apps filed under another farmer move to it).
+	2. Lead, first match wins:
+	   a. the bank's `lead_id`, if it belongs to this farmer (even if an existing app sits on
+	      another lead of the same farmer, the app moves to the bank's lead);
+	   b. else the existing app's current lead, if it belongs to this farmer;
+	   c. else a free non-terminal lead of this farmer (no active loan application);
+	   d. else None (no lead).
+	3. `lead_id_mismatch` is True only when the bank sent a lead belonging to another farmer
+	   (that lead is ignored).
+	4. `application_id_mismatch` (computed in `_result`) is True only when the chosen lead
+	   already holds another active loan application (other than this one).
+	"""
+	mismatched = bool(reported_lead) and _lead_farmer_id(reported_lead) != farmer_id
+	valid_reported_lead = None if mismatched else reported_lead
+
+	existing_lead = existing_doc.lead_id if existing_doc else None
+	existing_lead_farmer = _lead_farmer_id(existing_lead) if existing_lead else None
+	refiled = bool(
+		existing_doc
+		and (
+			(existing_doc.farmer_id and existing_doc.farmer_id != farmer_id)
+			or (existing_lead and existing_lead_farmer not in (None, "", farmer_id))
+		)
+	)
+
+	if valid_reported_lead:
+		target_lead = valid_reported_lead
+	elif existing_lead and existing_lead_farmer == farmer_id:
+		target_lead = existing_lead
+	else:
+		target_lead = _pick_default_lead(profiles)
+
+	return target_lead, mismatched, refiled
+
+
 def _pick_default_lead(profiles: list[str]) -> str | None:
-	"""Pick the farmer's newest non-terminal lead without an active application,
-	falling back to their newest lead overall."""
+	"""Pick the farmer's newest non-terminal lead without an active application, or None."""
 	candidates = frappe.get_all(
 		"A2C Lead",
 		filters={"farmer_profile": ("in", profiles), "status": ("not in", terminal_lead_statuses())},
@@ -575,9 +605,7 @@ def _pick_default_lead(profiles: list[str]) -> str | None:
 			if candidate not in busy:
 				return candidate
 
-	return frappe.db.get_value(
-		"A2C Lead", {"farmer_profile": ("in", profiles)}, "name", order_by="creation desc"
-	)
+	return None
 
 
 def _lead_farmer_id(lead_id) -> str | None:
@@ -743,17 +771,24 @@ def _result(doc, outcome: str, lead_id_mismatch: bool = False) -> dict:
 		# The lead follows only once verified; one still in the funnel stays where it is.
 		result["lead_status_updated"] = lead_status == lead_status_for_loan(doc.status)
 
-		sibling_apps = frappe.get_list(
+		active_filters = {
+			"lead_id": doc.lead_id,
+			"name": ("!=", doc.name),
+			"docstatus": ("!=", 2),
+		}
+		closed_states = terminal_states()
+		if closed_states:
+			active_filters["status"] = ("not in", closed_states)
+		# bank-scope-exempt: checks whether the chosen lead holds another active application
+		other_active_apps = frappe.get_all(
 			"A2C Loan Application",
-			filters={"lead_id": doc.lead_id},
+			filters=active_filters,
 			fields=["name", "external_id"],
 		)
-		distinct_names = sorted({a["name"] for a in sibling_apps if a.get("name")})
-		distinct_external_ids = sorted({a["external_id"] for a in sibling_apps if a.get("external_id")})
-		has_mismatch = len(distinct_names) > 1 or len(distinct_external_ids) > 1
+		has_mismatch = bool(other_active_apps)
 		result["application_id_mismatch"] = has_mismatch
 		if has_mismatch:
 			result["conflicting_application_ids"] = sorted(
-				{a["external_id"] or a["name"] for a in sibling_apps if a["name"] != doc.name}
+				{a["external_id"] or a["name"] for a in other_active_apps}
 			)
 	return result
