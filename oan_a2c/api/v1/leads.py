@@ -1237,9 +1237,7 @@ def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
 		{
 			"assignee_kind": kind,
 			"assignee_ref": (
-				resolved_id.upper()
-				if resolved_id
-				else ("" if kind == registry_agents.DA else email_key)
+				resolved_id.upper() if resolved_id else ("" if kind == registry_agents.DA else email_key)
 			),
 			"assignee_name": agent["full_name"],
 		},
