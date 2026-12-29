@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 from oan_a2c.a2c_marketplace.doctype_schemas import MAX_QUERY_AMOUNT, MAX_TENURE_MONTHS
 from oan_a2c.a2c_marketplace.farmer_identity import find_profiles_by_fayda_id
 from oan_a2c.a2c_marketplace.lead_status import lead_status_for_loan, terminal_lead_statuses
+from oan_a2c.a2c_marketplace.lead_workflow import release_lead_to_verified
 from oan_a2c.a2c_marketplace.loan_workflow import (
 	LOAN_SNAPSHOT_FIELDS,
 	draft_state,
@@ -293,7 +294,7 @@ def receive_loan_status(**kwargs):
 	)
 
 
-def _apply_update(update: dict, meta: dict | None = None) -> dict:
+def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: bool = False) -> dict:
 	"""Record or update one bank-reported application, log it, then move it through the workflow."""
 	if meta is None:
 		meta = {}
@@ -338,6 +339,7 @@ def _apply_update(update: dict, meta: dict | None = None) -> dict:
 	meta["refiled"] = refiled
 
 	old_farmer_id = None
+	old_lead_id = existing_doc.lead_id if existing_doc else None
 	if existing_doc:
 		doc = existing_doc
 		meta["loan_application"] = doc.name
@@ -399,7 +401,16 @@ def _apply_update(update: dict, meta: dict | None = None) -> dict:
 	if name:
 		doc.save()
 	else:
-		doc.insert()
+		frappe.db.savepoint("webhook_insert")
+		try:
+			doc.insert()
+		except (frappe.UniqueValidationError, frappe.DuplicateEntryError):
+			frappe.db.rollback(save_point="webhook_insert")
+			if not _retrying_duplicate and frappe.db.get_value(
+				"A2C Loan Application", {"bank": bank, "external_id": external_id}, "name"
+			):
+				return _apply_update(update, meta, _retrying_duplicate=True)
+			raise
 	meta["loan_application"] = doc.name
 	bank_overwritten_from = doc.flags.get("bank_overwritten_from")
 	meta["bank_overwritten"] = bool(bank_overwritten_from)
@@ -417,6 +428,12 @@ def _apply_update(update: dict, meta: dict | None = None) -> dict:
 	finally:
 		frappe.set_user(actor)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
 		frappe.local.form_dict = form_dict
+
+	if old_lead_id and old_lead_id != (doc.lead_id or None):
+		release_lead_to_verified(
+			old_lead_id,
+			reason=_("loan application {0} moved to another lead").format(doc.name),
+		)
 
 	# The audit trail: what was received, or what changed.
 	if changes is None:

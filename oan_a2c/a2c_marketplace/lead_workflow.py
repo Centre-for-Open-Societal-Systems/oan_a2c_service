@@ -72,6 +72,9 @@ def _moves() -> list[tuple]:
 	terminal = {lead_status_for_loan(state) for state in terminal_states()}
 	loan = [lead_status_for_loan(state) for state in pipeline_states()]
 	moves = list(_FUNNEL_MOVES)
+	non_terminal_loan = tuple(s for s in loan if s not in terminal)
+	if non_terminal_loan:
+		moves.append((non_terminal_loan, "Release to Verified", VERIFIED, (SYSTEM_ROLE,)))
 	for to_state in loan:
 		sources = (*VERIFIED_STATUSES, *(s for s in loan if s != to_state and s not in terminal))
 		moves.append((sources, move_action(to_state), to_state, (SYSTEM_ROLE,)))
@@ -233,6 +236,37 @@ def sync_lead_with_loan(loan_doc, method=None):
 			title=f"Lead sync failed | {lead_id}",
 			message=f"Loan {loan_doc.name} is {loan_doc.workflow_state}; lead {lead_id} stayed put.\n"
 			+ frappe.get_traceback(),
+		)
+
+
+def release_lead_to_verified(lead_id, reason=None):
+	"""Move a lead back to Verified when its loan application moves to another lead,
+	if the lead is in a loan status and has no other active loan application.
+
+	Best-effort: matches sync_lead_with_loan (savepoint, rollback and log on failure).
+	"""
+	if not lead_id:
+		return
+
+	if frappe.db.get_value("A2C Lead", lead_id, "status") not in loan_statuses():
+		return
+
+	app_filters = {"lead_id": lead_id, "docstatus": ("!=", 2)}
+	closed_states = terminal_states()
+	if closed_states:
+		app_filters["status"] = ("not in", closed_states)
+	# bank-scope-exempt: checks whether the old lead still has any active application
+	if frappe.db.exists("A2C Loan Application", app_filters):
+		return
+
+	frappe.db.savepoint("lead_release")
+	try:
+		set_lead_status(lead_id, VERIFIED, reason=reason)
+	except Exception:
+		frappe.db.rollback(save_point="lead_release")
+		frappe.log_error(
+			title=f"Lead release failed | {lead_id}",
+			message=f"Could not move lead {lead_id} back to {VERIFIED}.\n" + frappe.get_traceback(),
 		)
 
 
