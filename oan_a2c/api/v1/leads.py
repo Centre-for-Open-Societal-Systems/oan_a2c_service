@@ -1225,7 +1225,11 @@ def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
 		lead_id,
 		{
 			"assignee_kind": kind,
-			"assignee_ref": agent_id if kind == registry_agents.DA else (email or "").strip().lower(),
+			"assignee_ref": (
+				agent_id.upper()
+				if agent_id
+				else ("" if kind == registry_agents.DA else (email or "").strip().lower())
+			),
 			"assignee_name": agent["full_name"],
 		},
 	)
@@ -1244,7 +1248,11 @@ def _hold_for_first_sign_in(lead_id: str, kind: str, agent_id: str, email: str):
 
 
 def apply_pending_assignments(user: str) -> bool:
-	"""On `user`'s sign-in, hand them the leads held for their DA-ID (username) or email.
+	"""On `user`'s sign-in, hand them the leads held for their registry ID (username).
+
+	Matches both `da` and `bank_agent` holds by uppercased `User.username` (same rule as
+	`registry_agents.user_for_agent`), avoiding email collisions between accounts that share
+	an address. Falls back to `bank_agent` email matching only when `User.username` is absent.
 
 	Returns whether any lead was handed over.
 	"""
@@ -1252,22 +1260,23 @@ def apply_pending_assignments(user: str) -> bool:
 	# Assigned with ignore_permissions below, so the assignee is checked here.
 	if not row or not frappe.has_permission("A2C Lead", "work", user=user):
 		return False
-	emails = {e.strip().lower() for e in (row.email, row.oan_login_email) if e}
 	held = []
 	if row.username:
 		held += frappe.get_all(
 			"A2C Lead",
-			filters={"assignee_kind": "da", "assignee_ref": row.username},
+			filters={"assignee_kind": ["in", ["da", "bank_agent"]], "assignee_ref": row.username.upper()},
 			pluck="name",
 			ignore_permissions=True,
 		)
-	if emails:
-		held += frappe.get_all(
-			"A2C Lead",
-			filters={"assignee_kind": "bank_agent", "assignee_ref": ["in", list(emails)]},
-			pluck="name",
-			ignore_permissions=True,
-		)
+	else:
+		emails = {e.strip().lower() for e in (row.email, row.oan_login_email) if e}
+		if emails:
+			held += frappe.get_all(
+				"A2C Lead",
+				filters={"assignee_kind": "bank_agent", "assignee_ref": ["in", list(emails)]},
+				pluck="name",
+				ignore_permissions=True,
+			)
 	for lead_id in set(held):
 		_apply_assignment(lead_id, user, ignore_permissions=True)
 	return bool(held)
