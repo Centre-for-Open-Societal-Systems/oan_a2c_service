@@ -27,7 +27,12 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	redact_fayda_ids,
 )
 from oan_a2c.a2c_marketplace.lead_label import assigned_status_label
-from oan_a2c.a2c_marketplace.loan_workflow import draft_state, successful_states, terminal_states
+from oan_a2c.a2c_marketplace.loan_workflow import (
+	BANK_ROLES,
+	draft_state,
+	successful_states,
+	terminal_states,
+)
 from oan_a2c.a2c_marketplace.permissions import (
 	assert_can_work_lead,
 	get_user_bank,
@@ -612,14 +617,16 @@ def _allowed_stages_for_user(doc) -> list[dict]:
 
 	current_state = doc.get("workflow_state") or doc.status
 	roles = frappe.get_roles()
+	same_state_allowed = bool(set(roles).intersection(BANK_ROLES))
 	allowed = []
 	for stage_id, info in get_stage_map(doc.bank).items():
 		if stage_id == doc.stage_id:
 			continue
 		target_archetype = info["archetype_state"]
-		if target_archetype == current_state or resolve_workflow_transition(
-			doc, target_archetype, roles=roles
-		)["allowed"]:
+		if (
+			(target_archetype == current_state and same_state_allowed)
+			or resolve_workflow_transition(doc, target_archetype, roles=roles)["allowed"]
+		):
 			allowed.append(
 				{
 					"stage_id": stage_id,
