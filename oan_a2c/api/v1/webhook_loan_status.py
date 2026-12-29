@@ -335,47 +335,30 @@ def _apply_update(update: dict, meta: dict | None = None) -> dict:
 	if not name and valid_reported_lead:
 		name = _find_unbound_application(valid_reported_lead, bank)
 
+	refiled = False
+	old_farmer_id = None
 	if name:
 		doc = frappe.get_doc("A2C Loan Application", name)
 		meta["loan_application"] = doc.name
-		meta["lead"] = doc.lead_id
 		before = doc.as_dict()
-		# Refuse farmer or lead conflicts on a matched application instead of silently moving or
-		# ignoring them.
+		old_farmer_id = doc.farmer_id
+		if not doc.external_id:
+			doc.external_id = external_id
+		# Filed under another farmer: move it, with the personal details, to the reported one,
+		# keeping its existing lead_id only if that lead belongs to the reported farmer.
 		doc_lead_farmer = _lead_farmer_id(doc.lead_id) if doc.lead_id else None
 		refiled = bool(doc.farmer_id and doc.farmer_id != farmer_id) or bool(
 			doc.lead_id and doc_lead_farmer not in (None, "", farmer_id)
 		)
+		meta["refiled"] = refiled
 		if refiled:
-			meta["refiled"] = True
-			existing_farmer = (
-				doc.farmer_id if doc.farmer_id and doc.farmer_id != farmer_id else doc_lead_farmer
-			)
-			frappe.throw(
-				_("Application {0} belongs to farmer {1}, not {2}.").format(
-					external_id, existing_farmer, farmer_id
-				),
-				frappe.ValidationError,
-			)
-		if mismatched:
-			meta["lead_id_mismatch"] = True
-			frappe.throw(
-				_("Lead {0} does not belong to farmer {1}.").format(reported_lead, farmer_id),
-				frappe.ValidationError,
-			)
-		if valid_reported_lead and doc.lead_id and valid_reported_lead != doc.lead_id:
-			meta["lead_id_mismatch"] = True
-			frappe.throw(
-				_("Application {0} is linked to lead {1}, not {2}.").format(
-					external_id, doc.lead_id, valid_reported_lead
-				),
-				frappe.ValidationError,
-			)
-		if not doc.external_id:
-			doc.external_id = external_id
-		if valid_reported_lead and not doc.lead_id:
-			doc.update(_farmer_fields(farmer_id, valid_reported_lead, profiles, name))
-			meta["lead"] = doc.lead_id
+			if valid_reported_lead:
+				target_lead = valid_reported_lead
+			elif doc.lead_id and doc_lead_farmer == farmer_id:
+				target_lead = doc.lead_id
+			else:
+				target_lead = _pick_default_lead(profiles)
+			doc.update(_farmer_fields(farmer_id, target_lead, profiles, name))
 		probe = frappe._dict(doc.as_dict())
 		_set_details(probe, update, state)
 		changes = [
@@ -461,6 +444,10 @@ def _apply_update(update: dict, meta: dict | None = None) -> dict:
 		title = _("Details Updated")
 		description = _("Updated {0}").format(", ".join(changes))
 	description += "\n" + _("External ID: {0}").format(external_id)
+	if refiled:
+		description += "\n" + _("Moved from farmer {0} to farmer {1}").format(
+			old_farmer_id or _("unknown"), farmer_id
+		)
 	if bank_overwritten_from:
 		description += "\n" + _("Bank overwritten from {0} to {1} by loan product").format(
 			bank_overwritten_from, doc.bank
