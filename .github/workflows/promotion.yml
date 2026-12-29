@@ -1,0 +1,37 @@
+name: Promotion
+
+# develop -> staging -> main only, and main only with code staging (UAT) ran: main promotes the chart and image staging built,
+# by digest, so main must hold exactly that code (ci/check_promotion.sh). Needs no credentials; publishes nothing.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  promotion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref || 'fork' }}
+        run: bash ci/check_promotion.sh pull-request "$BASE" "$HEAD"
+      - if: github.event_name == 'push'
+        run: bash ci/check_promotion.sh main
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release
+          path: reports/release.json
+          if-no-files-found: error
+  helper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: python3 -m unittest discover -s ci -p 'test_*.py' -v
