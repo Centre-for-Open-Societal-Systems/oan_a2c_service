@@ -757,19 +757,24 @@ class TestLoansV1API(ApiTestCase):
 		self._setUp_stage_hierarchy()
 		self._move("Submitted")
 		self._move("Approved")
-		before = self._stage_and_audit_count()
-		self.assertEqual(before, (("Approved", "Approved"), 2))
+		self.assertEqual(self._stage_and_audit_count(), (("Approved", "Approved"), 2))
 
-		self._assert_refused(self._move("In Review"), "Cannot change status from 'Approved' to 'In Review'.")
-		self._assert_refused(self._move("Approved"), "The application is already at 'Approved'.")
-		# A bare archetype name is not a way round the order either.
-		self._assert_refused(
-			update_loan_status(application_id=self.app_id, status="In Review"),
-			"Cannot change status from 'Approved' to 'In Review'.",
-		)
+		# Backward move among non-terminal pipeline states succeeds.
+		res = self._move("In Review")
+		self.assertEqual(res["status"], "success", res)
+		self.assertEqual(self._stage_and_audit_count(), (("In Review", "In Review"), 3))
+
+		# Moving back again via a bare archetype name also succeeds.
+		res = update_loan_status(application_id=self.app_id, status="Submitted")
+		self.assertEqual(res["status"], "success", res)
+		self.assertEqual(self._stage_and_audit_count(), (("Submitted", "Submitted"), 4))
+
+		before = self._stage_and_audit_count()
+		# Moving to the current stage and moving to Draft remain refused.
+		self._assert_refused(self._move("Submitted"), "The application is already at 'Submitted'.")
 		self._assert_refused(
 			update_loan_status(application_id=self.app_id, status="Draft"),
-			"Cannot change status from 'Approved' to 'Draft'.",
+			"Cannot change status from 'Submitted' to 'Draft'.",
 		)
 
 		self.assertEqual(self._stage_and_audit_count(), before)
@@ -875,20 +880,19 @@ class TestLoansV1API(ApiTestCase):
 		)
 
 	def test_7n_stage_order_holds_for_a_plain_save(self):
-		# The rule lives in the doctype, so a desk edit or a script cannot move the stage back.
+		# Backward stage moves are now allowed on a plain save as well.
 		self._setUp_stage_hierarchy()
 		self._move("Submitted")
 		self._move("Approved")
 
 		doc = frappe.get_doc("A2C Loan Application", self.app_id)
 		doc.stage_id, doc.stage_label = self._stage_id("Verified"), "Verified"
-		self.assertRaisesRegex(
-			frappe.ValidationError, "Status cannot be moved back from 'Approved' to 'Verified'.", doc.save
-		)
+		doc.save()
+		self.assertEqual(frappe.db.get_value("A2C Loan Application", self.app_id, "stage_label"), "Verified")
 
 		doc.reload()
 		doc.stage_id, doc.stage_label = self._stage_id("Rejected"), "Rejected"
-		doc.save()  # Rejected is the exception to the order
+		doc.save()
 		self.assertEqual(frappe.db.get_value("A2C Loan Application", self.app_id, "stage_label"), "Rejected")
 
 	def test_8_create_loan_application_copies_profile_details(self):
