@@ -41,6 +41,4 @@ def execute():
 			)
 		return
 
-	frappe.logger().warning(
-		f"Skipping unique index {INDEX_NAME} on unsupported db_type: {frappe.db.db_type}"
-	)
+	frappe.logger().warning(f"Skipping unique index {INDEX_NAME} on unsupported db_type: {frappe.db.db_type}")
