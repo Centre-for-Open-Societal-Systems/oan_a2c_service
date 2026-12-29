@@ -623,10 +623,9 @@ def _allowed_stages_for_user(doc) -> list[dict]:
 		if stage_id == doc.stage_id:
 			continue
 		target_archetype = info["archetype_state"]
-		if (
-			(target_archetype == current_state and same_state_allowed)
-			or resolve_workflow_transition(doc, target_archetype, roles=roles)["allowed"]
-		):
+		if (target_archetype == current_state and same_state_allowed) or resolve_workflow_transition(
+			doc, target_archetype, roles=roles
+		)["allowed"]:
 			allowed.append(
 				{
 					"stage_id": stage_id,
