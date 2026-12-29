@@ -231,7 +231,7 @@ CM_ERROR_MESSAGES = {
 	"otp_unavailable": "The OTP service is unavailable. Please try again later.",
 	"subject_otp_limit_reached": "Too many OTPs have been sent to this farmer. Please try again later.",
 	"resend_too_soon": "Please wait a minute before requesting another OTP.",
-	"resend_limit_reached": "The OTP resend limit has been reached. Please start a new consent request.",
+	"resend_limit_reached": "No more codes can be sent for this consent request.",
 	"otp_invalid": "Incorrect code. Please try again.",
 	"otp_expired": "This code has expired. Request a new code.",
 	"too_many_attempts": "Too many incorrect attempts. Consent could not be verified.",

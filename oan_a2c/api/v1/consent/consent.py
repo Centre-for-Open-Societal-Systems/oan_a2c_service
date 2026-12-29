@@ -1,7 +1,7 @@
 import base64
 import binascii
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import frappe
@@ -25,6 +25,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	get_own_fayda_id,
 	is_own_id,
 	is_profile_id,
+	is_same_fayda_id,
 	refuse_not_own_fayda_id,
 )
 from oan_a2c.a2c_marketplace.lead_status import REJECTED, terminal_lead_statuses
@@ -451,6 +452,127 @@ def _resolve_consent_options(
 	return purpose, selected_scopes, validity_months
 
 
+def _fail_consent_for_otp(consent_request, lead_id, error_code):
+	"""Close a consent request whose OTP attempts are used up and reject its lead.
+
+	Returns (does not throw), so the transaction commits.
+	"""
+	frappe.db.set_value("A2C Consent Request", consent_request, "status", "Failed")
+	lead_rejected = False
+	lead_status = None
+	if lead_id:
+		current_status = frappe.db.get_value("A2C Lead", lead_id, "status")
+		if current_status and current_status not in terminal_lead_statuses():
+			lead_rejected = set_lead_status(lead_id, REJECTED, reason="OTP verification failed")
+			lead_status = REJECTED
+		else:
+			lead_status = current_status
+	frappe.response["http_status_code"] = 429
+	return error_response(
+		message=_("Too many incorrect attempts. Consent could not be verified."),
+		code="OTP_VERIFICATION_FAILED",
+		details={
+			"error_code": error_code,
+			"otp_attempts_left": 0,
+			"consent_request_status": "Failed",
+			"lead_rejected": lead_rejected,
+			"lead_status": lead_status,
+		},
+	)
+
+
+def _open_consent_request(lead_id, fayda_id, linked_fayda, linked_farmer):
+	"""The lead's newest consent request still waiting for this farmer's OTP, or None.
+
+	Both reads lock: the lead row so that two request_otp calls for one lead cannot each
+	open a consent request, and the consent requests so that the second call sees the first's.
+	"""
+	frappe.db.get_value("A2C Lead", lead_id, "name", for_update=True)
+	rows = frappe.db.get_values(
+		"A2C Consent Request",
+		{"reference_doctype": "A2C Lead", "reference_name": lead_id, "status": "Pending OTP"},
+		["name", "farmer_fayda_id", "otp_transaction_id"],
+		order_by="creation desc",
+		for_update=True,
+		as_dict=True,
+	)
+	for row in rows:
+		if not row.otp_transaction_id:
+			continue
+		# A linked lead has one farmer, who may be named by either of their IDs.
+		if linked_fayda:
+			if is_profile_id(row.farmer_fayda_id, linked_fayda, linked_farmer):
+				return row
+		elif is_same_fayda_id(row.farmer_fayda_id, fayda_id):
+			return row
+	return None
+
+
+def _code_is_usable(cm_state) -> bool:
+	"""True when the last code sent can still be verified."""
+	expires_at = cm_state.get("otp_expires_at")
+	if not expires_at or cm_state.get("otp_attempts_left") == 0:
+		return False
+	expires = datetime.fromisoformat(expires_at)
+	return (expires if expires.tzinfo else expires.replace(tzinfo=UTC)) > datetime.now(UTC)
+
+
+def _resend_open_request(client, open_request, lead_id):
+	"""Send a new code on a lead's open consent request, so that the Consent Manager's
+	count of wrong codes carries over when the page is closed and reopened.
+
+	Returns (response, sent_or_still_usable), or None when the Consent Manager no longer
+	holds the request open and a new one has to be raised.
+	"""
+	frappe.has_permission("A2C Consent Request", "write", doc=open_request.name, throw=True)
+	message = _("OTP sent successfully. Proceed to verify OTP.")
+	try:
+		cm_request = client.resend_otp(open_request.otp_transaction_id)
+	except frappe.DoesNotExistError:
+		frappe.clear_last_message()
+		return None
+	except CMRequestError as exc:
+		cm_request = client.get_consent_request(open_request.otp_transaction_id)
+		if cm_request["status"] == "cancelled":
+			failed = _fail_consent_for_otp(open_request.name, lead_id, "otp_failure_limit_reached")
+			return failed, False
+		if cm_request["status"] != "pending":
+			return None
+		# No new code, but the farmer may still hold one that works.
+		too_soon = exc.error_code == "resend_too_soon"
+		if not too_soon and not (exc.error_code == "resend_limit_reached" and _code_is_usable(cm_request)):
+			raise
+		message = _("A code was already sent. Enter it to continue.")
+
+	frappe.db.set_value("A2C Lead", lead_id, "consent_id", open_request.name, update_modified=False)
+	response = success_response(
+		data={
+			"consent_request": open_request.name,
+			"transaction_id": open_request.otp_transaction_id,
+			"masked_phone": cm_request.get("otp_channel") or "XXXX",
+			"otp_expires_at": cm_request.get("otp_expires_at"),
+			"otp_attempts_left": cm_request.get("otp_attempts_left"),
+		},
+		message=message,
+	)
+	return response, True
+
+
+def _cache_otp_response(idempotency_key, kwargs, response, consent_request):
+	if not idempotency_key:
+		return
+	frappe.cache().set_value(f"idempotency:request_otp:{idempotency_key}", response, expires_in_sec=86400)
+	frappe.cache().set_value(
+		f"idempotency:request_otp_opts:{idempotency_key}",
+		_options_fingerprint(kwargs),
+		expires_in_sec=86400,
+	)
+	frappe.cache().set_value(
+		f"idempotency_consent_req:{idempotency_key}", consent_request, expires_in_sec=86400
+	)
+	frappe.cache().delete_value(f"lock:request_otp:{idempotency_key}")
+
+
 # 3 ───────────────────────────────────────────────────────────────────────────
 @route(
 	"/v1/consent/otp",
@@ -463,7 +585,11 @@ def _resolve_consent_options(
 @api_doc(summary="Request OTP for farmer consent", tags=["Consent Management"])
 @rate_limit_per_user(limit=5, window=60)
 def request_otp(**kwargs):
-	"""Open a pending consent request; the Consent Manager sends the farmer an OTP."""
+	"""Open a pending consent request; the Consent Manager sends the farmer an OTP.
+
+	A lead that already has one open for this farmer gets a new code on it instead, keeping
+	its original purpose, data fields and validity.
+	"""
 	fayda_id = kwargs.get("fayda_id")
 	lead_id = kwargs.get("lead_id")
 	idempotency_key = kwargs.get("idempotency_key")
@@ -557,6 +683,17 @@ def request_otp(**kwargs):
 	try:
 		client = OpenG2PClient()
 
+		open_request = (
+			_open_consent_request(lead_id, fayda_id, linked_fayda, linked_farmer) if lead_id else None
+		)
+		if open_request and (resent := _resend_open_request(client, open_request, lead_id)):
+			response, cacheable = resent
+			if cacheable:
+				_cache_otp_response(idempotency_key, kwargs, response, open_request.name)
+			elif idempotency_key:
+				frappe.cache().delete_value(f"lock:request_otp:{idempotency_key}")
+			return response
+
 		# Resolve the farmer's registry record first, so an unknown Fayda ID fails
 		# before a consent request is opened or an OTP is sent.
 		#
@@ -587,9 +724,8 @@ def request_otp(**kwargs):
 		#   A2C Lead.consent_id               "what is this lead's CURRENT consent?"
 		#
 		# The pointer on the consent request is the relationship and cannot be
-		# dropped in favour of the one on the lead: request_otp opens a fresh consent
-		# request on every call (OTP expiry, Rejected, Failed), so the lead's pointer
-		# is overwritten each time. A consent webhook arrives holding a consent
+		# dropped in favour of the one on the lead: a lead with no open request gets a
+		# fresh one (after an approval, say), so the lead's pointer is overwritten. A consent webhook arrives holding a consent
 		# request name and has to resolve its lead -- only this direction can still
 		# answer that for an earlier, superseded attempt whose delivery is in flight.
 		doc = frappe.new_doc("A2C Consent Request")
@@ -644,19 +780,7 @@ def request_otp(**kwargs):
 			message="OTP sent successfully. Proceed to verify OTP.",
 		)
 
-		if idempotency_key:
-			frappe.cache().set_value(
-				f"idempotency:request_otp:{idempotency_key}", res_payload, expires_in_sec=86400
-			)
-			frappe.cache().set_value(
-				f"idempotency:request_otp_opts:{idempotency_key}",
-				_options_fingerprint(kwargs),
-				expires_in_sec=86400,
-			)
-			frappe.cache().set_value(
-				f"idempotency_consent_req:{idempotency_key}", doc.name, expires_in_sec=86400
-			)
-			frappe.cache().delete_value(lock_key)
+		_cache_otp_response(idempotency_key, kwargs, res_payload, doc.name)
 
 		return res_payload
 
@@ -711,30 +835,7 @@ def verify_otp(**kwargs):
 				or (attempts_left is not None and attempts_left <= 0)
 			)
 			if exhausted:
-				attempts_left = 0
-				frappe.db.set_value("A2C Consent Request", consent_request, "status", "Failed")
-				lead_rejected = False
-				lead_status = None
-				if lead_id:
-					current_status = frappe.db.get_value("A2C Lead", lead_id, "status")
-					if current_status and current_status not in terminal_lead_statuses():
-						lead_rejected = set_lead_status(lead_id, REJECTED, reason="OTP verification failed")
-						lead_status = REJECTED
-					else:
-						lead_status = current_status
-				frappe.response["http_status_code"] = 429
-				message = _("Too many incorrect attempts. Consent could not be verified.")
-				return error_response(
-					message=message,
-					code="OTP_VERIFICATION_FAILED",
-					details={
-						"error_code": exc.error_code,
-						"otp_attempts_left": attempts_left,
-						"consent_request_status": "Failed",
-						"lead_rejected": lead_rejected,
-						"lead_status": lead_status,
-					},
-				)
+				return _fail_consent_for_otp(consent_request, lead_id, exc.error_code)
 
 			frappe.response["http_status_code"] = 400
 			if attempts_left == 1:
