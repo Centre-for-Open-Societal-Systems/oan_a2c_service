@@ -1142,7 +1142,7 @@ def assign_lead(**kwargs):
 
 	agent_kind = kwargs.get("agent_kind")
 	if agent_kind:
-		agent_id = (kwargs.get("agent_id") or "").strip()
+		agent_id = (kwargs.get("agent_id") or (assigned_to if agent_kind == registry_agents.DA else "")).strip()
 		assignee_user = registry_agents.user_for_agent(agent_kind, agent_id, assigned_to)
 		if not assignee_user:
 			return _hold_for_first_sign_in(lead_id, agent_kind, agent_id, assigned_to)
