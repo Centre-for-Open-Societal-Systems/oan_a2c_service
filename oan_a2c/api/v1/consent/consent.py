@@ -452,7 +452,21 @@ def _resolve_consent_options(
 	return purpose, selected_scopes, validity_months
 
 
-def _fail_consent_for_otp(consent_request, lead_id, error_code):
+def _otp_counts(cm_state) -> dict:
+	"""The OTP limits left, as the Consent Manager reports them.
+
+	Its attempts count is for the code last sent only, so what is shown is also held to the
+	wrong codes left over all codes of the request.
+	"""
+	left = [cm_state.get(key) for key in ("otp_attempts_left", "otp_failures_left")]
+	return {
+		"otp_attempts_left": min((n for n in left if n is not None), default=None),
+		"otp_failures_left": cm_state.get("otp_failures_left"),
+		"otp_sends_left": cm_state.get("otp_sends_left"),
+	}
+
+
+def _fail_consent_for_otp(consent_request, lead_id, error_code, cm_state):
 	"""Close a consent request whose OTP attempts are used up and reject its lead.
 
 	Returns (does not throw), so the transaction commits.
@@ -473,6 +487,7 @@ def _fail_consent_for_otp(consent_request, lead_id, error_code):
 		code="OTP_VERIFICATION_FAILED",
 		details={
 			"error_code": error_code,
+			**_otp_counts(cm_state),
 			"otp_attempts_left": 0,
 			"consent_request_status": "Failed",
 			"lead_rejected": lead_rejected,
@@ -511,7 +526,7 @@ def _open_consent_request(lead_id, fayda_id, linked_fayda, linked_farmer):
 def _code_is_usable(cm_state) -> bool:
 	"""True when the last code sent can still be verified."""
 	expires_at = cm_state.get("otp_expires_at")
-	if not expires_at or cm_state.get("otp_attempts_left") == 0:
+	if not expires_at or _otp_counts(cm_state)["otp_attempts_left"] == 0:
 		return False
 	expires = datetime.fromisoformat(expires_at)
 	return (expires if expires.tzinfo else expires.replace(tzinfo=UTC)) > datetime.now(UTC)
@@ -534,7 +549,9 @@ def _resend_open_request(client, open_request, lead_id):
 	except CMRequestError as exc:
 		cm_request = client.get_consent_request(open_request.otp_transaction_id)
 		if cm_request["status"] == "cancelled":
-			failed = _fail_consent_for_otp(open_request.name, lead_id, "otp_failure_limit_reached")
+			failed = _fail_consent_for_otp(
+				open_request.name, lead_id, "otp_failure_limit_reached", cm_request
+			)
 			return failed, False
 		if cm_request["status"] != "pending":
 			return None
@@ -551,7 +568,7 @@ def _resend_open_request(client, open_request, lead_id):
 			"transaction_id": open_request.otp_transaction_id,
 			"masked_phone": cm_request.get("otp_channel") or "XXXX",
 			"otp_expires_at": cm_request.get("otp_expires_at"),
-			"otp_attempts_left": cm_request.get("otp_attempts_left"),
+			**_otp_counts(cm_request),
 		},
 		message=message,
 	)
@@ -775,7 +792,7 @@ def request_otp(**kwargs):
 				"transaction_id": cm_request["id"],
 				"masked_phone": cm_request.get("otp_channel") or "XXXX",
 				"otp_expires_at": cm_request.get("otp_expires_at"),
-				"otp_attempts_left": cm_request.get("otp_attempts_left"),
+				**_otp_counts(cm_request),
 			},
 			message="OTP sent successfully. Proceed to verify OTP.",
 		)
@@ -828,14 +845,15 @@ def verify_otp(**kwargs):
 				frappe.logger().warning(
 					f"Could not fetch consent request state from OpenG2P for {consent_request}"
 				)
-			attempts_left = cm_state.get("otp_attempts_left")
+			counts = _otp_counts(cm_state)
+			attempts_left = counts["otp_attempts_left"]
 			exhausted = (
 				exc.error_code in ("too_many_attempts", "otp_failure_limit_reached")
 				or cm_state.get("status") == "cancelled"
 				or (attempts_left is not None and attempts_left <= 0)
 			)
 			if exhausted:
-				return _fail_consent_for_otp(consent_request, lead_id, exc.error_code)
+				return _fail_consent_for_otp(consent_request, lead_id, exc.error_code, cm_state)
 
 			frappe.response["http_status_code"] = 400
 			if attempts_left == 1:
@@ -849,7 +867,7 @@ def verify_otp(**kwargs):
 				code="OTP_INVALID",
 				details={
 					"error_code": exc.error_code,
-					"otp_attempts_left": attempts_left,
+					**counts,
 					"consent_request_status": cr_doc.status,
 					"lead_rejected": False,
 				},
@@ -921,7 +939,7 @@ def resend_otp(**kwargs):
 			"transaction_id": cr_doc.otp_transaction_id,
 			"masked_phone": cm_request.get("otp_channel") or "XXXX",
 			"otp_expires_at": cm_request.get("otp_expires_at"),
-			"otp_attempts_left": cm_request.get("otp_attempts_left"),
+			**_otp_counts(cm_request),
 		},
 		message="OTP resent successfully.",
 	)

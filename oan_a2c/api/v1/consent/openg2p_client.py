@@ -191,11 +191,14 @@ class CMConsentRequest(DriftWarnModel):
 	verification_note: str | None = None
 	consent_id: str | None = None
 	subject_authentication: dict[str, Any] | None = None
-	# Where the code went, when it stops working, and how many verification attempts
-	# remain for the current code; the code itself is never returned.
+	# Where the code went, when it stops working, and what is left of the limits: wrong
+	# codes on the current code, wrong codes over all codes, and resends. The code itself
+	# is never returned.
 	otp_channel: str | None = None
 	otp_expires_at: str | None = None
 	otp_attempts_left: int | None = None
+	otp_failures_left: int | None = None
+	otp_sends_left: int | None = None
 
 
 class CMConsent(DriftWarnModel):
