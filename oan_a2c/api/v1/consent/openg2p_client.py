@@ -191,11 +191,14 @@ class CMConsentRequest(DriftWarnModel):
 	verification_note: str | None = None
 	consent_id: str | None = None
 	subject_authentication: dict[str, Any] | None = None
-	# Where the code went, when it stops working, and how many verification attempts
-	# remain for the current code; the code itself is never returned.
+	# Where the code went, when it stops working, and what is left of the limits: wrong
+	# codes on the current code, wrong codes over all codes, and resends. The code itself
+	# is never returned.
 	otp_channel: str | None = None
 	otp_expires_at: str | None = None
 	otp_attempts_left: int | None = None
+	otp_failures_left: int | None = None
+	otp_sends_left: int | None = None
 
 
 class CMConsent(DriftWarnModel):
@@ -231,7 +234,7 @@ CM_ERROR_MESSAGES = {
 	"otp_unavailable": "The OTP service is unavailable. Please try again later.",
 	"subject_otp_limit_reached": "Too many OTPs have been sent to this farmer. Please try again later.",
 	"resend_too_soon": "Please wait a minute before requesting another OTP.",
-	"resend_limit_reached": "The OTP resend limit has been reached. Please start a new consent request.",
+	"resend_limit_reached": "No more codes can be sent for this consent request.",
 	"otp_invalid": "Incorrect code. Please try again.",
 	"otp_expired": "This code has expired. Request a new code.",
 	"too_many_attempts": "Too many incorrect attempts. Consent could not be verified.",
@@ -241,12 +244,33 @@ CM_ERROR_MESSAGES = {
 
 
 class CMRequestError(frappe.ValidationError):
-	"""Raised when the Consent Manager returns a structured 4xx/5xx error code."""
+	"""Raised when the Consent Manager returns a structured 4xx/5xx error code.
 
-	def __init__(self, message: str, *, error_code: str = "", status_code: int = 400):
+	`details` is what the reply says is left of the OTP limits; the API error envelope
+	returns it as its `details`.
+	"""
+
+	def __init__(
+		self, message: str, *, error_code: str = "", status_code: int = 400, details: dict | None = None
+	):
 		super().__init__(message)
 		self.error_code = error_code
 		self.status_code = status_code
+		self.details = details
+
+
+def otp_counts(cm_state) -> dict:
+	"""The OTP limits left, as the Consent Manager reports them.
+
+	Its attempts count is for the code last sent only, so what is shown is also held to the
+	wrong codes left over all codes of the request.
+	"""
+	left = [cm_state.get(key) for key in ("otp_attempts_left", "otp_failures_left")]
+	return {
+		"otp_attempts_left": min((n for n in left if n is not None), default=None),
+		"otp_failures_left": cm_state.get("otp_failures_left"),
+		"otp_sends_left": cm_state.get("otp_sends_left"),
+	}
 
 
 # The composite refuses a query with `{"error": reason, "detail": ...}`, or answers 200 with
@@ -465,7 +489,9 @@ class OpenG2PClient:
 		# surface it so the caller sees actionable feedback.
 		err_msg = _(message or code or "OpenG2P request could not be completed.")
 		if error_messages is CM_ERROR_MESSAGES and code:
-			raise CMRequestError(err_msg, error_code=code, status_code=status)
+			counts = otp_counts(body)
+			details = counts if any(n is not None for n in counts.values()) else None
+			raise CMRequestError(err_msg, error_code=code, status_code=status, details=details)
 		frappe.throw(err_msg)
 
 	@staticmethod
