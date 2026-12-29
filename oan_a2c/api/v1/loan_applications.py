@@ -610,22 +610,28 @@ def update_basic_profile(
 	)
 
 
+def _can_move_to_archetype(doc, target_archetype: str, roles: list[str] | None = None) -> bool:
+	"""Whether `roles` may move `doc` to `target_archetype`, including same-archetype stage moves."""
+	if roles is None:
+		roles = frappe.get_roles()
+	current_state = doc.get("workflow_state") or doc.status
+	if target_archetype == current_state:
+		return bool(set(roles).intersection(BANK_ROLES))
+	return resolve_workflow_transition(doc, target_archetype, roles=roles)["allowed"]
+
+
 def _allowed_stages_for_user(doc) -> list[dict]:
 	"""Return the bank stages the current user may move `doc` to, per the active workflow."""
 	if doc.docstatus != 0 or not frappe.has_permission("A2C Loan Application", "report"):
 		return []
 
-	current_state = doc.get("workflow_state") or doc.status
 	roles = frappe.get_roles()
-	same_state_allowed = bool(set(roles).intersection(BANK_ROLES))
 	allowed = []
 	for stage_id, info in get_stage_map(doc.bank).items():
 		if stage_id == doc.stage_id:
 			continue
 		target_archetype = info["archetype_state"]
-		if (target_archetype == current_state and same_state_allowed) or resolve_workflow_transition(
-			doc, target_archetype, roles=roles
-		)["allowed"]:
+		if _can_move_to_archetype(doc, target_archetype, roles=roles):
 			allowed.append(
 				{
 					"stage_id": stage_id,
@@ -1429,6 +1435,15 @@ def update_loan_status(**kwargs):
 	# Refuse an illegal or unauthorised workflow move before anything is written. The stage
 	# save below fires on_update, which moves the dashboard counters in the cache, and a
 	# rollback cannot move them back.
+	# check_status_transition returns early when the archetype does not change, so enforce
+	# the same BANK_ROLES rule used by _allowed_stages_for_user here as well.
+	if not status_changed and not _can_move_to_archetype(doc, target_archetype):
+		frappe.throw(
+			_("You are not allowed to change status from '{0}' to '{1}'.").format(
+				doc.stage_label or doc.status, resolved["stage_label"]
+			),
+			frappe.PermissionError,
+		)
 	check_status_transition(doc, target_archetype)
 
 	# The stage is saved BEFORE the transition, through a real save:
