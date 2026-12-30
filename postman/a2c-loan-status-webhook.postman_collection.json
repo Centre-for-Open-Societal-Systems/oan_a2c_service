@@ -783,7 +783,7 @@
                 }
               ],
               "cookie": [],
-              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Loan application BANK-1001-REFILE belongs to another farmer\",\n  \"code\": \"VALIDATION_ERROR\"\n}"
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Loan application BANK-1001-REFILE does not match the farmer and lead on record\",\n  \"code\": \"VALIDATION_ERROR\"\n}"
             }
           ]
         },

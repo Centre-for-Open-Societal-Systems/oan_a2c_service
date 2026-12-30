@@ -664,57 +664,64 @@ def _resolve_farmer_and_lead(
 	profiles: list[str],
 	meta: dict,
 ) -> str | None:
-	"""Single rule for resolving farmer and lead on webhook updates.
+	"""Single rule for resolving and validating the (external_id, lead_id, farmer_id) combination.
 	`reported_lead` is already known to be verified.
 
-	Every farmer or lead mismatch is refused as Invalid (never moving the loan):
-	  - `reported_lead` belongs to another farmer than `farmer_id`;
-	  - `existing_doc` belongs to another farmer than `farmer_id` (old refile case);
-	  - `existing_doc` is already linked to a different lead than `reported_lead` (old lead_moved case);
-	  - `existing_doc` is linked to a lead that belongs to another farmer than `farmer_id`
-	    (old lead_corrected case).
+	The first accepted call fixes the combination. Every later call whose combination
+	differs in any part is refused as Invalid without moving the loan:
+	  - same external_id with a different farmer_id or lead_id;
+	  - same lead_id with a different farmer_id;
+	  - same lead_id with a different external_id while that lead has an active loan
+	    application (docstatus != 2 and status not in terminal_states()).
 
-	When there is no mismatch, the lead is, first match wins:
-	  a. `reported_lead` (when the loan has no lead yet, or is new);
-	  b. else `existing_doc.lead_id`, if it belongs to this farmer;
-	  c. else a free verified lead of this farmer (no active loan application);
-	  d. else None (no lead).
+	Open owner decisions (kept easy to flip):
+	  - (a) first call had no lead_id and a later call adds one: currently allowed;
+	  - (b) A2C picks a free verified lead when none is sent (lead_assigned_by_a2c):
+	    currently allowed.
 
 	Error messages never include another farmer's or bank's data.
 	"""
-	if reported_lead and _lead_farmer_id(reported_lead) != farmer_id:
-		meta["lead_id_mismatch"] = True
-		frappe.throw(_("Lead {0} belongs to another farmer").format(reported_lead), frappe.ValidationError)
-
-	old_farmer_id = existing_doc.farmer_id if existing_doc else None
-	if old_farmer_id and old_farmer_id != farmer_id:
-		frappe.throw(
-			_("Loan application {0} belongs to another farmer").format(existing_doc.external_id),
-			frappe.ValidationError,
-		)
-
-	existing_lead = existing_doc.lead_id if existing_doc else None
-	existing_lead_farmer = _lead_farmer_id(existing_lead) if existing_lead else None
-	if existing_lead:
-		if reported_lead and reported_lead != existing_lead:
+	if existing_doc:
+		stored = (existing_doc.farmer_id or None, existing_doc.lead_id or None)
+		# Open point (a): adding a lead_id when the stored loan has none is allowed for now.
+		incoming_lead = reported_lead or stored[1]
+		if stored[1] is None and reported_lead:
+			incoming_lead = None
+		if (farmer_id or None, incoming_lead) != stored:
 			meta["lead_id_mismatch"] = True
 			frappe.throw(
-				_("Loan application {0} is already linked to another lead").format(existing_doc.external_id),
-				frappe.ValidationError,
-			)
-		if existing_lead_farmer not in (None, "", farmer_id):
-			meta["lead_id_mismatch"] = True
-			frappe.throw(
-				_("Loan application {0} is linked to a lead that belongs to another farmer").format(
+				_("Loan application {0} does not match the farmer and lead on record").format(
 					existing_doc.external_id
 				),
 				frappe.ValidationError,
 			)
 
-	if reported_lead:
-		return reported_lead
-	if existing_lead and existing_lead_farmer == farmer_id:
-		return existing_lead
+	target_lead = reported_lead or (existing_doc.lead_id if existing_doc else None)
+
+	if target_lead and _lead_farmer_id(target_lead) != farmer_id:
+		meta["lead_id_mismatch"] = True
+		frappe.throw(_("Lead {0} belongs to another farmer").format(target_lead), frappe.ValidationError)
+
+	if target_lead:
+		active_filters = {
+			"lead_id": target_lead,
+			"docstatus": ("!=", 2),
+		}
+		if existing_doc:
+			active_filters["name"] = ("!=", existing_doc.name)
+		closed_states = terminal_states()
+		if closed_states:
+			active_filters["status"] = ("not in", closed_states)
+		# bank-scope-exempt: refuse a second active loan application on the same lead
+		if frappe.db.exists("A2C Loan Application", active_filters):
+			meta["lead_id_mismatch"] = True
+			frappe.throw(
+				_("Lead {0} already has another active loan application").format(target_lead),
+				frappe.ValidationError,
+			)
+		return target_lead
+
+	# Open point (b): A2C fills in a free verified lead when the bank sent none.
 	return _pick_default_lead(profiles)
 
 
