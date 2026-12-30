@@ -331,19 +331,37 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 			frappe.ValidationError,
 		)
 
-	name = frappe.db.get_value(
-		"A2C Loan Application", {"bank": bank, "external_id": external_id}, "name", for_update=True
-	)
 	reported_lead = update.get("lead_id")
 	if reported_lead and not frappe.db.exists("A2C Lead", reported_lead):
 		frappe.throw(_("Lead {0} not found").format(reported_lead), frappe.DoesNotExistError)
-	meta["loan_application"] = name
+	# Peek without locking so we can acquire locks in the global order:
+	# farmer profiles (sorted) -> leads (sorted) -> loan application.
+	existing_peek = frappe.db.get_value(
+		"A2C Loan Application",
+		{"bank": bank, "external_id": external_id},
+		["name", "lead_id"],
+		as_dict=True,
+	)
+	meta["loan_application"] = existing_peek.name if existing_peek else None
 	# A refusal below is logged against the lead it is about.
 	if reported_lead:
 		meta["lead"] = reported_lead
 		if not _is_verified_lead(reported_lead):
 			frappe.throw(_("Lead {0} is not verified").format(reported_lead), frappe.ValidationError)
 	profiles = _farmer_profiles(farmer_id, reported_lead)
+
+	# 1. Lock farmer profile rows sorted by name.
+	_lock_farmer_profiles(profiles)
+	# 2. Lock known lead rows sorted by name before locking any loan application.
+	for lid in sorted(
+		lid for lid in (reported_lead, existing_peek.lead_id if existing_peek else None) if lid
+	):
+		frappe.db.get_value("A2C Lead", lid, "name", for_update=True)
+	# 3. Lock and re-read the loan application row under the profile and lead locks.
+	name = frappe.db.get_value(
+		"A2C Loan Application", {"bank": bank, "external_id": external_id}, "name", for_update=True
+	)
+	meta["loan_application"] = name
 
 	# No match on external_id yet: if the bank explicitly sent a valid lead that already holds
 	# an A2C-created application for this bank with a blank external_id, bind to it instead of

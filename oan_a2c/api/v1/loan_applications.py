@@ -29,6 +29,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 from oan_a2c.a2c_marketplace.lead_label import assigned_status_label
 from oan_a2c.a2c_marketplace.lead_status import DUPLICATE, terminal_lead_statuses
 from oan_a2c.a2c_marketplace.lead_workflow import (
+	can_mark_duplicate_lead,
 	can_reject_lead,
 	find_possible_duplicate_lead,
 	visible_lead_ids,
@@ -502,15 +503,17 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 			persisted_dup = lead_doc.duplicate_of or None
 			if persisted_dup and persisted_dup in visible_lead_ids([persisted_dup]):
 				data["duplicate_of"] = persisted_dup
-			elif not data["is_terminal"] and not persisted_dup:
+			if not data["is_terminal"] and can_mark_duplicate_lead(lead_doc):
 				other_with_loan = find_possible_duplicate_lead(
 					lead_id, lead_doc.farmer_profile, consent_id, respect_permissions=True
 				)
-				if other_with_loan:
-					data["duplicate_of"] = other_with_loan
-					data["warning"] = _(
-						"Possible duplicate of {0}, which already has a loan application."
-					).format(other_with_loan)
+				if other_with_loan and (not persisted_dup or persisted_dup == other_with_loan):
+					data["can_mark_duplicate"] = True
+					if not persisted_dup:
+						data["duplicate_of"] = other_with_loan
+						data["warning"] = _(
+							"Possible duplicate of {0}, which already has a loan application."
+						).format(other_with_loan)
 
 	consent_fayda_id = None
 	if consent_id:
