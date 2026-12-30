@@ -1470,7 +1470,9 @@ def update_loan_status(**kwargs):
 	# rollback cannot move them back.
 	# check_status_transition returns early when the archetype does not change, so enforce
 	# the same workflow/DocPerm rule used by _allowed_stages_for_user here as well.
-	if not status_changed and not _can_move_to_archetype(doc, target_archetype):
+	# Submitted/cancelled applications (docstatus != 0) have no workflow transitions; let them
+	# fall through to doc.save() so they keep returning VALIDATION_ERROR (update after submit).
+	if not status_changed and doc.docstatus == 0 and not _can_move_to_archetype(doc, target_archetype):
 		frappe.throw(
 			_("You are not allowed to change status from '{0}' to '{1}'.").format(
 				doc.stage_label or doc.status, resolved["stage_label"]
