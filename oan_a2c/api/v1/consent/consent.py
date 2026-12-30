@@ -30,6 +30,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 )
 from oan_a2c.a2c_marketplace.lead_status import REJECTED, terminal_lead_statuses
 from oan_a2c.a2c_marketplace.lead_workflow import (
+	can_reject_in_workflow,
 	set_lead_status,
 	verify_lead_on_consent,
 	visible_lead_ids,
@@ -1217,6 +1218,7 @@ def submit_consent(**kwargs):
 		# Sync the lead's headline fields from the registry record.
 		farmer_preview = {}
 		verify_result = {}
+		lead_assigned_to = None
 		if lead_id:
 			mobile = profile_fields.get("phone_number") or ""
 			farmer_preview = {
@@ -1227,6 +1229,7 @@ def submit_consent(**kwargs):
 			}
 			try:
 				lead = frappe.get_doc("A2C Lead", lead_id)
+				lead_assigned_to = lead.assigned_to
 				lead.first_name = farmer_preview["given_name"]
 				if farmer_preview["family_name"]:
 					lead.last_name = farmer_preview["family_name"]
@@ -1263,7 +1266,7 @@ def submit_consent(**kwargs):
 		response_data["lead_status"] = verify_result["status"]
 		response_data["is_terminal"] = verify_result["status"] in terminal_lead_statuses()
 	dup_id = verify_result.get("duplicate_of")
-	if dup_id and dup_id in visible_lead_ids([dup_id]):
+	if dup_id and not lead_assigned_to and can_reject_in_workflow() and dup_id in visible_lead_ids([dup_id]):
 		response_data["duplicate_of"] = dup_id
 		if verify_result.get("warning"):
 			response_data["warning"] = verify_result["warning"]

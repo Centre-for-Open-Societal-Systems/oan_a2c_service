@@ -42,6 +42,7 @@ from oan_a2c.a2c_marketplace.lead_status import (
 	terminal_lead_statuses,
 )
 from oan_a2c.a2c_marketplace.lead_workflow import (
+	can_reject_in_workflow,
 	log_lead_status_change,
 	set_lead_status,
 	visible_lead_ids,
@@ -435,12 +436,23 @@ def get_leads(**kwargs):
 
 	# Fetch linked loan_type and loan_amount from Credit Information for each lead in a single query (resolving N+1 query issue)
 	terminal = set(terminal_lead_statuses())
-	readable_dups = visible_lead_ids([lead.get("duplicate_of") for lead in leads if lead.get("duplicate_of")])
+	can_see_duplicates = can_reject_in_workflow()
+	readable_dups = (
+		visible_lead_ids(
+			[
+				lead.get("duplicate_of")
+				for lead in leads
+				if lead.get("duplicate_of") and not lead.get("assigned_to")
+			]
+		)
+		if can_see_duplicates
+		else set()
+	)
 	for lead in leads:
 		lead["is_terminal"] = lead.get("status") in terminal
 		dup_id = lead.get("duplicate_of")
-		if dup_id and dup_id not in readable_dups:
-			lead["duplicate_of"] = None
+		if not can_see_duplicates or lead.get("assigned_to") or (dup_id and dup_id not in readable_dups):
+			lead.pop("duplicate_of", None)
 
 	if leads:
 		lead_names = [lead["name"] for lead in leads]

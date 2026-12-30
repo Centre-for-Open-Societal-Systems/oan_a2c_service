@@ -209,6 +209,21 @@ def _farmer_profiles_for_lead(farmer_profile: str | None, consent_id: str | None
 	return sorted(profiles)
 
 
+def can_reject_in_workflow(user: str | None = None) -> bool:
+	"""True when the caller holds a role allowed to take the Reject action in A2C Lead Workflow."""
+	allowed_roles = set(
+		frappe.get_all(
+			"Workflow Transition",
+			filters={"parent": WORKFLOW_NAME, "action": "Reject"},
+			pluck="allowed",
+			distinct=True,
+		)
+	)
+	if not allowed_roles:
+		return False
+	return bool(set(frappe.get_roles(user or frappe.session.user)) & allowed_roles)
+
+
 def visible_lead_ids(lead_ids: list[str]) -> set[str]:
 	"""Return the subset of ``lead_ids`` the caller may read via ``frappe.get_list``."""
 	unique_ids = list(dict.fromkeys(lid for lid in lead_ids if lid))
