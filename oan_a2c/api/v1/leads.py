@@ -437,9 +437,7 @@ def get_leads(**kwargs):
 		dup_id = lead.get("duplicate_of")
 		if dup_id:
 			if dup_id not in duplicate_read_cache:
-				duplicate_read_cache[dup_id] = bool(
-					frappe.has_permission("A2C Lead", "read", doc=dup_id)
-				)
+				duplicate_read_cache[dup_id] = bool(frappe.has_permission("A2C Lead", "read", doc=dup_id))
 			if not duplicate_read_cache[dup_id]:
 				lead["duplicate_of"] = None
 
