@@ -404,6 +404,7 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 				"external_id": external_id,
 				"bank": bank,
 				"status": draft_state(),
+				"lead_assigned_by_a2c": 0 if reported_lead else 1,
 				**_farmer_fields(farmer_id, resolved_lead, profiles),
 			}
 		)
@@ -669,25 +670,27 @@ def _resolve_farmer_and_lead(
 
 	The first accepted call fixes the combination. Every later call whose combination
 	differs in any part is refused as Invalid without moving the loan:
-	  - same external_id with a different farmer_id or lead_id;
+	  - same external_id with a different farmer_id or reported lead_id;
 	  - same lead_id with a different farmer_id;
 	  - same lead_id with a different external_id while that lead has an active loan
 	    application (docstatus != 2 and status not in terminal_states()).
 
-	Open owner decisions (kept easy to flip):
-	  - (a) first call had no lead_id and a later call adds one: currently allowed;
-	  - (b) A2C picks a free verified lead when none is sent (lead_assigned_by_a2c):
-	    currently allowed.
+	Owner decisions:
+	  - (a) comparison uses what the bank sent, not the lead A2C attached: if the first
+	    call sent no lead_id (lead_assigned_by_a2c=1), later calls with no lead_id are
+	    accepted and later calls sending any lead_id (even the attached lead) are refused;
+	  - (b) A2C still attaches a free verified lead when the bank sends no lead_id
+	    (lead_assigned_by_a2c).
 
 	Error messages never include another farmer's or bank's data.
 	"""
 	if existing_doc:
-		stored = (existing_doc.farmer_id or None, existing_doc.lead_id or None)
-		# Open point (a): adding a lead_id when the stored loan has none is allowed for now.
-		incoming_lead = reported_lead or stored[1]
-		if stored[1] is None and reported_lead:
-			incoming_lead = None
-		if (farmer_id or None, incoming_lead) != stored:
+		stored_lead_from_bank = (
+			None if existing_doc.get("lead_assigned_by_a2c") else (existing_doc.lead_id or None)
+		)
+		stored = (existing_doc.farmer_id or None, stored_lead_from_bank)
+		incoming = (farmer_id or None, reported_lead or None)
+		if stored != incoming:
 			meta["lead_id_mismatch"] = True
 			frappe.throw(
 				_("Loan application {0} does not match the farmer and lead on record").format(
@@ -721,7 +724,7 @@ def _resolve_farmer_and_lead(
 			)
 		return target_lead
 
-	# Open point (b): A2C fills in a free verified lead when the bank sent none.
+	# A2C fills in a free verified lead when the bank sent none.
 	return _pick_default_lead(profiles)
 
 
