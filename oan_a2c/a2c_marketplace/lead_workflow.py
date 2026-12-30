@@ -36,9 +36,10 @@ from oan_a2c.api.utils import apply_status_transition
 from oan_a2c.oan_messaging.bell import notify_bell
 
 WORKFLOW_NAME = "A2C Lead Workflow"
-SYSTEM_ROLE = "System Manager"
-# Who may assign a lead, or reject it from the desk.
-HELPDESK_ROLES = ("A2C Bank Helpdesk", "A2C ATI Helpdesk", "A2C Administrator", SYSTEM_ROLE)
+# Default seed roles for install_lead_workflow() only. Never use these in runtime access checks;
+# runtime checks read the Workflow transitions stored in the database and Frappe DocPerms.
+_DEFAULT_SYSTEM_ROLE = "System Manager"
+_DEFAULT_HELPDESK_ROLES = ("A2C Bank Helpdesk", "A2C ATI Helpdesk", "A2C Administrator", _DEFAULT_SYSTEM_ROLE)
 
 FUNNEL_STYLES = {
 	ACTIVE: "Primary",
@@ -49,25 +50,25 @@ FUNNEL_STYLES = {
 	DUPLICATE: "Warning",
 }
 
-# (from states, action, to state, roles allowed to take it)
+# (from states, action, to state, default seed roles when a transition is missing)
 _FUNNEL_MOVES = (
 	(
 		(VERIFIED, ASSIGNED_DEVELOPMENT_AGENT),
 		"Assign to Bank Agent",
 		ASSIGNED_BANK_AGENT,
-		HELPDESK_ROLES,
+		_DEFAULT_HELPDESK_ROLES,
 	),
 	(
 		(VERIFIED, ASSIGNED_BANK_AGENT),
 		"Assign to Development Agent",
 		ASSIGNED_DEVELOPMENT_AGENT,
-		HELPDESK_ROLES,
+		_DEFAULT_HELPDESK_ROLES,
 	),
-	(ASSIGNED_STATUSES, "Unassign", VERIFIED, HELPDESK_ROLES),
-	((ACTIVE, *VERIFIED_STATUSES), "Reject", REJECTED, HELPDESK_ROLES),
-	((ACTIVE,), "Verify", VERIFIED, (SYSTEM_ROLE,)),
-	((ACTIVE,), "Mark as Duplicate", DUPLICATE, (SYSTEM_ROLE,)),
-	(VERIFIED_STATUSES, "Mark as Duplicate", DUPLICATE, HELPDESK_ROLES),
+	(ASSIGNED_STATUSES, "Unassign", VERIFIED, _DEFAULT_HELPDESK_ROLES),
+	((ACTIVE, *VERIFIED_STATUSES), "Reject", REJECTED, _DEFAULT_HELPDESK_ROLES),
+	((ACTIVE,), "Verify", VERIFIED, (_DEFAULT_SYSTEM_ROLE,)),
+	((ACTIVE,), "Mark as Duplicate", DUPLICATE, (_DEFAULT_SYSTEM_ROLE,)),
+	(VERIFIED_STATUSES, "Mark as Duplicate", DUPLICATE, _DEFAULT_HELPDESK_ROLES),
 )
 
 
@@ -79,15 +80,19 @@ def _moves() -> list[tuple]:
 	moves = list(_FUNNEL_MOVES)
 	non_terminal_loan = tuple(s for s in loan if s not in terminal)
 	if non_terminal_loan:
-		moves.append((non_terminal_loan, "Release to Verified", VERIFIED, (SYSTEM_ROLE,)))
+		moves.append((non_terminal_loan, "Release to Verified", VERIFIED, (_DEFAULT_SYSTEM_ROLE,)))
 	for to_state in loan:
 		sources = (*VERIFIED_STATUSES, *(s for s in loan if s != to_state and s not in terminal))
-		moves.append((sources, move_action(to_state), to_state, (SYSTEM_ROLE,)))
+		moves.append((sources, move_action(to_state), to_state, (_DEFAULT_SYSTEM_ROLE,)))
 	return moves
 
 
 def install_lead_workflow() -> None:
-	"""Create or replace the A2C Lead Workflow, with the states and actions it names."""
+	"""Create the A2C Lead Workflow, or seed any missing states and transitions.
+
+	Existing states and transitions (including allowed roles an admin set in Desk)
+	are kept intact; default seed roles are added only when a transition is missing.
+	"""
 	loan_styles = {
 		lead_status_for_loan(state): frappe.db.get_value("Workflow State", state, "style") or "Primary"
 		for state in pipeline_states()
@@ -110,7 +115,34 @@ def install_lead_workflow() -> None:
 			)
 
 	if frappe.db.exists("Workflow", WORKFLOW_NAME):
-		frappe.delete_doc("Workflow", WORKFLOW_NAME, ignore_permissions=True, force=True)
+		workflow = frappe.get_doc("Workflow", WORKFLOW_NAME)
+		existing_states = {row.state for row in workflow.states}
+		existing_transitions = {(row.state, row.action, row.next_state) for row in workflow.transitions}
+		changed = False
+		# Keep existing states (and admin-edited allow_edit) untouched; add only missing ones.
+		for state in lead_statuses():
+			if state not in existing_states:
+				workflow.append(
+					"states", {"state": state, "doc_status": "0", "allow_edit": "A2C Administrator"}
+				)
+				existing_states.add(state)
+				changed = True
+		# Seed default transition rows only when no row exists for (state, action, next_state).
+		for states, action, to_state, roles in moves:
+			for state in states:
+				key = (state, action, to_state)
+				if key in existing_transitions:
+					continue
+				for role in roles:
+					workflow.append(
+						"transitions",
+						{"state": state, "action": action, "next_state": to_state, "allowed": role},
+					)
+				existing_transitions.add(key)
+				changed = True
+		if changed:
+			workflow.save(ignore_permissions=True)
+		return
 
 	workflow = frappe.new_doc("Workflow")
 	workflow.workflow_name = WORKFLOW_NAME
