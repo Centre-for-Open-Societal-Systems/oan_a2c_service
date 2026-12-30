@@ -6219,12 +6219,12 @@ components:
           minLength: 1
           title: Status
           type: string
-          description: 'Stage id, stage label or archetype to move to. Forward only (A2C-605): a stage
-            with a higher sequence in the bank''s pipeline (stages may be skipped), or a Rejected stage
-            from any stage that is not final. A lower or equal sequence returns 400 VALIDATION_ERROR "Status
-            cannot be moved back from ''{current}'' to ''{target}''." and the current stage "The application
-            is already at ''{target}''." A Completed or Rejected application cannot be changed (400).
-            A refused change leaves the application unchanged and records no audit event.'
+          description: 'Stage id, stage label or archetype to move to. Any non-terminal pipeline
+            state (Submitted, In Review, Approved) may move to any other pipeline state, including
+            backward moves, or to a terminal state (Disbursed, Rejected). Moving to the current stage
+            returns 400 VALIDATION_ERROR "The application is already at ''{target}''." A terminal
+            application cannot be changed (400). A refused change leaves the application unchanged
+            and records no audit event.'
         reason:
           maxLength: 2000
           type: string
@@ -8190,15 +8190,26 @@ components:
           type: string
           nullable: true
           maxLength: 140
-          description: Used only if it is this farmer's lead; else the farmer's latest lead is used.
+          description: Optional. It must be a verified lead of this farmer.
         loan_details:
           $ref: '#/components/schemas/LoanStatusDetails'
         status:
           type: string
           minLength: 1
           maxLength: 140
-          description: A loan workflow state, as a code or by name, or one of the bank's stages by id,
-            external code or label.
+          enum:
+          - LOAN_APPLICATION_SUBMITTED
+          - LOAN_APPLICATION_IN_REVIEW
+          - LOAN_APPLICATION_APPROVED
+          - LOAN_APPLICATION_REJECTED
+          - LOAN_APPLICATION_DISBURSED
+          description: The loan's state, matched exactly.
+        stage_id:
+          type: string
+          nullable: true
+          maxLength: 140
+          description: Optional. The `stage_id` of one of the bank's own pipeline stages within `status`.
+            Without it an application already in that state keeps its stage.
       required:
       - loan_application_id
       - farmer_id
@@ -8238,6 +8249,34 @@ components:
           nullable: true
         lead_status_updated:
           type: boolean
+        lead_corrected:
+          type: boolean
+        warnings:
+          type: array
+          description: Where what was stored differs from what was sent. Empty when nothing does.
+            Not on a refused update, which answers with its error.
+          items:
+            type: object
+            properties:
+              code:
+                type: string
+                enum:
+                - loan_id_trimmed
+                - linked_to_existing_application
+                - loan_refiled
+                - lead_corrected
+                - no_lead
+                - lead_assigned_by_a2c
+                - lead_moved
+                - lead_has_other_loan
+                - lead_status_not_updated
+                - purpose_cleaned
+                - bank_overwritten
+              message:
+                type: string
+            required:
+            - code
+            - message
         message:
           type: string
       required:
