@@ -27,6 +27,8 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	redact_fayda_ids,
 )
 from oan_a2c.a2c_marketplace.lead_label import assigned_status_label
+from oan_a2c.a2c_marketplace.lead_status import terminal_lead_statuses
+from oan_a2c.a2c_marketplace.lead_workflow import find_possible_duplicate_lead
 from oan_a2c.a2c_marketplace.loan_workflow import (
 	BANK_ROLES,
 	draft_state,
@@ -487,6 +489,15 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 	if lead_id:
 		place = profile.as_dict() if profile else consented
 		data["status_label"] = assigned_status_label(lead_doc, place.get("woreda"), place.get("kebele"))
+		data["duplicate_of"] = lead_doc.duplicate_of or None
+		data["is_terminal"] = lead_doc.status in terminal_lead_statuses()
+		if not data["is_terminal"] and not data["duplicate_of"]:
+			other_with_loan = find_possible_duplicate_lead(lead_id, lead_doc.farmer_profile, consent_id)
+			if other_with_loan:
+				data["duplicate_of"] = other_with_loan
+				data["warning"] = _(
+					"Possible duplicate of {0}, which already has a loan application."
+				).format(other_with_loan)
 
 	consent_fayda_id = None
 	if consent_id:

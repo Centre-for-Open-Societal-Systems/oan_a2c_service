@@ -1257,6 +1257,7 @@ def submit_consent(**kwargs):
 	}
 	if verify_result.get("status"):
 		response_data["lead_status"] = verify_result["status"]
+		response_data["is_terminal"] = verify_result["status"] in terminal_lead_statuses()
 	if verify_result.get("duplicate_of"):
 		response_data["duplicate_of"] = verify_result["duplicate_of"]
 	if verify_result.get("warning"):

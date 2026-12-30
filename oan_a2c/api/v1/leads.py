@@ -404,6 +404,7 @@ def get_leads(**kwargs):
 			"assigned_date",
 			"assignee_name",
 			"farmer_profile",
+			"duplicate_of",
 			"creation",
 		],
 		filters=filters,
@@ -429,6 +430,10 @@ def get_leads(**kwargs):
 				lead["assignee_name"] = user_names.get(lead["assigned_to"]) or None
 
 	# Fetch linked loan_type and loan_amount from Credit Information for each lead in a single query (resolving N+1 query issue)
+	terminal = set(terminal_lead_statuses())
+	for lead in leads:
+		lead["is_terminal"] = lead.get("status") in terminal
+
 	if leads:
 		lead_names = [lead["name"] for lead in leads]
 		all_credit_infos = frappe.get_all(

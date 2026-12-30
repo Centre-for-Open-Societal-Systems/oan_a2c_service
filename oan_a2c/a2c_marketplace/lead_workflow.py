@@ -226,6 +226,31 @@ def _find_open_leads_for_farmer(lead_id: str, profiles: list[str]) -> list[str]:
 	)
 
 
+def _find_open_lead_with_active_loan(other_leads: list[str]) -> str | None:
+	"""Return the first open lead in ``other_leads`` with a non-cancelled, non-terminal loan app."""
+	if not other_leads:
+		return None
+
+	app_filters = {"docstatus": ("!=", 2)}
+	closed_states = terminal_states()
+	if closed_states:
+		app_filters["status"] = ("not in", closed_states)
+	for other in other_leads:
+		# bank-scope-exempt: duplicate check must detect any active loan application on the other lead
+		if frappe.db.exists("A2C Loan Application", {**app_filters, "lead_id": other}):
+			return other
+	return None
+
+
+def find_possible_duplicate_lead(
+	lead_id: str, farmer_profile: str | None, consent_id: str | None
+) -> str | None:
+	"""Return another open lead for the same farmer with an active loan application, if any."""
+	profiles = _farmer_profiles_for_lead(farmer_profile, consent_id)
+	other_leads = _find_open_leads_for_farmer(lead_id, profiles)
+	return _find_open_lead_with_active_loan(other_leads)
+
+
 def verify_lead_on_consent(lead_id):
 	"""Verify a lead whose consent is approved and whose farmer data is fetched.
 
@@ -272,16 +297,7 @@ def verify_lead_on_consent(lead_id):
 	warning = None
 	duplicate_of = None
 	if other_leads:
-		other_with_loan = None
-		app_filters = {"docstatus": ("!=", 2)}
-		closed_states = terminal_states()
-		if closed_states:
-			app_filters["status"] = ("not in", closed_states)
-		for other in other_leads:
-			# bank-scope-exempt: duplicate check must detect any active loan application on the other lead
-			if frappe.db.exists("A2C Loan Application", {**app_filters, "lead_id": other}):
-				other_with_loan = other
-				break
+		other_with_loan = _find_open_lead_with_active_loan(other_leads)
 
 		if other_with_loan:
 			duplicate_of = other_with_loan
