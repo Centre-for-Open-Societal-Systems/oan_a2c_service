@@ -1,6 +1,6 @@
 # Values for the oan-a2c-gateway chart (apisix/k8s) on UAT: ATI's oan-cluster.
-# Release `a2c-gateway`, namespace `a2c`. Installed by ci/deploy-helm-uat.sh after the app, in the version of
-# environments/ati/oan-a2c-gateway.chart in oan-helm.
+# Release `a2c-gateway`, namespace `a2c`. Installed by environments/ati/install/a2c.sh of oan-helm after the app, in the
+# version of environments/ati/oan-a2c-gateway.chart there.
 #
 # Path of a request: Traefik (HTTPS ends here) -> Istio -> ati-platform route a2c-service-oan (oan-helm
 # environments/ati/values/ati-platform.yaml, ingress.routes) -> APISIX -> these routes -> Frappe.
@@ -9,7 +9,7 @@
 # (apisix/README.md).
 #
 # They also need Secret a2c-frappe-service-credential copied into api6-gateway and the APISIX pods restarted after the first
-# A2C install, and the shared consumer oan-ivr-vendor there: both belong to the APISIX release. ci/deploy-helm-uat.sh warns.
+# A2C install, and the shared consumer oan-ivr-vendor there: both belong to the APISIX release. a2c.sh warns.
 
 ingressClassName: apisix
 
