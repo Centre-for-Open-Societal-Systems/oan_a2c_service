@@ -354,8 +354,11 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 		linked = bool(name)
 
 	existing_doc = frappe.get_doc("A2C Loan Application", name) if name else None
-	resolved_lead, refiled = _resolve_farmer_and_lead(farmer_id, reported_lead, existing_doc, profiles, meta)
-	meta["refiled"] = refiled
+	resolved_lead, farmer_changed, lead_corrected = _resolve_farmer_and_lead(
+		farmer_id, reported_lead, existing_doc, profiles, meta
+	)
+	meta["farmer_changed"] = farmer_changed
+	meta["lead_corrected"] = lead_corrected
 
 	old_farmer_id = None
 	old_lead_id = existing_doc.lead_id if existing_doc else None
@@ -366,7 +369,7 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 		old_farmer_id = doc.farmer_id
 		if not doc.external_id:
 			doc.external_id = external_id
-		if refiled or (resolved_lead or None) != (doc.lead_id or None):
+		if farmer_changed or (resolved_lead or None) != (doc.lead_id or None):
 			doc.update(_farmer_fields(farmer_id, resolved_lead, profiles, name))
 		probe = frappe._dict(doc.as_dict())
 		_set_details(probe, update, state)
@@ -470,13 +473,11 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 		title = _("Details Updated")
 		description = _("Updated {0}").format(", ".join(changes))
 	description += "\n" + _("External ID: {0}").format(external_id)
-	# `refiled` is also true when only the lead was another farmer's.
-	farmer_changed = bool(refiled and old_farmer_id and old_farmer_id != farmer_id)
 	if farmer_changed:
 		# The bank reads this text, so the farmer it was moved from goes in a field it cannot.
 		meta["previous_farmer_id"] = old_farmer_id
 		description += "\n" + _("Moved from another farmer to farmer {0}").format(farmer_id)
-	elif refiled:
+	elif lead_corrected:
 		description += "\n" + _("Moved off a lead that does not belong to farmer {0}").format(farmer_id)
 	if bank_overwritten_from:
 		description += "\n" + _("Bank overwritten from {0} to {1} by loan product").format(
@@ -486,15 +487,15 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 	if actor_label:
 		description += f"\nUpdated by: {actor_label}"
 
-	res = _result(doc, outcome)
+	res = _result(doc, outcome, lead_corrected)
 	meta["application_id_mismatch"] = bool(res.get("application_id_mismatch"))
 	res["warnings"] = meta["warnings"] = _warnings(
 		update,
 		doc,
 		res,
 		old_lead_id=old_lead_id,
-		refiled=refiled,
 		farmer_changed=farmer_changed,
+		lead_corrected=lead_corrected,
 		linked=linked,
 	)
 
@@ -516,8 +517,8 @@ def _warnings(
 	doc,
 	res: dict,
 	old_lead_id: str | None = None,
-	refiled: bool = False,
 	farmer_changed: bool = False,
+	lead_corrected: bool = False,
 	linked: bool = False,
 ) -> list[dict]:
 	"""Where what was stored differs from what the bank sent, in words for the bank.
@@ -552,7 +553,7 @@ def _warnings(
 				"Loan {0} was filed under another farmer in A2C and has been moved to the farmer you reported."
 			).format(loan),
 		)
-	elif refiled:
+	elif lead_corrected:
 		warn(
 			"lead_corrected",
 			_(
@@ -569,7 +570,7 @@ def _warnings(
 			"lead_assigned_by_a2c",
 			_("No lead_id was sent; the loan was put on lead {0}.").format(lead),
 		)
-	elif lead_changed and old_lead_id and not refiled:
+	elif lead_changed and old_lead_id and not (farmer_changed or lead_corrected):
 		warn("lead_moved", _("Loan {0} was moved to lead {1} as reported.").format(loan, lead))
 	if res.get("application_id_mismatch"):
 		warn(
@@ -647,7 +648,8 @@ def _write_webhook_audit(
 				"warnings": frappe.as_json(meta["warnings"]) if meta.get("warnings") else None,
 				"lead_id_mismatch": int(bool(meta.get("lead_id_mismatch"))),
 				"application_id_mismatch": int(bool(meta.get("application_id_mismatch"))),
-				"refiled": int(bool(meta.get("refiled"))),
+				"refiled": int(bool(meta.get("farmer_changed"))),
+				"lead_corrected": int(bool(meta.get("lead_corrected"))),
 				"bank_overwritten": int(bool(meta.get("bank_overwritten"))),
 				"request_payload": frappe.as_json(update),
 			}
@@ -703,8 +705,8 @@ def _resolve_farmer_and_lead(
 	existing_doc,
 	profiles: list[str],
 	meta: dict,
-) -> tuple[str | None, bool]:
-	"""Single rule for resolving the lead (and the refile flag) on webhook updates.
+) -> tuple[str | None, bool, bool]:
+	"""Single rule for resolving the lead on webhook updates, as (lead, farmer_changed, lead_corrected).
 	`reported_lead` is already known to be verified.
 
 	Which farmer a lead is for is ours to say: the bank's `lead_id` belonging to another farmer
@@ -727,12 +729,11 @@ def _resolve_farmer_and_lead(
 
 	existing_lead = existing_doc.lead_id if existing_doc else None
 	existing_lead_farmer = _lead_farmer_id(existing_lead) if existing_lead else None
-	refiled = bool(
-		existing_doc
-		and (
-			(existing_doc.farmer_id and existing_doc.farmer_id != farmer_id)
-			or (existing_lead and existing_lead_farmer not in (None, "", farmer_id))
-		)
+	# Two different things: the application's farmer changes, or only its lead was another farmer's.
+	old_farmer_id = existing_doc.farmer_id if existing_doc else None
+	farmer_changed = bool(old_farmer_id and old_farmer_id != farmer_id)
+	lead_corrected = bool(
+		not farmer_changed and existing_lead and existing_lead_farmer not in (None, "", farmer_id)
 	)
 
 	if reported_lead:
@@ -742,7 +743,7 @@ def _resolve_farmer_and_lead(
 	else:
 		target_lead = _pick_default_lead(profiles)
 
-	return target_lead, refiled
+	return target_lead, farmer_changed, lead_corrected
 
 
 def _verified_lead_statuses() -> tuple[str, ...]:
@@ -926,11 +927,12 @@ def _loan_snapshot(doc, before: dict | None) -> dict:
 	return {**values, "previous": previous}
 
 
-def _result(doc, outcome: str) -> dict:
+def _result(doc, outcome: str, lead_corrected: bool = False) -> dict:
 	result = {
 		"outcome": outcome,
 		# Kept for callers that read it: such a lead is now refused.
 		"lead_id_mismatch": False,
+		"lead_corrected": lead_corrected,
 		"external_id": doc.external_id,
 		"loan_application": doc.name,
 		"lead_id": doc.lead_id,

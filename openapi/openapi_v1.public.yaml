@@ -8780,6 +8780,8 @@ components:
           nullable: true
         lead_status_updated:
           type: boolean
+        lead_corrected:
+          type: boolean
         warnings:
           type: array
           description: Where what was stored differs from what was sent. Empty when nothing does. Not

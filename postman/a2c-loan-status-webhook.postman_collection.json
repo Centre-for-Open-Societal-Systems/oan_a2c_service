@@ -562,7 +562,7 @@
                 }
               ],
               "cookie": [],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Loan status recorded.\",\n  \"data\": {\n    \"outcome\": \"created\",\n    \"lead_id_mismatch\": false,\n    \"external_id\": \"BANK-1001-STAGE\",\n    \"loan_application\": \"LA-0001\",\n    \"lead_id\": \"LD-0001\",\n    \"application_status\": \"Verified\",\n    \"lead_status\": \"Loan In Review\",\n    \"lead_status_updated\": true,\n    \"application_id_mismatch\": false,\n    \"warnings\": []\n  },\n  \"meta\": {}\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Loan status recorded.\",\n  \"data\": {\n    \"outcome\": \"created\",\n    \"lead_id_mismatch\": false,\n    \"lead_corrected\": false,\n    \"external_id\": \"BANK-1001-STAGE\",\n    \"loan_application\": \"LA-0001\",\n    \"lead_id\": \"LD-0001\",\n    \"application_status\": \"Verified\",\n    \"lead_status\": \"Loan In Review\",\n    \"lead_status_updated\": true,\n    \"application_id_mismatch\": false,\n    \"warnings\": []\n  },\n  \"meta\": {}\n}"
             }
           ]
         },
@@ -632,7 +632,7 @@
                 }
               ],
               "cookie": [],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Loan status recorded.\",\n  \"data\": {\n    \"outcome\": \"created\",\n    \"lead_id_mismatch\": false,\n    \"external_id\": \"BANK-1001-REFILE\",\n    \"loan_application\": \"LA-0001\",\n    \"lead_id\": \"LD-0001\",\n    \"application_status\": \"Processed\",\n    \"lead_status\": \"Loan In Review\",\n    \"lead_status_updated\": true,\n    \"application_id_mismatch\": false,\n    \"warnings\": []\n  },\n  \"meta\": {}\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Loan status recorded.\",\n  \"data\": {\n    \"outcome\": \"created\",\n    \"lead_id_mismatch\": false,\n    \"lead_corrected\": false,\n    \"external_id\": \"BANK-1001-REFILE\",\n    \"loan_application\": \"LA-0001\",\n    \"lead_id\": \"LD-0001\",\n    \"application_status\": \"Processed\",\n    \"lead_status\": \"Loan In Review\",\n    \"lead_status_updated\": true,\n    \"application_id_mismatch\": false,\n    \"warnings\": []\n  },\n  \"meta\": {}\n}"
             }
           ]
         },
@@ -702,7 +702,7 @@
                 }
               ],
               "cookie": [],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Loan status recorded.\",\n  \"data\": {\n    \"outcome\": \"updated\",\n    \"lead_id_mismatch\": false,\n    \"external_id\": \"BANK-1001-REFILE\",\n    \"loan_application\": \"LA-0001\",\n    \"lead_id\": \"LD-0002\",\n    \"application_status\": \"Processed\",\n    \"lead_status\": \"Loan In Review\",\n    \"lead_status_updated\": true,\n    \"application_id_mismatch\": false,\n    \"warnings\": [\n      {\n        \"code\": \"loan_refiled\",\n        \"message\": \"Loan BANK-1001-REFILE was filed under another farmer in A2C and has been moved to the farmer you reported.\"\n      },\n      {\n        \"code\": \"lead_assigned_by_a2c\",\n        \"message\": \"No lead_id was sent; the loan was put on lead LD-0002.\"\n      }\n    ]\n  },\n  \"meta\": {}\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Loan status recorded.\",\n  \"data\": {\n    \"outcome\": \"updated\",\n    \"lead_id_mismatch\": false,\n    \"lead_corrected\": false,\n    \"external_id\": \"BANK-1001-REFILE\",\n    \"loan_application\": \"LA-0001\",\n    \"lead_id\": \"LD-0002\",\n    \"application_status\": \"Processed\",\n    \"lead_status\": \"Loan In Review\",\n    \"lead_status_updated\": true,\n    \"application_id_mismatch\": false,\n    \"warnings\": [\n      {\n        \"code\": \"loan_refiled\",\n        \"message\": \"Loan BANK-1001-REFILE was filed under another farmer in A2C and has been moved to the farmer you reported.\"\n      },\n      {\n        \"code\": \"lead_assigned_by_a2c\",\n        \"message\": \"No lead_id was sent; the loan was put on lead LD-0002.\"\n      }\n    ]\n  },\n  \"meta\": {}\n}"
             }
           ]
         },
@@ -772,7 +772,7 @@
                 }
               ],
               "cookie": [],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Loan status recorded.\",\n  \"data\": {\n    \"outcome\": \"created\",\n    \"lead_id_mismatch\": false,\n    \"external_id\": \"BANK-1001-NOLEADID\",\n    \"loan_application\": \"LA-0001\",\n    \"lead_id\": \"LD-0003\",\n    \"application_status\": \"Processed\",\n    \"lead_status\": \"Loan In Review\",\n    \"lead_status_updated\": true,\n    \"application_id_mismatch\": false,\n    \"warnings\": [\n      {\n        \"code\": \"lead_assigned_by_a2c\",\n        \"message\": \"No lead_id was sent; the loan was put on lead LD-0003.\"\n      }\n    ]\n  },\n  \"meta\": {}\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Loan status recorded.\",\n  \"data\": {\n    \"outcome\": \"created\",\n    \"lead_id_mismatch\": false,\n    \"lead_corrected\": false,\n    \"external_id\": \"BANK-1001-NOLEADID\",\n    \"loan_application\": \"LA-0001\",\n    \"lead_id\": \"LD-0003\",\n    \"application_status\": \"Processed\",\n    \"lead_status\": \"Loan In Review\",\n    \"lead_status_updated\": true,\n    \"application_id_mismatch\": false,\n    \"warnings\": [\n      {\n        \"code\": \"lead_assigned_by_a2c\",\n        \"message\": \"No lead_id was sent; the loan was put on lead LD-0003.\"\n      }\n    ]\n  },\n  \"meta\": {}\n}"
             }
           ]
         },
@@ -842,7 +842,7 @@
                 }
               ],
               "cookie": [],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Loan status recorded.\",\n  \"data\": {\n    \"outcome\": \"created\",\n    \"lead_id_mismatch\": false,\n    \"external_id\": \"BANK-1001-NOFREELEAD\",\n    \"loan_application\": \"LA-0001\",\n    \"lead_id\": null,\n    \"application_status\": \"Processed\",\n    \"warnings\": [\n      {\n        \"code\": \"no_lead\",\n        \"message\": \"Farmer FR-0000000003 has no free verified lead; the loan was saved without a lead.\"\n      }\n    ]\n  },\n  \"meta\": {}\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Loan status recorded.\",\n  \"data\": {\n    \"outcome\": \"created\",\n    \"lead_id_mismatch\": false,\n    \"lead_corrected\": false,\n    \"external_id\": \"BANK-1001-NOFREELEAD\",\n    \"loan_application\": \"LA-0001\",\n    \"lead_id\": null,\n    \"application_status\": \"Processed\",\n    \"warnings\": [\n      {\n        \"code\": \"no_lead\",\n        \"message\": \"Farmer FR-0000000003 has no free verified lead; the loan was saved without a lead.\"\n      }\n    ]\n  },\n  \"meta\": {}\n}"
             }
           ]
         },
@@ -1192,7 +1192,7 @@
                 }
               ],
               "cookie": [],
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"1 of 3 loan status updates recorded.\",\n  \"data\": [\n    {\n      \"status\": \"success\",\n      \"outcome\": \"created\",\n      \"lead_id_mismatch\": false,\n      \"external_id\": \"BANK-1001-BULK1\",\n      \"loan_application\": \"LA-0001\",\n      \"lead_id\": \"LD-0001\",\n      \"application_status\": \"Processed\",\n      \"lead_status\": \"Loan In Review\",\n      \"lead_status_updated\": true,\n      \"application_id_mismatch\": false,\n      \"warnings\": []\n    },\n    {\n      \"status\": \"error\",\n      \"external_id\": \"BANK-1001-BULK2\",\n      \"message\": \"Lead LD-0004 is not verified\"\n    },\n    {\n      \"status\": \"error\",\n      \"external_id\": \"BANK-1001-BULK3\",\n      \"message\": \"Invalid status 'Approved'. Allowed values: LOAN_APPLICATION_SUBMITTED, LOAN_APPLICATION_IN_REVIEW, LOAN_APPLICATION_APPROVED, LOAN_APPLICATION_REJECTED, LOAN_APPLICATION_DISBURSED\"\n    }\n  ],\n  \"meta\": {}\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"1 of 3 loan status updates recorded.\",\n  \"data\": [\n    {\n      \"status\": \"success\",\n      \"outcome\": \"created\",\n      \"lead_id_mismatch\": false,\n      \"lead_corrected\": false,\n      \"external_id\": \"BANK-1001-BULK1\",\n      \"loan_application\": \"LA-0001\",\n      \"lead_id\": \"LD-0001\",\n      \"application_status\": \"Processed\",\n      \"lead_status\": \"Loan In Review\",\n      \"lead_status_updated\": true,\n      \"application_id_mismatch\": false,\n      \"warnings\": []\n    },\n    {\n      \"status\": \"error\",\n      \"external_id\": \"BANK-1001-BULK2\",\n      \"message\": \"Lead LD-0004 is not verified\"\n    },\n    {\n      \"status\": \"error\",\n      \"external_id\": \"BANK-1001-BULK3\",\n      \"message\": \"Invalid status 'Approved'. Allowed values: LOAN_APPLICATION_SUBMITTED, LOAN_APPLICATION_IN_REVIEW, LOAN_APPLICATION_APPROVED, LOAN_APPLICATION_REJECTED, LOAN_APPLICATION_DISBURSED\"\n    }\n  ],\n  \"meta\": {}\n}"
             }
           ]
         }
