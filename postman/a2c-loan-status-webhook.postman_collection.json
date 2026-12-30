@@ -2,7 +2,7 @@
   "info": {
     "name": "A2C Loan Status Webhook",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Signs in through Keycloak as a Bank Admin (partner login), then reports a loan application's status as a bank's system would.\n\nUse with an environment such as 'A2C QA (qa.oanstaging.com)' (base_url, keycloak_login_key, bank_admin_email, bank_admin_password, iam_return_url, fayda_id).\n\nSet the collection variable lead_id (a lead whose farmer has a name) and, if needed, farmer_id. Leave bank empty to use the caller's own bank. Clear loan_application_id to start a new application. Run the whole collection in order, with cookies enabled."
+    "description": "Signs in through Keycloak as a Bank Admin (partner login), then reports a loan application's status as a bank's system would.\n\nUse with an environment such as 'A2C QA (qa.oanstaging.com)' (base_url, keycloak_login_key, bank_admin_email, bank_admin_password, iam_return_url, fayda_id).\n\nSet the collection variable lead_id (a verified lead of the farmer, who has a name) and, if needed, farmer_id. Leave bank empty to use the caller's own bank. Clear loan_application_id to start a new application. Run the whole collection in order, with cookies enabled."
   },
   "auth": {
     "type": "bearer",
@@ -438,7 +438,7 @@
             "url": "{{base_url}}/v1/webhooks/loan-applications",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"loan_application_id\": \"{{loan_application_id}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"lead_id\": \"{{lead_id}}\",\n  \"bank\": \"{{bank}}\",\n  \"status\": \"LOAN_APPROVED\",\n  \"loan_details\": {\n    \"amount\": {{loan_amount}},\n    \"tenure\": {{loan_tenure}},\n    \"interest\": {{loan_interest}},\n    \"purpose\": \"{{loan_purpose}}\"\n  }\n}",
+              "raw": "{\n  \"loan_application_id\": \"{{loan_application_id}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"lead_id\": \"{{lead_id}}\",\n  \"bank\": \"{{bank}}\",\n  \"status\": \"LOAN_APPLICATION_APPROVED\",\n  \"loan_details\": {\n    \"amount\": {{loan_amount}},\n    \"tenure\": {{loan_tenure}},\n    \"interest\": {{loan_interest}},\n    \"purpose\": \"{{loan_purpose}}\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -482,7 +482,7 @@
             "url": "{{base_url}}/v1/webhooks/loan-applications",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"loan_application_id\": \"{{loan_application_id}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"lead_id\": \"{{lead_id}}\",\n  \"bank\": \"{{bank}}\",\n  \"status\": \"LOAN_DISBURSED\",\n  \"loan_details\": {\n    \"amount\": {{loan_amount}},\n    \"tenure\": {{loan_tenure}},\n    \"interest\": {{loan_interest}},\n    \"purpose\": \"{{loan_purpose}}\"\n  }\n}",
+              "raw": "{\n  \"loan_application_id\": \"{{loan_application_id}}\",\n  \"farmer_id\": \"{{farmer_id}}\",\n  \"lead_id\": \"{{lead_id}}\",\n  \"bank\": \"{{bank}}\",\n  \"status\": \"LOAN_APPLICATION_DISBURSED\",\n  \"loan_details\": {\n    \"amount\": {{loan_amount}},\n    \"tenure\": {{loan_tenure}},\n    \"interest\": {{loan_interest}},\n    \"purpose\": \"{{loan_purpose}}\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
