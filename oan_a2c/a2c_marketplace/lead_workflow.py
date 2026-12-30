@@ -289,10 +289,10 @@ def _find_open_leads_for_farmer(
 	)
 
 
-def _find_open_lead_with_active_loan(other_leads: list[str]) -> str | None:
-	"""Return the oldest open lead in ``other_leads`` with a non-cancelled, non-terminal loan app."""
+def _split_open_leads_by_loan(other_leads: list[str]) -> tuple[list[str], list[str]]:
+	"""Partition ``other_leads`` into ``(loan_free, with_active_loan)``, preserving order."""
 	if not other_leads:
-		return None
+		return [], []
 
 	app_filters = {"docstatus": ("!=", 2), "lead_id": ("in", other_leads)}
 	closed_states = terminal_states()
@@ -303,10 +303,9 @@ def _find_open_lead_with_active_loan(other_leads: list[str]) -> str | None:
 			"A2C Loan Application", filters=app_filters, pluck="lead_id", distinct=True
 		)
 	)
-	for other in other_leads:
-		if other in leads_with_loan:
-			return other
-	return None
+	loan_free = [other for other in other_leads if other not in leads_with_loan]
+	with_active_loan = [other for other in other_leads if other in leads_with_loan]
+	return loan_free, with_active_loan
 
 
 def find_possible_duplicate_lead(
@@ -318,12 +317,15 @@ def find_possible_duplicate_lead(
 	other_leads: list[str] | None = None,
 	respect_permissions: bool = False,
 ) -> str | None:
-	"""Return another open lead for the same farmer with an active loan application, if any."""
+	"""Return another open lead with an active loan only when no loan-free open lead exists."""
 	if other_leads is None:
 		if profiles is None:
 			profiles = _farmer_profiles_for_lead(farmer_profile, consent_id)
 		other_leads = _find_open_leads_for_farmer(lead_id, profiles, respect_permissions=respect_permissions)
-	return _find_open_lead_with_active_loan(other_leads)
+	loan_free, with_active_loan = _split_open_leads_by_loan(other_leads)
+	if loan_free:
+		return None
+	return with_active_loan[0] if with_active_loan else None
 
 
 def verify_lead_on_consent(lead_id):
@@ -335,10 +337,11 @@ def verify_lead_on_consent(lead_id):
 	Duplicate check for the same farmer (serialized under a FOR UPDATE lock on the
 	farmer's profile rows so two concurrent verifications cannot both mark themselves
 	Duplicate):
-	- If another open lead exists with a linked active loan application, verification
-	  continues and a warning is returned so the helpdesk agent can review and reject by hand.
 	- If another open lead exists with NO active loan application linked, this lead is
-	  marked Duplicate instead of Verified and ``duplicate_of`` is recorded.
+	  marked Duplicate instead of Verified and ``duplicate_of`` is recorded (no warning).
+	- Otherwise, if another open lead exists with a linked active loan application,
+	  verification continues and a warning is returned so the helpdesk agent can review
+	  and reject or mark duplicate by hand.
 
 	A lead that already has an agent (one they created, or a helpdesk gave it before
 	verification) goes on to the assigned status for that agent.
@@ -372,15 +375,10 @@ def verify_lead_on_consent(lead_id):
 	warning = None
 	duplicate_of = None
 	if other_leads:
-		other_with_loan = find_possible_duplicate_lead(lead_id, other_leads=other_leads)
+		loan_free, with_active_loan = _split_open_leads_by_loan(other_leads)
 
-		if other_with_loan:
-			duplicate_of = other_with_loan
-			warning = _("Possible duplicate of {0}, which already has a loan application.").format(
-				other_with_loan
-			)
-		else:
-			duplicate_lead = other_leads[0]
+		if loan_free:
+			duplicate_lead = loan_free[0]
 			frappe.db.set_value("A2C Lead", lead_id, "duplicate_of", duplicate_lead)
 			set_lead_status(
 				lead_id,
@@ -388,6 +386,12 @@ def verify_lead_on_consent(lead_id):
 				reason=_("duplicate of open lead {0}").format(duplicate_lead),
 			)
 			return {"status": DUPLICATE, "duplicate_of": duplicate_lead}
+
+		if with_active_loan:
+			duplicate_of = with_active_loan[0]
+			warning = _("Possible duplicate of {0}, which already has a loan application.").format(
+				duplicate_of
+			)
 
 	set_lead_status(lead_id, VERIFIED, reason=_("consent approved and farmer data fetched"))
 	final_status = VERIFIED
