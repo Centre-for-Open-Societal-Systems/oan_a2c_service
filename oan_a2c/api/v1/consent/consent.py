@@ -28,7 +28,7 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	is_same_fayda_id,
 	refuse_not_own_fayda_id,
 )
-from oan_a2c.a2c_marketplace.lead_status import REJECTED, terminal_lead_statuses
+from oan_a2c.a2c_marketplace.lead_status import DUPLICATE, REJECTED, terminal_lead_statuses
 from oan_a2c.a2c_marketplace.lead_workflow import (
 	can_reject_lead,
 	set_lead_status,
@@ -1266,12 +1266,16 @@ def submit_consent(**kwargs):
 		response_data["lead_status"] = verify_result["status"]
 		response_data["is_terminal"] = verify_result["status"] in terminal_lead_statuses()
 	dup_id = verify_result.get("duplicate_of")
-	if dup_id and not lead_assigned_to:
-		lead_doc = frappe.get_doc("A2C Lead", lead_id)
-		if can_reject_lead(lead_doc) and dup_id in visible_lead_ids([dup_id]):
-			response_data["duplicate_of"] = dup_id
-			if verify_result.get("warning"):
-				response_data["warning"] = verify_result["warning"]
+	if dup_id:
+		if verify_result.get("status") == DUPLICATE:
+			if dup_id in visible_lead_ids([dup_id]):
+				response_data["duplicate_of"] = dup_id
+		elif not lead_assigned_to:
+			lead_doc = frappe.get_doc("A2C Lead", lead_id)
+			if can_reject_lead(lead_doc) and dup_id in visible_lead_ids([dup_id]):
+				response_data["duplicate_of"] = dup_id
+				if verify_result.get("warning"):
+					response_data["warning"] = verify_result["warning"]
 
 	return success_response(
 		data=response_data,

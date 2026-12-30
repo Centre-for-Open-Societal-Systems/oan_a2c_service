@@ -36,6 +36,7 @@ from oan_a2c.a2c_marketplace.lead_status import (
 	ACTIVE,
 	ASSIGNED_BANK_AGENT,
 	ASSIGNED_DEVELOPMENT_AGENT,
+	DUPLICATE,
 	REJECTED,
 	VERIFIED_STATUSES,
 	lead_statuses,
@@ -442,16 +443,25 @@ def get_leads(**kwargs):
 	candidate_dups = [
 		lead.get("duplicate_of")
 		for lead in leads
-		if lead.get("duplicate_of") and not lead.get("assigned_to")
+		if lead.get("duplicate_of") and (lead.get("status") == DUPLICATE or not lead.get("assigned_to"))
 	]
 	readable_dups = visible_lead_ids(candidate_dups)
-	reject_has_conditions = _reject_transitions_have_condition() if readable_dups else False
+	has_open_candidates = any(
+		lead.get("duplicate_of") in readable_dups
+		and lead.get("status") != DUPLICATE
+		and not lead.get("assigned_to")
+		for lead in leads
+	)
+	reject_has_conditions = _reject_transitions_have_condition() if has_open_candidates else False
 	reject_cache: dict[tuple[str | None, str | None], bool] = {}
 	for lead in leads:
 		lead["is_terminal"] = lead.get("status") in terminal
 		dup_id = lead.get("duplicate_of")
-		if dup_id and not lead.get("assigned_to") and dup_id in readable_dups:
-			if not can_reject_lead(lead, cache=reject_cache, has_conditions=reject_has_conditions):
+		if dup_id and dup_id in readable_dups:
+			if lead.get("status") != DUPLICATE and (
+				lead.get("assigned_to")
+				or not can_reject_lead(lead, cache=reject_cache, has_conditions=reject_has_conditions)
+			):
 				lead.pop("duplicate_of", None)
 		else:
 			lead.pop("duplicate_of", None)
