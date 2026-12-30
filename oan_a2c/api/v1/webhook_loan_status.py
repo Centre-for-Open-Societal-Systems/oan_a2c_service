@@ -718,34 +718,22 @@ def _resolve_farmer_and_lead(
 
 	target_lead = reported_lead or (existing_doc.lead_id if existing_doc else None)
 
-	if target_lead and _lead_farmer_id(target_lead) != farmer_id:
-		meta["lead_id_mismatch"] = True
-		frappe.throw(_("Lead {0} belongs to another farmer").format(target_lead), frappe.ValidationError)
-
 	if target_lead:
-		# 2. Lock the lead row before the active-loan check and insert so two concurrent
-		# first-time calls with different external IDs serialize on the same lead.
-		frappe.db.get_value("A2C Lead", target_lead, "name", for_update=True)
-		active_filters = {
-			"lead_id": target_lead,
-			"docstatus": ("!=", 2),
-		}
-		if existing_doc:
-			active_filters["name"] = ("!=", existing_doc.name)
-		closed_states = terminal_states()
-		if closed_states:
-			active_filters["status"] = ("not in", closed_states)
-		# bank-scope-exempt: refuse a second active loan application on the same lead
-		if frappe.db.exists("A2C Loan Application", active_filters):
-			meta["lead_id_mismatch"] = True
-			frappe.throw(
-				_("Lead {0} already has another active loan application").format(target_lead),
-				frappe.ValidationError,
-			)
+		# 2. Lock the lead row, then re-read and validate eligibility, ownership, and
+		# active loans under the lock.
+		ok, err, is_mismatch = _validate_lead_under_lock(
+			target_lead,
+			farmer_id,
+			exclude_application=existing_doc.name if existing_doc else None,
+		)
+		if not ok:
+			if is_mismatch:
+				meta["lead_id_mismatch"] = True
+			frappe.throw(err, frappe.ValidationError)
 		return target_lead
 
 	# A2C fills in a free verified lead when the bank sent none (under the farmer profile locks).
-	return _pick_default_lead(profiles)
+	return _pick_default_lead(profiles, farmer_id)
 
 
 def _verified_lead_statuses() -> tuple[str, ...]:
@@ -757,11 +745,57 @@ def _is_verified_lead(lead_id: str) -> bool:
 	return frappe.db.get_value("A2C Lead", lead_id, "status") in _verified_lead_statuses()
 
 
-def _pick_default_lead(profiles: list[str]) -> str | None:
+def _validate_lead_under_lock(
+	lead_id: str,
+	farmer_id: str,
+	*,
+	require_open: bool = False,
+	exclude_application: str | None = None,
+) -> tuple[bool, str | None, bool]:
+	"""Lock `lead_id` and validate eligibility under the lock.
+
+	Shared by both the explicit lead_id path and the default-lead pick so lead status,
+	farmer ownership, and active loans are always checked after acquiring the lock.
+	Returns `(ok, error_message, is_mismatch)`.
+	"""
+	row = frappe.db.get_value(
+		"A2C Lead", lead_id, ["status", "farmer_profile"], as_dict=True, for_update=True
+	)
+	if not row:
+		return False, _("Lead {0} not found").format(lead_id), False
+
+	if row.status not in _verified_lead_statuses():
+		return False, _("Lead {0} is not verified").format(lead_id), False
+
+	if require_open and row.status in terminal_lead_statuses():
+		return False, _("Lead {0} is no longer open").format(lead_id), False
+
+	lead_farmer = (
+		frappe.db.get_value("A2C Farmer Profile", row.farmer_profile, "farmer_id")
+		if row.farmer_profile
+		else None
+	)
+	if lead_farmer != farmer_id:
+		return False, _("Lead {0} belongs to another farmer").format(lead_id), True
+
+	active_filters: dict = {"lead_id": lead_id, "docstatus": ("!=", 2)}
+	if exclude_application:
+		active_filters["name"] = ("!=", exclude_application)
+	closed_states = terminal_states()
+	if closed_states:
+		active_filters["status"] = ("not in", closed_states)
+	# bank-scope-exempt: validate under the lead lock that no other active loan exists
+	if frappe.db.exists("A2C Loan Application", active_filters):
+		return False, _("Lead {0} already has another active loan application").format(lead_id), True
+
+	return True, None, False
+
+
+def _pick_default_lead(profiles: list[str], farmer_id: str) -> str | None:
 	"""Pick the farmer's newest verified, non-terminal lead without an active application, or None.
 
-	Called while holding sorted FOR UPDATE locks on `profiles`. Locks each candidate lead
-	and rechecks active loans before returning it so no two calls attach the same lead.
+	Called while holding sorted FOR UPDATE locks on `profiles`. Validates each candidate
+	under its lead lock so a lead rejected or taken while waiting is skipped.
 	"""
 	open_statuses = [s for s in _verified_lead_statuses() if s not in terminal_lead_statuses()]
 	candidates = frappe.get_all(
@@ -770,17 +804,9 @@ def _pick_default_lead(profiles: list[str]) -> str | None:
 		order_by="creation desc, name desc",
 		pluck="name",
 	)
-	if not candidates:
-		return None
-
-	closed_states = terminal_states()
-	app_filters: dict = {"docstatus": ("!=", 2)}
-	if closed_states:
-		app_filters["status"] = ("not in", closed_states)
 	for candidate in candidates:
-		frappe.db.get_value("A2C Lead", candidate, "name", for_update=True)
-		# bank-scope-exempt: recheck under the lead lock that no active loan exists
-		if not frappe.db.exists("A2C Loan Application", {**app_filters, "lead_id": candidate}):
+		ok, _err, _is_mismatch = _validate_lead_under_lock(candidate, farmer_id, require_open=True)
+		if ok:
 			return candidate
 
 	return None
