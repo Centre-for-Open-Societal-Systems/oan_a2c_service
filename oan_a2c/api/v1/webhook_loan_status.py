@@ -470,10 +470,14 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 		title = _("Details Updated")
 		description = _("Updated {0}").format(", ".join(changes))
 	description += "\n" + _("External ID: {0}").format(external_id)
-	if refiled:
+	# `refiled` is also true when only the lead was another farmer's.
+	farmer_changed = bool(refiled and old_farmer_id and old_farmer_id != farmer_id)
+	if farmer_changed:
 		# The bank reads this text, so the farmer it was moved from goes in a field it cannot.
 		meta["previous_farmer_id"] = old_farmer_id
 		description += "\n" + _("Moved from another farmer to farmer {0}").format(farmer_id)
+	elif refiled:
+		description += "\n" + _("Moved off a lead that does not belong to farmer {0}").format(farmer_id)
 	if bank_overwritten_from:
 		description += "\n" + _("Bank overwritten from {0} to {1} by loan product").format(
 			bank_overwritten_from, doc.bank
@@ -490,6 +494,7 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 		res,
 		old_lead_id=old_lead_id,
 		refiled=refiled,
+		farmer_changed=farmer_changed,
 		linked=linked,
 	)
 
@@ -512,6 +517,7 @@ def _warnings(
 	res: dict,
 	old_lead_id: str | None = None,
 	refiled: bool = False,
+	farmer_changed: bool = False,
 	linked: bool = False,
 ) -> list[dict]:
 	"""Where what was stored differs from what the bank sent, in words for the bank.
@@ -539,12 +545,19 @@ def _warnings(
 				loan, doc.name, lead
 			),
 		)
-	if refiled:
+	if farmer_changed:
 		warn(
 			"loan_refiled",
 			_(
 				"Loan {0} was filed under another farmer in A2C and has been moved to the farmer you reported."
 			).format(loan),
+		)
+	elif refiled:
+		warn(
+			"lead_corrected",
+			_(
+				"Loan {0} was on a lead that does not belong to the farmer you reported; it was moved to {1}."
+			).format(loan, _("lead {0}").format(lead) if lead else _("no lead")),
 		)
 	if not lead:
 		warn(

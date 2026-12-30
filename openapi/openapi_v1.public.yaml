@@ -8793,6 +8793,7 @@ components:
                 - loan_id_trimmed
                 - linked_to_existing_application
                 - loan_refiled
+                - lead_corrected
                 - no_lead
                 - lead_assigned_by_a2c
                 - lead_moved
