@@ -36,12 +36,19 @@ from oan_a2c.a2c_marketplace.lead_status import (
 	ACTIVE,
 	ASSIGNED_BANK_AGENT,
 	ASSIGNED_DEVELOPMENT_AGENT,
+	DUPLICATE,
 	REJECTED,
 	VERIFIED_STATUSES,
 	lead_statuses,
 	terminal_lead_statuses,
 )
-from oan_a2c.a2c_marketplace.lead_workflow import log_lead_status_change, set_lead_status
+from oan_a2c.a2c_marketplace.lead_workflow import (
+	_reject_transitions_have_condition,
+	can_reject_lead,
+	log_lead_status_change,
+	set_lead_status,
+	visible_lead_ids,
+)
 from oan_a2c.a2c_marketplace.loan_workflow import LOAN_SNAPSHOT_FIELDS
 from oan_a2c.a2c_marketplace.permissions import (
 	assert_can_work_lead,
@@ -404,6 +411,7 @@ def get_leads(**kwargs):
 			"assigned_date",
 			"assignee_name",
 			"farmer_profile",
+			"duplicate_of",
 			"creation",
 		],
 		filters=filters,
@@ -429,6 +437,37 @@ def get_leads(**kwargs):
 				lead["assignee_name"] = user_names.get(lead["assigned_to"]) or None
 
 	# Fetch linked loan_type and loan_amount from Credit Information for each lead in a single query (resolving N+1 query issue)
+	terminal = set(terminal_lead_statuses())
+	candidate_dups = [
+		lead.get("duplicate_of")
+		for lead in leads
+		if lead.get("duplicate_of") and (lead.get("status") == DUPLICATE or not lead.get("assigned_to"))
+	]
+	readable_dups = visible_lead_ids(candidate_dups)
+	has_open_candidates = any(
+		lead.get("duplicate_of") in readable_dups
+		and lead.get("status") != DUPLICATE
+		and not lead.get("assigned_to")
+		for lead in leads
+	)
+	reject_has_conditions = _reject_transitions_have_condition() if has_open_candidates else False
+	reject_cache: dict[tuple[str | None, str | None], bool] = {}
+	for lead in leads:
+		lead["is_terminal"] = lead.get("status") in terminal
+		dup_id = lead.get("duplicate_of")
+		if dup_id and dup_id in readable_dups:
+			if lead.get("status") != DUPLICATE:
+				if lead.get("assigned_to"):
+					lead.pop("duplicate_of", None)
+				else:
+					lead_doc = frappe.get_doc("A2C Lead", lead["name"])
+					if not can_reject_lead(
+						lead_doc, cache=reject_cache, has_conditions=reject_has_conditions
+					):
+						lead.pop("duplicate_of", None)
+		else:
+			lead.pop("duplicate_of", None)
+
 	if leads:
 		lead_names = [lead["name"] for lead in leads]
 		all_credit_infos = frappe.get_all(

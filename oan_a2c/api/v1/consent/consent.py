@@ -28,8 +28,13 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	is_same_fayda_id,
 	refuse_not_own_fayda_id,
 )
-from oan_a2c.a2c_marketplace.lead_status import REJECTED, terminal_lead_statuses
-from oan_a2c.a2c_marketplace.lead_workflow import set_lead_status, verify_lead_on_consent
+from oan_a2c.a2c_marketplace.lead_status import DUPLICATE, REJECTED, terminal_lead_statuses
+from oan_a2c.a2c_marketplace.lead_workflow import (
+	can_reject_lead,
+	set_lead_status,
+	verify_lead_on_consent,
+	visible_lead_ids,
+)
 from oan_a2c.a2c_marketplace.permissions import assert_can_work_lead
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 
@@ -1213,6 +1218,7 @@ def submit_consent(**kwargs):
 		# Sync the lead's headline fields from the registry record.
 		farmer_preview = {}
 		verify_result = {}
+		lead_assigned_to = None
 		if lead_id:
 			mobile = profile_fields.get("phone_number") or ""
 			farmer_preview = {
@@ -1223,6 +1229,7 @@ def submit_consent(**kwargs):
 			}
 			try:
 				lead = frappe.get_doc("A2C Lead", lead_id)
+				lead_assigned_to = lead.assigned_to
 				lead.first_name = farmer_preview["given_name"]
 				if farmer_preview["family_name"]:
 					lead.last_name = farmer_preview["family_name"]
@@ -1257,10 +1264,18 @@ def submit_consent(**kwargs):
 	}
 	if verify_result.get("status"):
 		response_data["lead_status"] = verify_result["status"]
-	if verify_result.get("duplicate_of"):
-		response_data["duplicate_of"] = verify_result["duplicate_of"]
-	if verify_result.get("warning"):
-		response_data["warning"] = verify_result["warning"]
+		response_data["is_terminal"] = verify_result["status"] in terminal_lead_statuses()
+	dup_id = verify_result.get("duplicate_of")
+	if dup_id:
+		if verify_result.get("status") == DUPLICATE:
+			if dup_id in visible_lead_ids([dup_id]):
+				response_data["duplicate_of"] = dup_id
+		elif not lead_assigned_to:
+			lead_doc = frappe.get_doc("A2C Lead", lead_id)
+			if can_reject_lead(lead_doc) and dup_id in visible_lead_ids([dup_id]):
+				response_data["duplicate_of"] = dup_id
+				if verify_result.get("warning"):
+					response_data["warning"] = verify_result["warning"]
 
 	return success_response(
 		data=response_data,

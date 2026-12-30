@@ -209,12 +209,75 @@ def _farmer_profiles_for_lead(farmer_profile: str | None, consent_id: str | None
 	return sorted(profiles)
 
 
-def _find_open_leads_for_farmer(lead_id: str, profiles: list[str]) -> list[str]:
+def _reject_transitions_have_condition() -> bool:
+	"""True when any Reject transition on the lead workflow defines a condition expression."""
+	return bool(
+		frappe.db.exists(
+			"Workflow Transition",
+			{"parent": WORKFLOW_NAME, "action": "Reject", "condition": ("is", "set")},
+		)
+	)
+
+
+def can_reject_lead(
+	lead_doc,
+	*,
+	cache: dict[tuple[str | None, str | None], bool] | None = None,
+	has_conditions: bool | None = None,
+) -> bool:
+	"""True when the caller can reject ``lead_doc`` under both DocPerm and workflow rules.
+
+	``lead_doc`` must be a real ``Document`` (Frappe 16's ``has_user_permission`` reads
+	``doc.meta``). Checks document-level ``reject`` permission (which enforces User
+	Permissions such as ``assigned_to``) and ``frappe.model.workflow.get_transitions``
+	(state, roles, and transition conditions). When ``cache`` is supplied and no Reject
+	transition defines a condition, workflow transition results are cached per
+	``(workflow_state, status)``.
+	"""
+	from frappe.model.document import Document
+	from frappe.model.workflow import get_transitions
+
+	if not isinstance(lead_doc, Document):
+		raise TypeError("can_reject_lead requires a Frappe Document")
+
+	if not frappe.has_permission("A2C Lead", "reject", doc=lead_doc):
+		return False
+
+	use_cache = cache is not None and not has_conditions
+	cache_key = (lead_doc.get("workflow_state"), lead_doc.get("status"))
+	if use_cache and cache_key in cache:
+		return cache[cache_key]
+
+	allowed = any(t.get("action") == "Reject" for t in get_transitions(lead_doc))
+	if use_cache:
+		cache[cache_key] = allowed
+	return allowed
+
+
+def visible_lead_ids(lead_ids: list[str]) -> set[str]:
+	"""Return the subset of ``lead_ids`` the caller may read via ``frappe.get_list``."""
+	unique_ids = list(dict.fromkeys(lid for lid in lead_ids if lid))
+	if not unique_ids:
+		return set()
+	return set(
+		frappe.get_list(
+			"A2C Lead",
+			filters={"name": ("in", unique_ids)},
+			pluck="name",
+			limit_page_length=0,
+		)
+	)
+
+
+def _find_open_leads_for_farmer(
+	lead_id: str, profiles: list[str], *, respect_permissions: bool = False
+) -> list[str]:
 	"""Return other non-terminal leads for the same farmer profiles, ordered oldest first."""
 	if not profiles:
 		return []
 
-	return frappe.get_all(
+	query = frappe.get_list if respect_permissions else frappe.get_all
+	return query(
 		"A2C Lead",
 		filters={
 			"farmer_profile": ("in", profiles),
@@ -224,6 +287,43 @@ def _find_open_leads_for_farmer(lead_id: str, profiles: list[str]) -> list[str]:
 		order_by="creation asc",
 		pluck="name",
 	)
+
+
+def _find_open_lead_with_active_loan(other_leads: list[str]) -> str | None:
+	"""Return the oldest open lead in ``other_leads`` with a non-cancelled, non-terminal loan app."""
+	if not other_leads:
+		return None
+
+	app_filters = {"docstatus": ("!=", 2), "lead_id": ("in", other_leads)}
+	closed_states = terminal_states()
+	if closed_states:
+		app_filters["status"] = ("not in", closed_states)
+	leads_with_loan = set(
+		frappe.get_all(  # bank-scope-exempt: duplicate check must detect any active loan application on candidate leads
+			"A2C Loan Application", filters=app_filters, pluck="lead_id", distinct=True
+		)
+	)
+	for other in other_leads:
+		if other in leads_with_loan:
+			return other
+	return None
+
+
+def find_possible_duplicate_lead(
+	lead_id: str,
+	farmer_profile: str | None = None,
+	consent_id: str | None = None,
+	*,
+	profiles: list[str] | None = None,
+	other_leads: list[str] | None = None,
+	respect_permissions: bool = False,
+) -> str | None:
+	"""Return another open lead for the same farmer with an active loan application, if any."""
+	if other_leads is None:
+		if profiles is None:
+			profiles = _farmer_profiles_for_lead(farmer_profile, consent_id)
+		other_leads = _find_open_leads_for_farmer(lead_id, profiles, respect_permissions=respect_permissions)
+	return _find_open_lead_with_active_loan(other_leads)
 
 
 def verify_lead_on_consent(lead_id):
@@ -272,16 +372,7 @@ def verify_lead_on_consent(lead_id):
 	warning = None
 	duplicate_of = None
 	if other_leads:
-		other_with_loan = None
-		app_filters = {"docstatus": ("!=", 2)}
-		closed_states = terminal_states()
-		if closed_states:
-			app_filters["status"] = ("not in", closed_states)
-		for other in other_leads:
-			# bank-scope-exempt: duplicate check must detect any active loan application on the other lead
-			if frappe.db.exists("A2C Loan Application", {**app_filters, "lead_id": other}):
-				other_with_loan = other
-				break
+		other_with_loan = find_possible_duplicate_lead(lead_id, other_leads=other_leads)
 
 		if other_with_loan:
 			duplicate_of = other_with_loan
