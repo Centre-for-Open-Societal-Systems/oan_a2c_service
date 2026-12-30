@@ -284,7 +284,7 @@ def _find_open_leads_for_farmer(
 			"name": ("!=", lead_id),
 			"status": ("not in", terminal_lead_statuses()),
 		},
-		order_by="creation asc",
+		order_by="creation asc, name asc",
 		pluck="name",
 	)
 
