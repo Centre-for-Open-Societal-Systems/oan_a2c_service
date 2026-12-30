@@ -181,10 +181,8 @@ def set_lead_status(lead_id, status, reason=None):
 	return True
 
 
-def _find_open_leads_for_farmer(
-	lead_id: str, farmer_profile: str | None, consent_id: str | None
-) -> list[str]:
-	"""Return other non-terminal leads for the same farmer, ordered oldest first."""
+def _farmer_profiles_for_lead(farmer_profile: str | None, consent_id: str | None) -> list[str]:
+	"""Return all A2C Farmer Profile names linked to this lead's farmer, sorted."""
 	from oan_a2c.a2c_marketplace.farmer_identity import find_profiles_by_fayda_id
 
 	profiles: list[str] = []
@@ -208,6 +206,11 @@ def _find_open_leads_for_farmer(
 			if name not in profiles:
 				profiles.append(name)
 
+	return sorted(profiles)
+
+
+def _find_open_leads_for_farmer(lead_id: str, profiles: list[str]) -> list[str]:
+	"""Return other non-terminal leads for the same farmer profiles, ordered oldest first."""
 	if not profiles:
 		return []
 
@@ -229,11 +232,13 @@ def verify_lead_on_consent(lead_id):
 	Called when the data is fetched. A lead already verified, rejected, duplicate or on a
 	loan stays where it is.
 
-	Duplicate check for the same farmer:
-	- If another open lead exists with a linked loan application, verification continues
-	  and a warning is returned so the helpdesk agent can review and reject by hand.
-	- If another open lead exists with NO loan application linked, this lead is marked
-	  Duplicate instead of Verified and ``duplicate_of`` is recorded.
+	Duplicate check for the same farmer (serialized under a FOR UPDATE lock on the
+	farmer's profile rows so two concurrent verifications cannot both mark themselves
+	Duplicate):
+	- If another open lead exists with a linked active loan application, verification
+	  continues and a warning is returned so the helpdesk agent can review and reject by hand.
+	- If another open lead exists with NO active loan application linked, this lead is
+	  marked Duplicate instead of Verified and ``duplicate_of`` is recorded.
 
 	A lead that already has an agent (one they created, or a helpdesk gave it before
 	verification) goes on to the assigned status for that agent.
@@ -246,7 +251,24 @@ def verify_lead_on_consent(lead_id):
 	if not row or row.status != ACTIVE:
 		return {}
 
-	other_leads = _find_open_leads_for_farmer(lead_id, row.farmer_profile, row.consent_id)
+	profiles = _farmer_profiles_for_lead(row.farmer_profile, row.consent_id)
+	# Lock the farmer's profile rows in sorted order to serialize concurrent verifications
+	# for the same farmer without deadlocking.
+	for profile_name in profiles:
+		frappe.db.get_value("A2C Farmer Profile", profile_name, "name", for_update=True)
+
+	# Re-read the lead and other open leads under the farmer lock before deciding.
+	row = frappe.db.get_value(
+		"A2C Lead",
+		lead_id,
+		["status", "assigned_to", "farmer_profile", "consent_id"],
+		as_dict=True,
+		for_update=True,
+	)
+	if not row or row.status != ACTIVE:
+		return {}
+
+	other_leads = _find_open_leads_for_farmer(lead_id, profiles)
 	warning = None
 	duplicate_of = None
 	if other_leads:
