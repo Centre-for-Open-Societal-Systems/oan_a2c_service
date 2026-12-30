@@ -706,6 +706,9 @@ def _resolve_farmer_and_lead(
 		frappe.throw(_("Lead {0} belongs to another farmer").format(target_lead), frappe.ValidationError)
 
 	if target_lead:
+		# Lock the lead row before the active-loan check and insert so two concurrent
+		# first-time calls with different external IDs serialize on the same lead.
+		frappe.db.get_value("A2C Lead", target_lead, "name", for_update=True)
 		active_filters = {
 			"lead_id": target_lead,
 			"docstatus": ("!=", 2),
