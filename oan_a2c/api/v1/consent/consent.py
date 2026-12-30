@@ -29,7 +29,11 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	refuse_not_own_fayda_id,
 )
 from oan_a2c.a2c_marketplace.lead_status import REJECTED, terminal_lead_statuses
-from oan_a2c.a2c_marketplace.lead_workflow import set_lead_status, verify_lead_on_consent
+from oan_a2c.a2c_marketplace.lead_workflow import (
+	set_lead_status,
+	verify_lead_on_consent,
+	visible_lead_ids,
+)
 from oan_a2c.a2c_marketplace.permissions import assert_can_work_lead
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 
@@ -1259,22 +1263,10 @@ def submit_consent(**kwargs):
 		response_data["lead_status"] = verify_result["status"]
 		response_data["is_terminal"] = verify_result["status"] in terminal_lead_statuses()
 	dup_id = verify_result.get("duplicate_of")
-	if dup_id:
-		if frappe.has_permission("A2C Lead", "read", doc=dup_id):
-			response_data["duplicate_of"] = dup_id
-			if verify_result.get("warning"):
-				response_data["possible_duplicate"] = True
-				response_data["warning"] = verify_result["warning"]
-		else:
-			response_data["duplicate_of"] = None
-			if verify_result.get("warning"):
-				response_data["possible_duplicate"] = True
-				response_data["warning"] = _(
-					"Possible duplicate of another open lead, which already has a loan application."
-				)
-	elif verify_result.get("warning"):
-		response_data["possible_duplicate"] = True
-		response_data["warning"] = verify_result["warning"]
+	if dup_id and dup_id in visible_lead_ids([dup_id]):
+		response_data["duplicate_of"] = dup_id
+		if verify_result.get("warning"):
+			response_data["warning"] = verify_result["warning"]
 
 	return success_response(
 		data=response_data,

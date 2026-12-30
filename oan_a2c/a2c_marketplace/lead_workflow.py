@@ -209,12 +209,30 @@ def _farmer_profiles_for_lead(farmer_profile: str | None, consent_id: str | None
 	return sorted(profiles)
 
 
-def _find_open_leads_for_farmer(lead_id: str, profiles: list[str]) -> list[str]:
+def visible_lead_ids(lead_ids: list[str]) -> set[str]:
+	"""Return the subset of ``lead_ids`` the caller may read via ``frappe.get_list``."""
+	unique_ids = list(dict.fromkeys(lid for lid in lead_ids if lid))
+	if not unique_ids:
+		return set()
+	return set(
+		frappe.get_list(
+			"A2C Lead",
+			filters={"name": ("in", unique_ids)},
+			pluck="name",
+			limit_page_length=0,
+		)
+	)
+
+
+def _find_open_leads_for_farmer(
+	lead_id: str, profiles: list[str], *, respect_permissions: bool = False
+) -> list[str]:
 	"""Return other non-terminal leads for the same farmer profiles, ordered oldest first."""
 	if not profiles:
 		return []
 
-	return frappe.get_all(
+	query = frappe.get_list if respect_permissions else frappe.get_all
+	return query(
 		"A2C Lead",
 		filters={
 			"farmer_profile": ("in", profiles),
@@ -253,12 +271,15 @@ def find_possible_duplicate_lead(
 	*,
 	profiles: list[str] | None = None,
 	other_leads: list[str] | None = None,
+	respect_permissions: bool = False,
 ) -> str | None:
 	"""Return another open lead for the same farmer with an active loan application, if any."""
 	if other_leads is None:
 		if profiles is None:
 			profiles = _farmer_profiles_for_lead(farmer_profile, consent_id)
-		other_leads = _find_open_leads_for_farmer(lead_id, profiles)
+		other_leads = _find_open_leads_for_farmer(
+			lead_id, profiles, respect_permissions=respect_permissions
+		)
 	return _find_open_lead_with_active_loan(other_leads)
 
 
