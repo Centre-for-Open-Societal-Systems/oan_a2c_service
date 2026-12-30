@@ -44,7 +44,7 @@ from oan_a2c.api.auth import user_display_email
 from oan_a2c.api.utils import apply_status_transition
 from oan_a2c.api.v1.consent.openg2p_client import OpenG2PClient
 from oan_a2c.openagrinet_access_to_credit.doctype.a2c_consent_request.a2c_consent_request import (
-	get_lead_data_consent,
+	get_lead_unexpired_data_consent,
 )
 
 route = prefixed("/api")
@@ -489,7 +489,7 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 		doc,
 		res,
 		old_lead_id=old_lead_id,
-		old_farmer_id=old_farmer_id if refiled else None,
+		refiled=refiled,
 		linked=linked,
 	)
 
@@ -511,13 +511,14 @@ def _warnings(
 	doc,
 	res: dict,
 	old_lead_id: str | None = None,
-	old_farmer_id: str | None = None,
+	refiled: bool = False,
 	linked: bool = False,
 ) -> list[dict]:
 	"""Where what was stored differs from what the bank sent, in words for the bank.
 
-	`old_lead_id` is the lead the application was on before this update, and `old_farmer_id`
-	its farmer if the update moved it to another one.
+	`old_lead_id` is the lead the application was on before this update. The bank is told what
+	happened to its loan only: never the farmer or lead it was on before, which may be another
+	farmer's, nor the other applications on a lead.
 	"""
 	found = []
 
@@ -538,13 +539,13 @@ def _warnings(
 				loan, doc.name, lead
 			),
 		)
-	if old_farmer_id and old_farmer_id != farmer_id:
-		message = _("Loan {0} moved from farmer {1} to farmer {2} as reported.").format(
-			loan, old_farmer_id, farmer_id
+	if refiled:
+		warn(
+			"loan_refiled",
+			_(
+				"Loan {0} was filed under another farmer in A2C and has been moved to the farmer you reported."
+			).format(loan),
 		)
-		if old_lead_id and lead_changed:
-			message += " " + _("It left lead {0}.").format(old_lead_id)
-		warn("loan_refiled", message)
 	if not lead:
 		warn(
 			"no_lead",
@@ -555,14 +556,12 @@ def _warnings(
 			"lead_assigned_by_a2c",
 			_("No lead_id was sent; the loan was put on lead {0}.").format(lead),
 		)
-	elif lead_changed and old_lead_id and not (old_farmer_id and old_farmer_id != farmer_id):
-		warn("lead_moved", _("Loan moved from lead {0} to {1} as reported.").format(old_lead_id, lead))
+	elif lead_changed and old_lead_id and not refiled:
+		warn("lead_moved", _("Loan {0} was moved to lead {1} as reported.").format(loan, lead))
 	if res.get("application_id_mismatch"):
 		warn(
 			"lead_has_other_loan",
-			_("Lead {0} also has other active loan applications: {1}.").format(
-				lead, ", ".join(res["conflicting_application_ids"])
-			),
+			_("Lead {0} also has another active loan application.").format(lead),
 		)
 	if lead and not res.get("lead_status_updated"):
 		warn(
@@ -861,9 +860,9 @@ def _farmer_fields(farmer_id: str, lead_id: str | None, profiles: list[str], app
 			frappe.ValidationError,
 		)
 
-	# Only an approved consent raised for this lead whose data was fetched, and only if no
-	# other application has it. A pending, rejected or failed one shares nothing.
-	consent_id = lead_id and get_lead_data_consent(lead_id)
+	# Only an approved, unexpired consent raised for this lead whose data was fetched, and only
+	# if no other application has it. Any other shares nothing.
+	consent_id = lead_id and get_lead_unexpired_data_consent(lead_id)
 	if consent_id and frappe.db.exists(  # one consent per application; bank-scope-exempt
 		"A2C Loan Application", {"consent_id": consent_id, "name": ("!=", application or "")}
 	):
