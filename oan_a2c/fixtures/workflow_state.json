@@ -169,5 +169,14 @@
   "name": "Loan Disbursed",
   "style": "Success",
   "workflow_state_name": "Loan Disbursed"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow State",
+  "icon": "",
+  "modified": "2026-12-30 00:00:00.000000",
+  "name": "Duplicate",
+  "style": "Warning",
+  "workflow_state_name": "Duplicate"
  }
 ]

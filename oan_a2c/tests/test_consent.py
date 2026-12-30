@@ -331,9 +331,9 @@ class TestConsentAPI(unittest.TestCase):
 
 	@patch("oan_a2c.api.v1.consent.consent.OpenG2PClient")
 	def test_request_otp_refused_on_terminal_loan(self, MockClient):
-		"""A disbursed or rejected loan settles the lead: no new consent request. A rejected
-		lead has its own message, see test_request_otp_refused_on_rejected_lead."""
-		for status in ("Loan Disbursed", "Loan Rejected"):
+		"""A disbursed or rejected loan, or a Duplicate lead, settles the lead: no new consent
+		request. A rejected lead has its own message, see test_request_otp_refused_on_rejected_lead."""
+		for status in ("Duplicate", "Loan Disbursed", "Loan Rejected"):
 			with self.subTest(status=status):
 				self._set_lead_status(status)
 				try:
@@ -495,6 +495,7 @@ class TestConsentAPI(unittest.TestCase):
 		self.assertEqual(submit_response.get("data", {}).get("status"), "Approved")
 		self.assertEqual(submit_response.get("data", {}).get("openg2p_consent_id"), "MOCK-G2P-CONS-001")
 		self.assertIsNotNone(submit_response.get("data", {}).get("consent_receipt"))
+		self.assertIsNotNone(submit_response.get("data", {}).get("lead_status"))
 
 		vals_after_submit = self._get_consent_values(consent_name, "status", "validity_from", "validity_to")
 		self.assertEqual(vals_after_submit.get("status"), "Approved")

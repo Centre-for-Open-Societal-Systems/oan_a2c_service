@@ -9,6 +9,8 @@ Nobody types a lead's status except a helpdesk rejecting it. The system moves it
             A2C Loan Application Workflow state after the draft, so a state added there
             appears here too)
   any state before a loan -> Rejected (whoever holds `reject`)
+  Active -> Duplicate (during verification, if the farmer already has an open lead
+            without a loan application)
 
 The funnel states are constants; the loan states are read from the loan workflow, so they
 are functions.
@@ -21,8 +23,16 @@ ASSIGNED_BANK_AGENT = "Assigned to Bank Agent"
 ASSIGNED_DEVELOPMENT_AGENT = "Assigned to Development Agent"
 VERIFIED = "Verified"
 REJECTED = "Rejected"
+DUPLICATE = "Duplicate"
 
-FUNNEL_STATUSES = (ACTIVE, ASSIGNED_BANK_AGENT, ASSIGNED_DEVELOPMENT_AGENT, VERIFIED, REJECTED)
+FUNNEL_STATUSES = (
+	ACTIVE,
+	ASSIGNED_BANK_AGENT,
+	ASSIGNED_DEVELOPMENT_AGENT,
+	VERIFIED,
+	REJECTED,
+	DUPLICATE,
+)
 ASSIGNED_STATUSES = (ASSIGNED_BANK_AGENT, ASSIGNED_DEVELOPMENT_AGENT)
 # Verified, with or without an agent: consent is settled and no loan has started.
 VERIFIED_STATUSES = (VERIFIED, *ASSIGNED_STATUSES)
@@ -46,16 +56,16 @@ def lead_statuses() -> tuple[str, ...]:
 def locked_statuses() -> tuple[str, ...]:
 	"""Closed or on a loan: the lead is out of the funnel (its phone number is free for a new
 	lead, and nothing more is added to it)."""
-	return (REJECTED, *loan_statuses())
+	return (REJECTED, DUPLICATE, *loan_statuses())
 
 
 def terminal_lead_statuses() -> tuple[str, ...]:
-	"""Rejected or on a terminal loan state (e.g. Loan Disbursed, Loan Rejected).
+	"""Rejected, Duplicate, or on a terminal loan state (e.g. Loan Disbursed, Loan Rejected).
 
 	Schedule Visit, Credit Information, and Consent remain allowed until the lead
 	reaches one of these statuses.
 	"""
-	return (REJECTED, *(lead_status_for_loan(state) for state in terminal_states()))
+	return (REJECTED, DUPLICATE, *(lead_status_for_loan(state) for state in terminal_states()))
 
 
 def consent_locked_statuses() -> tuple[str, ...]:
