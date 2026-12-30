@@ -235,9 +235,10 @@ def _find_open_lead_with_active_loan(other_leads: list[str]) -> str | None:
 	closed_states = terminal_states()
 	if closed_states:
 		app_filters["status"] = ("not in", closed_states)
-	# bank-scope-exempt: duplicate check must detect any active loan application on candidate leads
 	leads_with_loan = set(
-		frappe.get_all("A2C Loan Application", filters=app_filters, pluck="lead_id", distinct=True)
+		frappe.get_all(  # bank-scope-exempt: duplicate check must detect any active loan application on candidate leads
+			"A2C Loan Application", filters=app_filters, pluck="lead_id", distinct=True
+		)
 	)
 	for other in other_leads:
 		if other in leads_with_loan:
