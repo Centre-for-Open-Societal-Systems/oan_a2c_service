@@ -471,9 +471,9 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 		description = _("Updated {0}").format(", ".join(changes))
 	description += "\n" + _("External ID: {0}").format(external_id)
 	if refiled:
-		description += "\n" + _("Moved from farmer {0} to farmer {1}").format(
-			old_farmer_id or _("unknown"), farmer_id
-		)
+		# The bank reads this text, so the farmer it was moved from goes in a field it cannot.
+		meta["previous_farmer_id"] = old_farmer_id
+		description += "\n" + _("Moved from another farmer to farmer {0}").format(farmer_id)
 	if bank_overwritten_from:
 		description += "\n" + _("Bank overwritten from {0} to {1} by loan product").format(
 			bank_overwritten_from, doc.bank
@@ -627,6 +627,7 @@ def _write_webhook_audit(
 				"external_id": raw_id.strip(),
 				"loan_application_id_raw": raw_id,
 				"farmer_id": _as_str(update.get("farmer_id")) or None,
+				"previous_farmer_id": meta.get("previous_farmer_id"),
 				"reported_lead_id": _as_str(update.get("lead_id")) or None,
 				"reported_status": _as_str(update.get("status")) or None,
 				"error_message": error_message,
@@ -940,12 +941,13 @@ def _result(doc, outcome: str) -> dict:
 		other_active_apps = frappe.get_all(
 			"A2C Loan Application",
 			filters=active_filters,
-			fields=["name", "external_id"],
+			fields=["name", "external_id", "bank"],
 		)
 		has_mismatch = bool(other_active_apps)
 		result["application_id_mismatch"] = has_mismatch
-		if has_mismatch:
-			result["conflicting_application_ids"] = sorted(
-				{a["external_id"] or a["name"] for a in other_active_apps}
-			)
+		# Another bank's applications count towards the flag but are never named.
+		bank = get_user_bank()
+		own_ids = sorted({a["external_id"] or a["name"] for a in other_active_apps if a["bank"] == bank})
+		if own_ids:
+			result["conflicting_application_ids"] = own_ids
 	return result
