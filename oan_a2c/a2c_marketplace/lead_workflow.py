@@ -209,19 +209,44 @@ def _farmer_profiles_for_lead(farmer_profile: str | None, consent_id: str | None
 	return sorted(profiles)
 
 
-def can_reject_in_workflow(user: str | None = None) -> bool:
-	"""True when the caller holds a role allowed to take the Reject action in A2C Lead Workflow."""
-	allowed_roles = set(
-		frappe.get_all(
+def _reject_transitions_have_condition() -> bool:
+	"""True when any Reject transition on the lead workflow defines a condition expression."""
+	return bool(
+		frappe.db.exists(
 			"Workflow Transition",
-			filters={"parent": WORKFLOW_NAME, "action": "Reject"},
-			pluck="allowed",
-			distinct=True,
+			{"parent": WORKFLOW_NAME, "action": "Reject", "condition": ("is", "set")},
 		)
 	)
-	if not allowed_roles:
-		return False
-	return bool(set(frappe.get_roles(user or frappe.session.user)) & allowed_roles)
+
+
+def can_reject_lead(
+	lead_doc,
+	*,
+	cache: dict[tuple[str | None, str | None], bool] | None = None,
+	has_conditions: bool | None = None,
+) -> bool:
+	"""True when Frappe's workflow allows the current caller to take the Reject transition on ``lead_doc``.
+
+	Uses ``frappe.model.workflow.get_transitions`` so state and transition conditions are
+	evaluated the same way Frappe does. When ``cache`` is supplied and no Reject transition
+	defines a condition, results are cached per ``(workflow_state, status)``.
+	"""
+	from frappe.model.workflow import get_transitions
+
+	doc = frappe._dict(lead_doc) if isinstance(lead_doc, dict) else lead_doc
+	if isinstance(lead_doc, dict):
+		doc.setdefault("doctype", "A2C Lead")
+		doc.setdefault("docstatus", 0)
+
+	use_cache = cache is not None and not has_conditions
+	cache_key = (doc.get("workflow_state"), doc.get("status"))
+	if use_cache and cache_key in cache:
+		return cache[cache_key]
+
+	allowed = any(t.get("action") == "Reject" for t in get_transitions(doc))
+	if use_cache:
+		cache[cache_key] = allowed
+	return allowed
 
 
 def visible_lead_ids(lead_ids: list[str]) -> set[str]:
