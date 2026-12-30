@@ -24,11 +24,12 @@ class A2CFarmerProfile(Document):
 		is fine. A System Manager can still correct a wrong one.
 		"""
 		from oan_a2c.a2c_marketplace.farmer_identity import is_farmer_id, is_same_fayda_id
+		from oan_a2c.a2c_marketplace.permissions import is_platform_admin
 
 		if self.is_new() or not self.user:
 			return
 		before = self.get_doc_before_save()
-		if not before or "System Manager" in frappe.get_roles():
+		if not before or is_platform_admin():
 			return
 		from_registry = self.flags.from_registry
 		# A Farmer ID identifies the farmer as much as the Fayda ID does.
