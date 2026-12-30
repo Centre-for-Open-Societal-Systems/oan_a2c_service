@@ -2,7 +2,7 @@
   "info": {
     "name": "A2C Loan Status Webhook",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Signs in through Keycloak as a Bank Admin (partner login), then reports a loan application's status as a bank's system would.\n\nUse with an environment such as 'A2C QA (qa.oanstaging.com)' (base_url, keycloak_login_key, bank_admin_email, bank_admin_password, iam_return_url, fayda_id).\n\nSet the collection variable lead_id (a verified lead of the farmer, who has a name) and, if needed, farmer_id. Leave bank empty to use the caller's own bank. Clear loan_application_id to start a new application. Run the whole collection in order, with cookies enabled.\n\nstatus takes only LOAN_APPLICATION_SUBMITTED, LOAN_APPLICATION_IN_REVIEW, LOAN_APPLICATION_APPROVED, LOAN_APPLICATION_REJECTED, LOAN_APPLICATION_DISBURSED, matched exactly; a bank's own stage goes in stage_id. lead_id must be a verified lead of farmer_id. An accepted update lists in warnings where what was stored differs from what was sent; a refused one is an error.\n\nThe 'Loan status scenarios' folder has one request per case, each with a saved example response (sample ids). Set these environment variables for it: stage_id (an In Review stage of the bank), other_farmer_id (another farmer with two free verified leads), no_lead_farmer_id (a registry farmer with no free verified lead), unverified_lead_id, other_farmer_lead_id (a verified lead of other_farmer_id). Scenarios share leads, so your run may also warn lead_has_other_loan or lead_status_not_updated, which the saved examples do not show."
+    "description": "Signs in through Keycloak as a Bank Admin (partner login), then reports a loan application's status as a bank's system would.\n\nUse with an environment such as 'A2C QA (qa.oanstaging.com)' (base_url, keycloak_login_key, bank_admin_email, bank_admin_password, iam_return_url, fayda_id).\n\nSet the collection variable lead_id (a verified lead of the farmer, who has a name) and, if needed, farmer_id. Leave bank empty to use the caller's own bank. Clear loan_application_id to start a new application. Run the whole collection in order, with cookies enabled.\n\nstatus takes only LOAN_APPLICATION_SUBMITTED, LOAN_APPLICATION_IN_REVIEW, LOAN_APPLICATION_APPROVED, LOAN_APPLICATION_REJECTED, LOAN_APPLICATION_DISBURSED, matched exactly; a bank's own stage goes in stage_id. lead_id must be a verified lead of farmer_id. An accepted update lists in warnings where what was stored differs from what was sent; a refused one is an error.\n\nThe 'Loan status scenarios' folder has one request per case, each with a saved example response (sample ids). Set these environment variables for it: stage_id (an In Review stage of the bank), other_farmer_id (another farmer with two free verified leads), no_lead_farmer_id (a registry farmer with no free verified lead), unverified_lead_id, other_farmer_lead_id (a verified lead of other_farmer_id). Scenarios share leads, so your run may also warn lead_has_other_loan or lead_status_not_updated, which the saved examples do not show.\n\nAuthentication and repeated runs:\n- K2 disables automatic redirect following. On a cold session it returns the Keycloak login form (200) and K3 posts credentials. On a warm SSO session Keycloak redirects straight to IAM /auth/callback (302/303/307), K2 captures the callback URL and clears kc_login_action so K3 is skipped automatically, and K4 exchanges the code and captures the IAM cookies. No manual cookie clearing is needed between runs.\n- Keycloak access tokens expire after ~5 minutes. A collection-level pre-request script runs before every non-login request, decodes JWT exp, and when the token is missing or within 30 seconds of expiry calls POST {{base_url}}/v1/auth/refresh with {\"access_token\": \"...\"} and IAM session cookies (X-Access-Token, X-ID-Token, X-Session-Id, prefixed if cookie_prefix is set). Never calls Keycloak token endpoints directly. If refresh fails or session cookies are missing, it jumps to K1-K5 and resumes the original request.\n- Keep credentials and tokens out of exported files; set bank_admin_email, bank_admin_password, etc. in your local environment only."
   },
   "auth": {
     "type": "bearer",
@@ -46,6 +46,22 @@
     {
       "key": "loan_purpose",
       "value": "Seed and fertilizer for the next season"
+    },
+    {
+      "key": "cookie_prefix",
+      "value": ""
+    },
+    {
+      "key": "access_token_exp",
+      "value": ""
+    },
+    {
+      "key": "auth_return_request",
+      "value": ""
+    },
+    {
+      "key": "auth_retry_count",
+      "value": ""
     }
   ],
   "item": [
@@ -85,45 +101,52 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('login_key', pm.environment.get('keycloak_login_key') || 'partner');",
+                  "pm.collectionVariables.set('kc_user', pm.environment.get('bank_admin_email') || '');",
+                  "pm.collectionVariables.set('kc_password', pm.environment.get('bank_admin_password') || '');",
+                  "pm.collectionVariables.set('keycloak_access_token', '');",
+                  "pm.collectionVariables.set('access_token', '');",
+                  "pm.collectionVariables.set('id_token', '');",
+                  "pm.collectionVariables.set('session_id', '');",
+                  "pm.collectionVariables.set('access_token_exp', '');",
+                  "pm.collectionVariables.set('authorization_url', '');",
+                  "pm.collectionVariables.set('kc_login_action', '');",
+                  "pm.collectionVariables.set('iam_callback_url', '');"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status 200\", function () {",
+                  "pm.test('Status 200', function () {",
                   "    if (pm.response.code !== 200) { console.error(pm.response.text()); }",
                   "    pm.response.to.have.status(200);",
                   "});",
                   "var jsonData = pm.response.json();",
                   "var data = jsonData.data || jsonData;",
-                  "pm.test(\"redirect_url returned\", function () {",
-                  "    pm.expect(data).to.have.property(\"redirect_url\");",
+                  "pm.test('redirect_url returned', function () {",
+                  "    pm.expect(data).to.have.property('redirect_url');",
                   "});",
                   "if (data && data.redirect_url) {",
-                  "    pm.collectionVariables.set(\"authorization_url\", data.redirect_url);",
-                  "    console.log(\"[K1] Authorization URL:\", data.redirect_url);",
+                  "    pm.collectionVariables.set('authorization_url', data.redirect_url);",
+                  "    pm.collectionVariables.set('cookie_prefix', data.cookie_prefix || '');",
+                  "    console.log('[K1] Started IAM login transaction.');",
                   "}"
-                ]
-              }
-            },
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.collectionVariables.set('login_key', 'partner');",
-                  "pm.collectionVariables.set('kc_user', pm.environment.get('bank_admin_email'));",
-                  "pm.collectionVariables.set('kc_password', pm.environment.get('bank_admin_password'));",
-                  "pm.collectionVariables.set('keycloak_access_token', '');",
-                  "pm.collectionVariables.set('access_token', '');"
                 ]
               }
             }
           ]
         },
         {
-          "name": "K2. Open Keycloak login form",
+          "name": "K2. Open Keycloak login form (or follow SSO redirect)",
           "protocolProfileBehavior": {
-            "followRedirects": true
+            "followRedirects": false
           },
           "request": {
             "method": "GET",
@@ -133,7 +156,7 @@
                 "{{authorization_url}}"
               ]
             },
-            "description": "Fetches Keycloak login HTML page and extracts form action URL (mimics browser step).",
+            "description": "Calls the Keycloak authorization URL without following redirects. Returns 200 with login form (cold session -> K3) or 302/303/307 to IAM callback (warm SSO session -> skip K3, go to K4).",
             "auth": {
               "type": "noauth"
             }
@@ -144,8 +167,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "var token = pm.collectionVariables.get(\"keycloak_access_token\") || pm.environment.get(\"keycloak_access_token\");",
-                  "var authUrl = pm.collectionVariables.get(\"authorization_url\");",
+                  "var token = pm.collectionVariables.get('keycloak_access_token') || pm.environment.get('keycloak_access_token');",
+                  "var authUrl = pm.collectionVariables.get('authorization_url');",
                   "if (token || !authUrl) { pm.execution.skipRequest(); }"
                 ]
               }
@@ -155,20 +178,33 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status 200\", function () {",
-                  "    if (pm.response.code !== 200) { console.error(pm.response.text()); }",
-                  "    pm.response.to.have.status(200);",
+                  "var code = pm.response.code;",
+                  "pm.test('Keycloak returned login form (200) or SSO callback redirect (302/303/307)', function () {",
+                  "    pm.expect([200, 302, 303, 307]).to.include(code);",
                   "});",
-                  "var html = pm.response.text();",
-                  "var formMatch = html.match(/<form\\b[^>]*\\bid=[\"']kc-form-login[\"'][^>]*action=[\"']([^\"']+)[\"']/i);",
-                  "if (!formMatch) { formMatch = html.match(/action=[\"']([^\"']+)[\"']/i); }",
-                  "pm.test(\"Keycloak login form present\", function () {",
-                  "    pm.expect(formMatch).to.not.be.null;",
-                  "});",
-                  "if (formMatch) {",
-                  "    var actionUrl = formMatch[1].replace(/&amp;/g, \"&\");",
-                  "    pm.collectionVariables.set(\"kc_login_action\", actionUrl);",
-                  "    console.log(\"[K2] Keycloak login action:\", actionUrl);",
+                  "if (code === 302 || code === 303 || code === 307) {",
+                  "    var location = pm.response.headers.get('Location') || '';",
+                  "    pm.test('SSO redirect points to IAM callback with authorization code', function () {",
+                  "        pm.expect(location).to.not.be.empty;",
+                  "        pm.expect(location).to.not.include('error=');",
+                  "        pm.expect(location).to.include('code=');",
+                  "    });",
+                  "    pm.collectionVariables.set('iam_callback_url', location);",
+                  "    pm.collectionVariables.set('kc_login_action', '');",
+                  "    console.log('[K2] SSO session active; skipping K3 login form and proceeding to K4 IAM callback.');",
+                  "} else {",
+                  "    var html = pm.response.text();",
+                  "    var formMatch = html.match(/<form\\b[^>]*\\bid=[\"']kc-form-login[\"'][^>]*action=[\"']([^\"']+)[\"']/i);",
+                  "    if (!formMatch) { formMatch = html.match(/action=[\"']([^\"']+)[\"']/i); }",
+                  "    pm.test('Keycloak login form present', function () {",
+                  "        pm.expect(formMatch).to.not.be.null;",
+                  "    });",
+                  "    if (formMatch) {",
+                  "        var actionUrl = formMatch[1].replace(/&amp;/g, '&');",
+                  "        pm.collectionVariables.set('kc_login_action', actionUrl);",
+                  "        pm.collectionVariables.set('iam_callback_url', '');",
+                  "        console.log('[K2] Keycloak login form loaded; proceeding to K3.');",
+                  "    }",
                   "}"
                 ]
               }
@@ -225,8 +261,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "var token = pm.collectionVariables.get(\"keycloak_access_token\") || pm.environment.get(\"keycloak_access_token\");",
-                  "var actionUrl = pm.collectionVariables.get(\"kc_login_action\");",
+                  "var token = pm.collectionVariables.get('keycloak_access_token') || pm.environment.get('keycloak_access_token');",
+                  "var actionUrl = pm.collectionVariables.get('kc_login_action');",
                   "if (token || !actionUrl) { pm.execution.skipRequest(); }"
                 ]
               }
@@ -236,16 +272,16 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Keycloak redirects with authorization code (302/303)\", function () {",
+                  "pm.test('Keycloak redirects with authorization code (302/303)', function () {",
                   "    pm.expect([302, 303]).to.include(pm.response.code);",
                   "});",
-                  "var location = pm.response.headers.get(\"Location\") || \"\";",
-                  "pm.test(\"Callback location present\", function () {",
+                  "var location = pm.response.headers.get('Location') || '';",
+                  "pm.test('Callback location present', function () {",
                   "    pm.expect(location).to.not.be.empty;",
                   "});",
                   "if (location) {",
-                  "    pm.collectionVariables.set(\"iam_callback_url\", location);",
-                  "    console.log(\"[K3] IAM callback URL:\", location);",
+                  "    pm.collectionVariables.set('iam_callback_url', location);",
+                  "    console.log('[K3] Credentials accepted; proceeding to K4 IAM callback.');",
                   "}"
                 ]
               }
@@ -265,7 +301,7 @@
                 "{{iam_callback_url}}"
               ]
             },
-            "description": "Calls IAM callback to complete code exchange and extracts X-Access-Token cookie.",
+            "description": "Calls IAM callback to complete code exchange and stores X-Access-Token, X-ID-Token, and X-Session-Id cookies (with cookie_prefix if any) for API calls and background refresh.",
             "auth": {
               "type": "noauth"
             }
@@ -276,8 +312,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "var token = pm.collectionVariables.get(\"keycloak_access_token\") || pm.environment.get(\"keycloak_access_token\");",
-                  "var cbUrl = pm.collectionVariables.get(\"iam_callback_url\");",
+                  "var token = pm.collectionVariables.get('keycloak_access_token') || pm.environment.get('keycloak_access_token');",
+                  "var cbUrl = pm.collectionVariables.get('iam_callback_url');",
                   "if (token || !cbUrl) { pm.execution.skipRequest(); }"
                 ]
               }
@@ -287,25 +323,63 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"IAM callback redirects after exchange (302/303/307)\", function () {",
+                  "pm.test('IAM callback redirects after exchange (302/303/307)', function () {",
                   "    pm.expect([302, 303, 307]).to.include(pm.response.code);",
                   "});",
-                  "var cookieHeaders = pm.response.headers.all().filter(function (h) {",
-                  "    return h.key.toLowerCase() === \"set-cookie\";",
-                  "});",
-                  "var tokens = cookieHeaders.map(function (h) {",
-                  "    var match = h.value.match(/^X-Access-Token=([^;]*)/i);",
-                  "    return match ? match[1].replace(/^\"|\"$/g, \"\") : null;",
-                  "}).filter(Boolean);",
-                  "var token = tokens[tokens.length - 1];",
-                  "pm.test(\"IAM issued access token\", function () {",
-                  "    pm.expect(token).to.be.a(\"string\").and.not.empty;",
+                  "function extractCookie(name) {",
+                  "    var target = name.toLowerCase();",
+                  "    var found = '';",
+                  "    pm.response.headers.each(function (h) {",
+                  "        if (h.key && h.key.toLowerCase() === 'set-cookie' && h.value) {",
+                  "            var semi = h.value.indexOf(';');",
+                  "            var pair = semi === -1 ? h.value : h.value.slice(0, semi);",
+                  "            var eq = pair.indexOf('=');",
+                  "            if (eq > -1 && pair.slice(0, eq).trim().toLowerCase() === target) {",
+                  "                var val = pair.slice(eq + 1).trim().replace(/^\"|\"$/g, '');",
+                  "                if (val) { found = val; }",
+                  "            }",
+                  "        }",
+                  "    });",
+                  "    return found;",
+                  "}",
+                  "function decodeJwtExp(token) {",
+                  "    if (!token || typeof token !== 'string') { return 0; }",
+                  "    var parts = token.split('.');",
+                  "    if (parts.length < 2) { return 0; }",
+                  "    var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (b64.length % 4) { b64 += '='; }",
+                  "    var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';",
+                  "    var str = '';",
+                  "    for (var i = 0; i < b64.length; ) {",
+                  "        var e1 = chars.indexOf(b64.charAt(i++));",
+                  "        var e2 = chars.indexOf(b64.charAt(i++));",
+                  "        var e3 = chars.indexOf(b64.charAt(i++));",
+                  "        var e4 = chars.indexOf(b64.charAt(i++));",
+                  "        var c1 = (e1 << 2) | (e2 >> 4);",
+                  "        var c2 = ((e2 & 15) << 4) | (e3 >> 2);",
+                  "        var c3 = ((e3 & 3) << 6) | e4;",
+                  "        str += String.fromCharCode(c1);",
+                  "        if (e3 !== 64 && e3 !== -1) { str += String.fromCharCode(c2); }",
+                  "        if (e4 !== 64 && e4 !== -1) { str += String.fromCharCode(c3); }",
+                  "    }",
+                  "    try { var p = JSON.parse(str); return typeof p.exp === 'number' ? p.exp : 0; } catch (e) { return 0; }",
+                  "}",
+                  "var prefix = pm.collectionVariables.get('cookie_prefix') || '';",
+                  "var token = extractCookie(prefix + 'X-Access-Token') || (!prefix ? extractCookie('X-Access-Token') : '');",
+                  "var idToken = extractCookie(prefix + 'X-ID-Token') || (!prefix ? extractCookie('X-ID-Token') : '');",
+                  "var sessionId = extractCookie(prefix + 'X-Session-Id') || (!prefix ? extractCookie('X-Session-Id') : '');",
+                  "pm.test('IAM issued access token', function () {",
+                  "    pm.expect(token).to.be.a('string').and.not.empty;",
                   "});",
                   "if (token) {",
-                  "    pm.collectionVariables.set(\"keycloak_access_token\", token);",
-                  "    console.log(\"[K4] Acquired keycloak_access_token from IAM cookie\");",
-                  "}",
-                  "if (token) { pm.collectionVariables.set('access_token', token); }"
+                  "    var exp = decodeJwtExp(token);",
+                  "    pm.collectionVariables.set('keycloak_access_token', token);",
+                  "    pm.collectionVariables.set('access_token', token);",
+                  "    if (idToken) { pm.collectionVariables.set('id_token', idToken); }",
+                  "    if (sessionId) { pm.collectionVariables.set('session_id', sessionId); }",
+                  "    if (exp) { pm.collectionVariables.set('access_token_exp', String(exp)); }",
+                  "    console.log('[K4] Acquired IAM access token (expires in ' + (exp ? (exp - Math.floor(Date.now() / 1000)) : '?') + 's).');",
+                  "}"
                 ]
               }
             }
@@ -347,7 +421,14 @@
                   "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
                   "var d = pm.response.json().data || {};",
                   "pm.test('Has A2C Bank Admin role', function () { pm.expect(JSON.stringify(d)).to.include('A2C Bank Admin'); });",
-                  "pm.collectionVariables.set('agent_user', d.user || '');"
+                  "pm.collectionVariables.set('agent_user', d.user || '');",
+                  "pm.collectionVariables.set('auth_retry_count', '0');",
+                  "var returnReq = pm.collectionVariables.get('auth_return_request');",
+                  "if (returnReq) {",
+                  "    pm.collectionVariables.set('auth_return_request', '');",
+                  "    console.log('[K5] Resuming request: ' + returnReq);",
+                  "    pm.execution.setNextRequest(returnReq);",
+                  "}"
                 ]
               }
             }
@@ -1197,6 +1278,146 @@
           ]
         }
       ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Skip auto-refresh/re-login for the Login (Keycloak) folder itself.",
+          "var reqName = (pm.info && pm.info.requestName) ? pm.info.requestName : '';",
+          "if (/^K[1-5]\\./.test(reqName)) {",
+          "    return;",
+          "}",
+          "",
+          "var REFRESH_BUFFER_SECONDS = 30;",
+          "var MAX_AUTH_RETRIES = 1;",
+          "",
+          "function decodeJwtExp(token) {",
+          "    if (!token || typeof token !== 'string') { return 0; }",
+          "    var parts = token.split('.');",
+          "    if (parts.length < 2) { return 0; }",
+          "    var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');",
+          "    while (b64.length % 4) { b64 += '='; }",
+          "    var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';",
+          "    var str = '';",
+          "    for (var i = 0; i < b64.length; ) {",
+          "        var e1 = chars.indexOf(b64.charAt(i++));",
+          "        var e2 = chars.indexOf(b64.charAt(i++));",
+          "        var e3 = chars.indexOf(b64.charAt(i++));",
+          "        var e4 = chars.indexOf(b64.charAt(i++));",
+          "        var c1 = (e1 << 2) | (e2 >> 4);",
+          "        var c2 = ((e2 & 15) << 4) | (e3 >> 2);",
+          "        var c3 = ((e3 & 3) << 6) | e4;",
+          "        str += String.fromCharCode(c1);",
+          "        if (e3 !== 64 && e3 !== -1) { str += String.fromCharCode(c2); }",
+          "        if (e4 !== 64 && e4 !== -1) { str += String.fromCharCode(c3); }",
+          "    }",
+          "    try {",
+          "        var payload = JSON.parse(str);",
+          "        return typeof payload.exp === 'number' ? payload.exp : 0;",
+          "    } catch (e) {",
+          "        return 0;",
+          "    }",
+          "}",
+          "",
+          "function extractCookie(headers, name) {",
+          "    var target = name.toLowerCase();",
+          "    var found = '';",
+          "    headers.each(function (h) {",
+          "        if (h.key && h.key.toLowerCase() === 'set-cookie' && h.value) {",
+          "            var semi = h.value.indexOf(';');",
+          "            var pair = semi === -1 ? h.value : h.value.slice(0, semi);",
+          "            var eq = pair.indexOf('=');",
+          "            if (eq > -1 && pair.slice(0, eq).trim().toLowerCase() === target) {",
+          "                var val = pair.slice(eq + 1).trim().replace(/^\"|\"$/g, '');",
+          "                if (val) { found = val; }",
+          "            }",
+          "        }",
+          "    });",
+          "    return found;",
+          "}",
+          "",
+          "function triggerLogin() {",
+          "    var retries = parseInt(pm.collectionVariables.get('auth_retry_count') || '0', 10);",
+          "    if (retries >= MAX_AUTH_RETRIES) {",
+          "        console.warn('[Auth] Max auto-login retries reached; proceeding without re-login.');",
+          "        return;",
+          "    }",
+          "    pm.collectionVariables.set('auth_retry_count', String(retries + 1));",
+          "    pm.collectionVariables.set('auth_return_request', reqName);",
+          "    console.log('[Auth] Token missing or refresh failed; re-running K1-K5 login flow.');",
+          "    pm.execution.skipRequest();",
+          "    pm.execution.setNextRequest('K1. Start Keycloak login (partner realm via IAM)');",
+          "}",
+          "",
+          "var now = Math.floor(Date.now() / 1000);",
+          "var accessToken = pm.collectionVariables.get('access_token') || pm.environment.get('access_token') || '';",
+          "var idToken = pm.collectionVariables.get('id_token') || pm.environment.get('id_token') || '';",
+          "var sessionId = pm.collectionVariables.get('session_id') || pm.environment.get('session_id') || '';",
+          "var prefix = pm.collectionVariables.get('cookie_prefix') || '';",
+          "var exp = decodeJwtExp(accessToken) || parseInt(pm.collectionVariables.get('access_token_exp') || '0', 10);",
+          "",
+          "if (accessToken && exp && (exp - now) > REFRESH_BUFFER_SECONDS) {",
+          "    return;",
+          "}",
+          "",
+          "var baseUrl = (pm.variables.get('base_url') || '').replace(/\\/+$/, '');",
+          "if (!baseUrl || !accessToken || (!idToken && !sessionId)) {",
+          "    triggerLogin();",
+          "    return;",
+          "}",
+          "",
+          "var cookieParts = [prefix + 'X-Access-Token=' + accessToken];",
+          "if (idToken) { cookieParts.push(prefix + 'X-ID-Token=' + idToken); }",
+          "if (sessionId) { cookieParts.push(prefix + 'X-Session-Id=' + sessionId); }",
+          "",
+          "console.log('[Auth] Access token missing or near expiry; refreshing via POST /v1/auth/refresh.');",
+          "pm.sendRequest({",
+          "    url: baseUrl + '/v1/auth/refresh',",
+          "    method: 'POST',",
+          "    header: {",
+          "        'Content-Type': 'application/json',",
+          "        'Accept': 'application/json',",
+          "        'Cookie': cookieParts.join('; ')",
+          "    },",
+          "    body: {",
+          "        mode: 'raw',",
+          "        raw: JSON.stringify({ access_token: accessToken })",
+          "    }",
+          "}, function (err, res) {",
+          "    if (err || !res || res.code !== 200) {",
+          "        console.warn('[Auth] Refresh failed (status ' + (res ? res.code : 'network error') + ').');",
+          "        triggerLogin();",
+          "        return;",
+          "    }",
+          "    var newAccess = extractCookie(res.headers, prefix + 'X-Access-Token') || (!prefix ? extractCookie(res.headers, 'X-Access-Token') : '');",
+          "    var newId = extractCookie(res.headers, prefix + 'X-ID-Token') || (!prefix ? extractCookie(res.headers, 'X-ID-Token') : '');",
+          "    var newSession = extractCookie(res.headers, prefix + 'X-Session-Id') || (!prefix ? extractCookie(res.headers, 'X-Session-Id') : '');",
+          "    if (newId) { pm.collectionVariables.set('id_token', newId); }",
+          "    if (newSession) { pm.collectionVariables.set('session_id', newSession); }",
+          "    if (newAccess) {",
+          "        var newExp = decodeJwtExp(newAccess);",
+          "        pm.collectionVariables.set('access_token', newAccess);",
+          "        pm.collectionVariables.set('keycloak_access_token', newAccess);",
+          "        if (newExp) { pm.collectionVariables.set('access_token_exp', String(newExp)); }",
+          "        pm.collectionVariables.set('auth_retry_count', '0');",
+          "        console.log('[Auth] Access token refreshed (expires in ' + (newExp ? (newExp - Math.floor(Date.now() / 1000)) : '?') + 's).');",
+          "        return;",
+          "    }",
+          "    var currentExp = decodeJwtExp(accessToken);",
+          "    if (currentExp && (currentExp - Math.floor(Date.now() / 1000)) > 0) {",
+          "        pm.collectionVariables.set('access_token_exp', String(currentExp));",
+          "        console.log('[Auth] IAM confirmed current token is still valid.');",
+          "        return;",
+          "    }",
+          "    console.warn('[Auth] Refresh returned 200 without a new access token.');",
+          "    triggerLogin();",
+          "});"
+        ]
+      }
     }
   ]
 }
