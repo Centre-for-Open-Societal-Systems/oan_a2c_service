@@ -52,7 +52,7 @@ from oan_a2c.a2c_marketplace.lead_workflow import (
 	set_lead_status,
 	visible_lead_ids,
 )
-from oan_a2c.a2c_marketplace.loan_workflow import LOAN_SNAPSHOT_FIELDS
+from oan_a2c.a2c_marketplace.loan_workflow import LOAN_SNAPSHOT_FIELDS, terminal_states
 from oan_a2c.a2c_marketplace.permissions import (
 	assert_can_work_lead,
 	assigned_status_for,
@@ -964,13 +964,16 @@ def update_lead_status(**kwargs):
 		)
 
 	if target_status == DUPLICATE:
-		# Lock the farmer's profile rows in sorted order (same as verify_lead_on_consent)
-		# to serialize concurrent duplicate/verification changes without deadlocking.
+		# Lock farmer profiles sorted, then leads sorted by name (including the candidate)
+		# to serialize concurrent duplicate/assign/verification writes without deadlocking.
 		profiles = _farmer_profiles_for_lead(lead_doc.farmer_profile, lead_doc.consent_id)
 		for profile_name in profiles:
 			frappe.db.get_value("A2C Farmer Profile", profile_name, "name", for_update=True)
 
-		# Lock and re-read the lead row under the farmer locks before re-checking gates.
+		for lid in sorted({lead_id, duplicate_of}):
+			frappe.db.get_value("A2C Lead", lid, "name", for_update=True)
+
+		# Re-read the target lead and candidate lead under the locks before re-checking gates.
 		locked_row = frappe.db.get_value(
 			"A2C Lead",
 			lead_id,
@@ -987,6 +990,15 @@ def update_lead_status(**kwargs):
 				),
 				frappe.ValidationError,
 			)
+		candidate_row = frappe.db.get_value(
+			"A2C Lead", duplicate_of, ["status"], as_dict=True, for_update=True
+		)
+		if not candidate_row or candidate_row.status in terminal_lead_statuses():
+			frappe.throw(
+				_("Lead {0} cannot be marked as a duplicate of {1}.").format(lead_id, duplicate_of),
+				frappe.ValidationError,
+			)
+
 		lead_doc = frappe.get_doc("A2C Lead", lead_id)
 		if not can_mark_duplicate_lead(lead_doc):
 			frappe.throw(
@@ -1004,6 +1016,28 @@ def update_lead_status(**kwargs):
 				_("Lead {0} cannot be marked as a duplicate of {1}.").format(lead_id, duplicate_of),
 				frappe.ValidationError,
 			)
+
+		# Lock the candidate's loan rows in sorted order and verify an active loan still exists.
+		candidate_loans = frappe.get_all(  # bank-scope-exempt: duplicate check must lock any active loan app on candidate lead
+			"A2C Loan Application",
+			filters={"docstatus": ("!=", 2), "lead_id": expected_dup},
+			pluck="name",
+			order_by="name asc",
+		)
+		closed_states = set(terminal_states())
+		has_locked_active_loan = False
+		for loan_name in candidate_loans:
+			loan_row = frappe.db.get_value(
+				"A2C Loan Application", loan_name, ["docstatus", "status"], as_dict=True, for_update=True
+			)
+			if loan_row and loan_row.docstatus != 2 and loan_row.status not in closed_states:
+				has_locked_active_loan = True
+		if not has_locked_active_loan:
+			frappe.throw(
+				_("Lead {0} cannot be marked as a duplicate of {1}.").format(lead_id, duplicate_of),
+				frappe.ValidationError,
+			)
+
 		frappe.db.set_value("A2C Lead", lead_id, "duplicate_of", expected_dup)
 		set_lead_status(lead_id, DUPLICATE, reason or _("duplicate of open lead {0}").format(expected_dup))
 		return success_response(
