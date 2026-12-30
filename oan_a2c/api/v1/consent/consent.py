@@ -1258,9 +1258,22 @@ def submit_consent(**kwargs):
 	if verify_result.get("status"):
 		response_data["lead_status"] = verify_result["status"]
 		response_data["is_terminal"] = verify_result["status"] in terminal_lead_statuses()
-	if verify_result.get("duplicate_of"):
-		response_data["duplicate_of"] = verify_result["duplicate_of"]
-	if verify_result.get("warning"):
+	dup_id = verify_result.get("duplicate_of")
+	if dup_id:
+		if frappe.has_permission("A2C Lead", "read", doc=dup_id):
+			response_data["duplicate_of"] = dup_id
+			if verify_result.get("warning"):
+				response_data["possible_duplicate"] = True
+				response_data["warning"] = verify_result["warning"]
+		else:
+			response_data["duplicate_of"] = None
+			if verify_result.get("warning"):
+				response_data["possible_duplicate"] = True
+				response_data["warning"] = _(
+					"Possible duplicate of another open lead, which already has a loan application."
+				)
+	elif verify_result.get("warning"):
+		response_data["possible_duplicate"] = True
 		response_data["warning"] = verify_result["warning"]
 
 	return success_response(

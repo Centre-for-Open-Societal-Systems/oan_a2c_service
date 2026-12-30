@@ -431,8 +431,17 @@ def get_leads(**kwargs):
 
 	# Fetch linked loan_type and loan_amount from Credit Information for each lead in a single query (resolving N+1 query issue)
 	terminal = set(terminal_lead_statuses())
+	duplicate_read_cache: dict[str, bool] = {}
 	for lead in leads:
 		lead["is_terminal"] = lead.get("status") in terminal
+		dup_id = lead.get("duplicate_of")
+		if dup_id:
+			if dup_id not in duplicate_read_cache:
+				duplicate_read_cache[dup_id] = bool(
+					frappe.has_permission("A2C Lead", "read", doc=dup_id)
+				)
+			if not duplicate_read_cache[dup_id]:
+				lead["duplicate_of"] = None
 
 	if leads:
 		lead_names = [lead["name"] for lead in leads]

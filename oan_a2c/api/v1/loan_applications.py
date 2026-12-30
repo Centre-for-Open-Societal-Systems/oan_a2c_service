@@ -489,15 +489,26 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 	if lead_id:
 		place = profile.as_dict() if profile else consented
 		data["status_label"] = assigned_status_label(lead_doc, place.get("woreda"), place.get("kebele"))
-		data["duplicate_of"] = lead_doc.duplicate_of or None
+		persisted_dup = lead_doc.duplicate_of or None
+		data["duplicate_of"] = (
+			persisted_dup
+			if persisted_dup and frappe.has_permission("A2C Lead", "read", doc=persisted_dup)
+			else None
+		)
 		data["is_terminal"] = lead_doc.status in terminal_lead_statuses()
-		if not data["is_terminal"] and not data["duplicate_of"]:
+		if not data["is_terminal"] and not persisted_dup:
 			other_with_loan = find_possible_duplicate_lead(lead_id, lead_doc.farmer_profile, consent_id)
 			if other_with_loan:
-				data["duplicate_of"] = other_with_loan
-				data["warning"] = _(
-					"Possible duplicate of {0}, which already has a loan application."
-				).format(other_with_loan)
+				data["possible_duplicate"] = True
+				if frappe.has_permission("A2C Lead", "read", doc=other_with_loan):
+					data["duplicate_of"] = other_with_loan
+					data["warning"] = _(
+						"Possible duplicate of {0}, which already has a loan application."
+					).format(other_with_loan)
+				else:
+					data["warning"] = _(
+						"Possible duplicate of another open lead, which already has a loan application."
+					)
 
 	consent_fayda_id = None
 	if consent_id:

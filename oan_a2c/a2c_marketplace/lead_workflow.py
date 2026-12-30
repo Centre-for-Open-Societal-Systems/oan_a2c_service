@@ -227,27 +227,37 @@ def _find_open_leads_for_farmer(lead_id: str, profiles: list[str]) -> list[str]:
 
 
 def _find_open_lead_with_active_loan(other_leads: list[str]) -> str | None:
-	"""Return the first open lead in ``other_leads`` with a non-cancelled, non-terminal loan app."""
+	"""Return the oldest open lead in ``other_leads`` with a non-cancelled, non-terminal loan app."""
 	if not other_leads:
 		return None
 
-	app_filters = {"docstatus": ("!=", 2)}
+	app_filters = {"docstatus": ("!=", 2), "lead_id": ("in", other_leads)}
 	closed_states = terminal_states()
 	if closed_states:
 		app_filters["status"] = ("not in", closed_states)
+	# bank-scope-exempt: duplicate check must detect any active loan application on candidate leads
+	leads_with_loan = set(
+		frappe.get_all("A2C Loan Application", filters=app_filters, pluck="lead_id", distinct=True)
+	)
 	for other in other_leads:
-		# bank-scope-exempt: duplicate check must detect any active loan application on the other lead
-		if frappe.db.exists("A2C Loan Application", {**app_filters, "lead_id": other}):
+		if other in leads_with_loan:
 			return other
 	return None
 
 
 def find_possible_duplicate_lead(
-	lead_id: str, farmer_profile: str | None, consent_id: str | None
+	lead_id: str,
+	farmer_profile: str | None = None,
+	consent_id: str | None = None,
+	*,
+	profiles: list[str] | None = None,
+	other_leads: list[str] | None = None,
 ) -> str | None:
 	"""Return another open lead for the same farmer with an active loan application, if any."""
-	profiles = _farmer_profiles_for_lead(farmer_profile, consent_id)
-	other_leads = _find_open_leads_for_farmer(lead_id, profiles)
+	if other_leads is None:
+		if profiles is None:
+			profiles = _farmer_profiles_for_lead(farmer_profile, consent_id)
+		other_leads = _find_open_leads_for_farmer(lead_id, profiles)
 	return _find_open_lead_with_active_loan(other_leads)
 
 
@@ -297,7 +307,7 @@ def verify_lead_on_consent(lead_id):
 	warning = None
 	duplicate_of = None
 	if other_leads:
-		other_with_loan = _find_open_lead_with_active_loan(other_leads)
+		other_with_loan = find_possible_duplicate_lead(lead_id, other_leads=other_leads)
 
 		if other_with_loan:
 			duplicate_of = other_with_loan
