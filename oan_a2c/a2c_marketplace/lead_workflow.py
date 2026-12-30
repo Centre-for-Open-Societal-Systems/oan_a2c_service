@@ -292,9 +292,7 @@ def find_possible_duplicate_lead(
 	if other_leads is None:
 		if profiles is None:
 			profiles = _farmer_profiles_for_lead(farmer_profile, consent_id)
-		other_leads = _find_open_leads_for_farmer(
-			lead_id, profiles, respect_permissions=respect_permissions
-		)
+		other_leads = _find_open_leads_for_farmer(lead_id, profiles, respect_permissions=respect_permissions)
 	return _find_open_lead_with_active_loan(other_leads)
 
 
