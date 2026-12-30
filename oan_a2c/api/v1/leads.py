@@ -412,8 +412,6 @@ def get_leads(**kwargs):
 			"assignee_name",
 			"farmer_profile",
 			"duplicate_of",
-			"workflow_state",
-			"owner",
 			"creation",
 		],
 		filters=filters,
@@ -458,15 +456,17 @@ def get_leads(**kwargs):
 		lead["is_terminal"] = lead.get("status") in terminal
 		dup_id = lead.get("duplicate_of")
 		if dup_id and dup_id in readable_dups:
-			if lead.get("status") != DUPLICATE and (
-				lead.get("assigned_to")
-				or not can_reject_lead(lead, cache=reject_cache, has_conditions=reject_has_conditions)
-			):
-				lead.pop("duplicate_of", None)
+			if lead.get("status") != DUPLICATE:
+				if lead.get("assigned_to"):
+					lead.pop("duplicate_of", None)
+				else:
+					lead_doc = frappe.get_doc("A2C Lead", lead["name"])
+					if not can_reject_lead(
+						lead_doc, cache=reject_cache, has_conditions=reject_has_conditions
+					):
+						lead.pop("duplicate_of", None)
 		else:
 			lead.pop("duplicate_of", None)
-		lead.pop("workflow_state", None)
-		lead.pop("owner", None)
 
 	if leads:
 		lead_names = [lead["name"] for lead in leads]

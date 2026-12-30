@@ -227,27 +227,28 @@ def can_reject_lead(
 ) -> bool:
 	"""True when the caller can reject ``lead_doc`` under both DocPerm and workflow rules.
 
-	Checks document-level ``reject`` permission (which enforces User Permissions such as
-	``assigned_to``) and ``frappe.model.workflow.get_transitions`` (state, roles, and
-	transition conditions). When ``cache`` is supplied and no Reject transition defines a
-	condition, workflow transition results are cached per ``(workflow_state, status)``.
+	``lead_doc`` must be a real ``Document`` (Frappe 16's ``has_user_permission`` reads
+	``doc.meta``). Checks document-level ``reject`` permission (which enforces User
+	Permissions such as ``assigned_to``) and ``frappe.model.workflow.get_transitions``
+	(state, roles, and transition conditions). When ``cache`` is supplied and no Reject
+	transition defines a condition, workflow transition results are cached per
+	``(workflow_state, status)``.
 	"""
+	from frappe.model.document import Document
 	from frappe.model.workflow import get_transitions
 
-	doc = frappe._dict(lead_doc) if isinstance(lead_doc, dict) else lead_doc
-	if isinstance(lead_doc, dict):
-		doc.setdefault("doctype", "A2C Lead")
-		doc.setdefault("docstatus", 0)
+	if not isinstance(lead_doc, Document):
+		raise TypeError("can_reject_lead requires a Frappe Document")
 
-	if not frappe.has_permission("A2C Lead", "reject", doc=doc):
+	if not frappe.has_permission("A2C Lead", "reject", doc=lead_doc):
 		return False
 
 	use_cache = cache is not None and not has_conditions
-	cache_key = (doc.get("workflow_state"), doc.get("status"))
+	cache_key = (lead_doc.get("workflow_state"), lead_doc.get("status"))
 	if use_cache and cache_key in cache:
 		return cache[cache_key]
 
-	allowed = any(t.get("action") == "Reject" for t in get_transitions(doc))
+	allowed = any(t.get("action") == "Reject" for t in get_transitions(lead_doc))
 	if use_cache:
 		cache[cache_key] = allowed
 	return allowed
