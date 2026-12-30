@@ -44,7 +44,9 @@ from oan_a2c.a2c_marketplace.lead_status import (
 )
 from oan_a2c.a2c_marketplace.lead_workflow import (
 	_reject_transitions_have_condition,
+	can_mark_duplicate_lead,
 	can_reject_lead,
+	find_possible_duplicate_lead,
 	log_lead_status_change,
 	set_lead_status,
 	visible_lead_ids,
@@ -149,8 +151,15 @@ class LeadIDSchema(BaseModel):
 
 class UpdateLeadStatusSchema(BaseModel):
 	lead_id: str = Field(..., min_length=1, max_length=140)
-	status: Literal["Rejected"]
+	status: Literal["Rejected", "Duplicate"]
 	reason: str | None = Field(None, max_length=2000)
+	duplicate_of: str | None = Field(None, min_length=1, max_length=140)
+
+	@model_validator(mode="after")
+	def require_duplicate_of(self):
+		if self.status == "Duplicate" and not (self.duplicate_of and self.duplicate_of.strip()):
+			raise ValueError("duplicate_of is required when marking a lead as Duplicate.")
+		return self
 
 
 class GetAssignableUsersSchema(BaseModel):
@@ -921,16 +930,21 @@ def update_lead_credit_info(**kwargs):
 @api_doc(summary="Update a lead's status", tags=["CRM - Leads & Field Ops"])
 def update_lead_status(**kwargs):
 	"""
-	Rejects an A2C Lead. Rejecting is the only status a person sets: every other status
-	follows the lead's assignment, its consent or its loan application.
+	Updates an A2C Lead to Rejected or Duplicate. Every other status follows the lead's
+	assignment, its consent, or its loan application.
 	Enforces:
 	  - JWT authentication.
 	  - 'reject' on A2C Lead, for a lead the caller can see (an agent: an assigned lead).
-	  - The A2C Lead Workflow: a rejected lead, or one on a loan application, cannot be rejected.
+	  - The A2C Lead Workflow: a terminal lead, or one on a loan application, cannot be changed.
+	  - For Duplicate: lead must be unassigned, caller must have the Mark as Duplicate
+	    workflow transition, and duplicate_of must match the open active-loan lead
+	    returned by find_possible_duplicate_lead.
 	  - Inserts the reason as part of the status timeline event.
 	"""
 	lead_id = kwargs.get("lead_id")
+	target_status = kwargs.get("status")
 	reason = kwargs.get("reason")
+	duplicate_of = (kwargs.get("duplicate_of") or "").strip() or None
 
 	if reason:
 		reason = sanitize_html(reason)
@@ -938,13 +952,38 @@ def update_lead_status(**kwargs):
 	# Enforce permissions before the existence check to prevent pre-auth resource enumeration
 	frappe.has_permission("A2C Lead", "reject", doc=lead_id, throw=True)
 
-	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
-	if not lead_status:
+	if not frappe.db.exists("A2C Lead", lead_id):
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
-	if lead_status in terminal_lead_statuses():
+
+	lead_doc = frappe.get_doc("A2C Lead", lead_id)
+	if lead_doc.status in terminal_lead_statuses():
 		frappe.throw(
-			_("Lead status cannot be changed because the lead is already {0}.").format(_(lead_status)),
+			_("Lead status cannot be changed because the lead is already {0}.").format(_(lead_doc.status)),
 			frappe.ValidationError,
+		)
+
+	if target_status == DUPLICATE:
+		if not can_mark_duplicate_lead(lead_doc):
+			frappe.throw(
+				_("You are not allowed to mark lead {0} as Duplicate.").format(lead_id),
+				frappe.PermissionError,
+			)
+		expected_dup = find_possible_duplicate_lead(
+			lead_id,
+			lead_doc.farmer_profile,
+			lead_doc.consent_id,
+			respect_permissions=True,
+		)
+		if not expected_dup or expected_dup != duplicate_of:
+			frappe.throw(
+				_("Lead {0} cannot be marked as a duplicate of {1}.").format(lead_id, duplicate_of),
+				frappe.ValidationError,
+			)
+		frappe.db.set_value("A2C Lead", lead_id, "duplicate_of", expected_dup)
+		set_lead_status(lead_id, DUPLICATE, reason or _("duplicate of open lead {0}").format(expected_dup))
+		return success_response(
+			data={"lead_id": lead_id, "new_status": DUPLICATE, "duplicate_of": expected_dup},
+			message="Lead status updated successfully.",
 		)
 
 	# The permission above decides who; the workflow decides from which states, so a lead

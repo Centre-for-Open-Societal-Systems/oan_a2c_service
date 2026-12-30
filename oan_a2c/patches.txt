@@ -53,3 +53,4 @@ oan_a2c.patches.lead_workflow_release_to_verified
 oan_a2c.patches.unique_loan_application_bank_external_id
 oan_a2c.patches.allow_backward_loan_stage_moves
 oan_a2c.patches.lead_workflow_duplicate_state
+oan_a2c.patches.lead_workflow_mark_duplicate_from_verified

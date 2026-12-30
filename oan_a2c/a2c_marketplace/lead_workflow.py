@@ -67,6 +67,7 @@ _FUNNEL_MOVES = (
 	((ACTIVE, *VERIFIED_STATUSES), "Reject", REJECTED, HELPDESK_ROLES),
 	((ACTIVE,), "Verify", VERIFIED, (SYSTEM_ROLE,)),
 	((ACTIVE,), "Mark as Duplicate", DUPLICATE, (SYSTEM_ROLE,)),
+	(VERIFIED_STATUSES, "Mark as Duplicate", DUPLICATE, HELPDESK_ROLES),
 )
 
 
@@ -252,6 +253,28 @@ def can_reject_lead(
 	if use_cache:
 		cache[cache_key] = allowed
 	return allowed
+
+
+def can_mark_duplicate_lead(lead_doc) -> bool:
+	"""True when the caller can mark an unassigned ``lead_doc`` as Duplicate.
+
+	Enforces the same gate as the possible-duplicate warning: unassigned, document-level
+	``reject`` permission (User Permissions such as ``assigned_to``), and the workflow's
+	``Mark as Duplicate`` transition (state, roles, and transition conditions).
+	"""
+	from frappe.model.document import Document
+	from frappe.model.workflow import get_transitions
+
+	if not isinstance(lead_doc, Document):
+		raise TypeError("can_mark_duplicate_lead requires a Frappe Document")
+
+	if lead_doc.get("assigned_to"):
+		return False
+
+	if not frappe.has_permission("A2C Lead", "reject", doc=lead_doc):
+		return False
+
+	return any(t.get("action") == "Mark as Duplicate" for t in get_transitions(lead_doc))
 
 
 def visible_lead_ids(lead_ids: list[str]) -> set[str]:
