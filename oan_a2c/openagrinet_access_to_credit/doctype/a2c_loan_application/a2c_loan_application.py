@@ -106,10 +106,7 @@ class A2CLoanApplication(Document):
 
 		# Status ordering, terminal-state locking, and per-role gating are enforced by the
 		# A2C Loan Application Workflow (see development/workflow_design_lead_loan.md) and by
-		# submit (docstatus). The previous imperative status-lock here was buggy (it locked the
-		# non-existent status "Processed", leaving "Approved" unlocked) and is now removed.
-		# The order of the bank's own stages inside that workflow is kept here.
-		self._validate_stage_order()
+		# submit (docstatus).
 
 		if not self.is_new():
 			db_step = self.get_db_value("current_step") or 1
@@ -148,41 +145,6 @@ class A2CLoanApplication(Document):
 		self._sync_bank_from_product()
 		self._sync_loan_type_from_product()
 		self._sync_term_snapshot_from_product()
-
-	def _validate_stage_order(self):
-		"""A2C-605: the pipeline stage only moves forward, or to a Rejected stage.
-
-		Forward means a higher `sequence` in the bank's stages as they are ordered now.
-		Applications at a terminal state are submitted, and the stage fields are not
-		allow_on_submit, so Frappe already refuses any change to those.
-		"""
-		if self.is_new() or not self.has_value_changed("stage_id"):
-			return
-		before = self.get_doc_before_save()
-		if not before or not before.stage_id:
-			return  # entering the pipeline
-
-		from oan_a2c.a2c_marketplace.loan_workflow import rejected_states, terminal_states
-		from oan_a2c.a2c_marketplace.stages import get_stage_map
-
-		if self.stage_id:
-			stage_map = get_stage_map(self.bank)
-			old, new = stage_map.get(before.stage_id), stage_map.get(self.stage_id)
-			if not old or not new or new["archetype_state"] in rejected_states():
-				return
-			if (new["sequence"] or 0) > (old["sequence"] or 0):
-				return
-		elif self.stage_label in terminal_states():
-			# A bare terminal state ('Disbursed', 'Rejected') sent instead of a stage: final,
-			# so ahead of any stage.
-			return
-
-		frappe.throw(
-			_("Status cannot be moved back from '{0}' to '{1}'.").format(
-				before.stage_label or before.stage_id, self.stage_label or self.stage_id
-			),
-			frappe.ValidationError,
-		)
 
 	def _sync_bank_from_product(self):
 		"""Keep the denormalized `bank` snapshot authoritative to the loan product.

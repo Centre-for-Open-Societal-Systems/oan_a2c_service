@@ -121,10 +121,12 @@ def install_loan_workflow() -> None:
 		for role in SUBMIT_ROLES
 	]
 	pipeline = DEFAULT_STATES[1:]
-	for i, (state, docstatus, _style) in enumerate(pipeline):
+	for state, docstatus, _style in pipeline:
 		if docstatus != "0":
 			continue
-		for next_state, _next_docstatus, _next_style in pipeline[i + 1 :]:
+		for next_state, _next_docstatus, _next_style in pipeline:
+			if next_state == state:
+				continue
 			transitions.extend(
 				{"state": state, "action": move_action(next_state), "next_state": next_state, "allowed": role}
 				for role in BANK_ROLES
