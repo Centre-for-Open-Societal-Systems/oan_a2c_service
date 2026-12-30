@@ -29,7 +29,6 @@ from oan_a2c.a2c_marketplace.lead_status import (
 	loan_statuses,
 	terminal_lead_statuses,
 )
-from oan_a2c.a2c_marketplace.lead_workflow import release_lead_to_verified
 from oan_a2c.a2c_marketplace.loan_workflow import (
 	DEFAULT_STATES,
 	LOAN_SNAPSHOT_FIELDS,
@@ -218,8 +217,9 @@ def receive_loan_status(**kwargs):
 	`status` is one of STATUS_CODES, exactly. A bank's own stage inside that state is named
 	in `stage_id`, and nowhere else.
 
-	Only a verified lead can be named, and the bank cannot move a lead to another farmer. It
-	can move its application to another farmer, off the first farmer's lead.
+	Only a verified lead can be named. A farmer_id that differs from the farmer A2C has for
+	an existing loan, or a lead_id that differs from the lead A2C has for an existing loan,
+	is refused as Invalid (the loan is never moved).
 
 	Unless the reported lead already carries the `farmer_id`, the farmer registry says whose
 	Fayda ID it is, and the profiles holding that Fayda ID take the `farmer_id`. A farmer we
@@ -229,8 +229,8 @@ def receive_loan_status(**kwargs):
 	Each update is matched on (bank, loan_application_id). Farmer and lead selection is
 	decided by `_resolve_farmer_and_lead`:
 	  - new: the application is recorded and moved to the reported status;
-	  - known, something changed: the details, farmer/lead (if changed) and status are
-	    updated, and an audit event records the change;
+	  - known, something changed: the details and status are updated, and an audit event
+	    records the change;
 	  - known, nothing changed: left alone.
 	The lead follows the application to "Loan <state>" (a2c_marketplace.lead_workflow.sync_lead_with_loan).
 
@@ -354,22 +354,16 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 		linked = bool(name)
 
 	existing_doc = frappe.get_doc("A2C Loan Application", name) if name else None
-	resolved_lead, farmer_changed, lead_corrected = _resolve_farmer_and_lead(
-		farmer_id, reported_lead, existing_doc, profiles, meta
-	)
-	meta["farmer_changed"] = farmer_changed
-	meta["lead_corrected"] = lead_corrected
+	resolved_lead = _resolve_farmer_and_lead(farmer_id, reported_lead, existing_doc, profiles, meta)
 
-	old_farmer_id = None
 	old_lead_id = existing_doc.lead_id if existing_doc else None
 	if existing_doc:
 		doc = existing_doc
 		meta["loan_application"] = doc.name
 		before = doc.as_dict()
-		old_farmer_id = doc.farmer_id
 		if not doc.external_id:
 			doc.external_id = external_id
-		if farmer_changed or (resolved_lead or None) != (doc.lead_id or None):
+		if (resolved_lead or None) != (doc.lead_id or None):
 			doc.update(_farmer_fields(farmer_id, resolved_lead, profiles, name))
 		probe = frappe._dict(doc.as_dict())
 		_set_details(probe, update, state)
@@ -454,12 +448,6 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 		frappe.set_user(actor)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
 		frappe.local.form_dict = form_dict
 
-	if old_lead_id and old_lead_id != (doc.lead_id or None):
-		release_lead_to_verified(
-			old_lead_id,
-			reason=_("loan application {0} moved to another lead").format(doc.name),
-		)
-
 	# The audit trail: what was received, or what changed.
 	if changes is None:
 		title = _("Application Received")
@@ -473,12 +461,6 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 		title = _("Details Updated")
 		description = _("Updated {0}").format(", ".join(changes))
 	description += "\n" + _("External ID: {0}").format(external_id)
-	if farmer_changed:
-		# The bank reads this text, so the farmer it was moved from goes in a field it cannot.
-		meta["previous_farmer_id"] = old_farmer_id
-		description += "\n" + _("Moved from another farmer to farmer {0}").format(farmer_id)
-	elif lead_corrected:
-		description += "\n" + _("Moved off a lead that does not belong to farmer {0}").format(farmer_id)
 	if bank_overwritten_from:
 		description += "\n" + _("Bank overwritten from {0} to {1} by loan product").format(
 			bank_overwritten_from, doc.bank
@@ -487,15 +469,13 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 	if actor_label:
 		description += f"\nUpdated by: {actor_label}"
 
-	res = _result(doc, outcome, lead_corrected)
+	res = _result(doc, outcome)
 	meta["application_id_mismatch"] = bool(res.get("application_id_mismatch"))
 	res["warnings"] = meta["warnings"] = _warnings(
 		update,
 		doc,
 		res,
 		old_lead_id=old_lead_id,
-		farmer_changed=farmer_changed,
-		lead_corrected=lead_corrected,
 		linked=linked,
 	)
 
@@ -517,15 +497,12 @@ def _warnings(
 	doc,
 	res: dict,
 	old_lead_id: str | None = None,
-	farmer_changed: bool = False,
-	lead_corrected: bool = False,
 	linked: bool = False,
 ) -> list[dict]:
 	"""Where what was stored differs from what the bank sent, in words for the bank.
 
 	`old_lead_id` is the lead the application was on before this update. The bank is told what
-	happened to its loan only: never the farmer or lead it was on before, which may be another
-	farmer's, nor the other applications on a lead.
+	happened to its loan only: never another farmer's or bank's data.
 	"""
 	found = []
 
@@ -546,20 +523,6 @@ def _warnings(
 				loan, doc.name, lead
 			),
 		)
-	if farmer_changed:
-		warn(
-			"loan_refiled",
-			_(
-				"Loan {0} was filed under another farmer in A2C and has been moved to the farmer you reported."
-			).format(loan),
-		)
-	elif lead_corrected:
-		warn(
-			"lead_corrected",
-			_(
-				"Loan {0} was on a lead that does not belong to the farmer you reported; it was moved to {1}."
-			).format(loan, _("lead {0}").format(lead) if lead else _("no lead")),
-		)
 	if not lead:
 		warn(
 			"no_lead",
@@ -570,8 +533,6 @@ def _warnings(
 			"lead_assigned_by_a2c",
 			_("No lead_id was sent; the loan was put on lead {0}.").format(lead),
 		)
-	elif lead_changed and old_lead_id and not (farmer_changed or lead_corrected):
-		warn("lead_moved", _("Loan {0} was moved to lead {1} as reported.").format(loan, lead))
 	if res.get("application_id_mismatch"):
 		warn(
 			"lead_has_other_loan",
@@ -641,15 +602,12 @@ def _write_webhook_audit(
 				"external_id": raw_id.strip(),
 				"loan_application_id_raw": raw_id,
 				"farmer_id": _as_str(update.get("farmer_id")) or None,
-				"previous_farmer_id": meta.get("previous_farmer_id"),
 				"reported_lead_id": _as_str(update.get("lead_id")) or None,
 				"reported_status": _as_str(update.get("status")) or None,
 				"error_message": error_message,
 				"warnings": frappe.as_json(meta["warnings"]) if meta.get("warnings") else None,
 				"lead_id_mismatch": int(bool(meta.get("lead_id_mismatch"))),
 				"application_id_mismatch": int(bool(meta.get("application_id_mismatch"))),
-				"refiled": int(bool(meta.get("farmer_changed"))),
-				"lead_corrected": int(bool(meta.get("lead_corrected"))),
 				"bank_overwritten": int(bool(meta.get("bank_overwritten"))),
 				"request_payload": frappe.as_json(update),
 			}
@@ -705,45 +663,59 @@ def _resolve_farmer_and_lead(
 	existing_doc,
 	profiles: list[str],
 	meta: dict,
-) -> tuple[str | None, bool, bool]:
-	"""Single rule for resolving the lead on webhook updates, as (lead, farmer_changed, lead_corrected).
+) -> str | None:
+	"""Single rule for resolving farmer and lead on webhook updates.
 	`reported_lead` is already known to be verified.
 
-	Which farmer a lead is for is ours to say: the bank's `lead_id` belonging to another farmer
-	than `farmer_id` is refused.
+	Every farmer or lead mismatch is refused as Invalid (never moving the loan):
+	  - `reported_lead` belongs to another farmer than `farmer_id`;
+	  - `existing_doc` belongs to another farmer than `farmer_id` (old refile case);
+	  - `existing_doc` is already linked to a different lead than `reported_lead` (old lead_moved case);
+	  - `existing_doc` is linked to a lead that belongs to another farmer than `farmer_id`
+	    (old lead_corrected case).
 
-	Which farmer an application is for is the bank's: it is always the bank's `farmer_id` (an
-	application filed under another farmer moves to it, leaving that farmer's lead as it was),
-	and the lead is, first match wins:
-	  a. the bank's `lead_id` (even if the application sits on another lead of this farmer);
-	  b. else the application's current lead, if it belongs to this farmer;
+	When there is no mismatch, the lead is, first match wins:
+	  a. `reported_lead` (when the loan has no lead yet, or is new);
+	  b. else `existing_doc.lead_id`, if it belongs to this farmer;
 	  c. else a free verified lead of this farmer (no active loan application);
 	  d. else None (no lead).
 
-	`application_id_mismatch` (computed in `_result`) is True only when the chosen lead
-	already holds another active loan application (other than this one).
+	Error messages never include another farmer's or bank's data.
 	"""
 	if reported_lead and _lead_farmer_id(reported_lead) != farmer_id:
 		meta["lead_id_mismatch"] = True
 		frappe.throw(_("Lead {0} belongs to another farmer").format(reported_lead), frappe.ValidationError)
 
+	old_farmer_id = existing_doc.farmer_id if existing_doc else None
+	if old_farmer_id and old_farmer_id != farmer_id:
+		frappe.throw(
+			_("Loan application {0} belongs to another farmer").format(existing_doc.external_id),
+			frappe.ValidationError,
+		)
+
 	existing_lead = existing_doc.lead_id if existing_doc else None
 	existing_lead_farmer = _lead_farmer_id(existing_lead) if existing_lead else None
-	# Two different things: the application's farmer changes, or only its lead was another farmer's.
-	old_farmer_id = existing_doc.farmer_id if existing_doc else None
-	farmer_changed = bool(old_farmer_id and old_farmer_id != farmer_id)
-	lead_corrected = bool(
-		not farmer_changed and existing_lead and existing_lead_farmer not in (None, "", farmer_id)
-	)
+	if existing_lead:
+		if reported_lead and reported_lead != existing_lead:
+			meta["lead_id_mismatch"] = True
+			frappe.throw(
+				_("Loan application {0} is already linked to another lead").format(existing_doc.external_id),
+				frappe.ValidationError,
+			)
+		if existing_lead_farmer not in (None, "", farmer_id):
+			meta["lead_id_mismatch"] = True
+			frappe.throw(
+				_("Loan application {0} is linked to a lead that belongs to another farmer").format(
+					existing_doc.external_id
+				),
+				frappe.ValidationError,
+			)
 
 	if reported_lead:
-		target_lead = reported_lead
-	elif existing_lead and existing_lead_farmer == farmer_id:
-		target_lead = existing_lead
-	else:
-		target_lead = _pick_default_lead(profiles)
-
-	return target_lead, farmer_changed, lead_corrected
+		return reported_lead
+	if existing_lead and existing_lead_farmer == farmer_id:
+		return existing_lead
+	return _pick_default_lead(profiles)
 
 
 def _verified_lead_statuses() -> tuple[str, ...]:
@@ -927,12 +899,11 @@ def _loan_snapshot(doc, before: dict | None) -> dict:
 	return {**values, "previous": previous}
 
 
-def _result(doc, outcome: str, lead_corrected: bool = False) -> dict:
+def _result(doc, outcome: str) -> dict:
 	result = {
 		"outcome": outcome,
 		# Kept for callers that read it: such a lead is now refused.
 		"lead_id_mismatch": False,
-		"lead_corrected": lead_corrected,
 		"external_id": doc.external_id,
 		"loan_application": doc.name,
 		"lead_id": doc.lead_id,
