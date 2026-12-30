@@ -362,11 +362,13 @@ def _parse_iso_duration(duration: str | None) -> timedelta | None:
 
 
 def _options_fingerprint(kwargs: dict) -> dict:
+	field_ids = kwargs.get("allowed_data_field_ids")
 	return {
 		"consent_type": kwargs.get("consent_type"),
 		"consent_reason_id": kwargs.get("consent_reason_id"),
 		"validity_months": kwargs.get("validity_months"),
-		"allowed_data_field_ids": kwargs.get("allowed_data_field_ids"),
+		# A set, as in _same_selection: order and repeats do not change what is asked for.
+		"allowed_data_field_ids": None if field_ids is None else sorted(set(field_ids)),
 	}
 
 
@@ -531,6 +533,49 @@ def _cancelled_for_wrong_codes(cm_state) -> bool:
 	)
 
 
+def _open_cm_request(client, open_request):
+	"""The Consent Manager's copy of an open consent request, or None if it has none."""
+	try:
+		return client.get_consent_request(open_request.otp_transaction_id)
+	except frappe.DoesNotExistError:
+		frappe.clear_last_message()
+		return None
+
+
+def _same_selection(client, cm_request, options) -> bool:
+	"""True when `options` ask for what `cm_request` already asks for, in any order."""
+	purpose, selected_scopes, validity_months = options
+	purpose = purpose or client.settings.purpose_code or "loan_origination"
+
+	def fields(grants):
+		return {(g["data_controller"], scope) for g in grants for scope in g["data_scopes"]}
+
+	valid_from, valid_until = cm_request.get("valid_from"), cm_request.get("valid_until")
+	days = None
+	if valid_from and valid_until:
+		period = datetime.fromisoformat(valid_until) - datetime.fromisoformat(valid_from)
+		days = round(period.total_seconds() / 86400)
+
+	return (
+		(cm_request.get("purpose") or {}).get("code") == purpose
+		and fields(cm_request.get("grants") or []) == fields(client.otp_grants(purpose, selected_scopes))
+		and days == (validity_months * 30 if validity_months is not None else None)
+	)
+
+
+def _cancel_replaced_request(client, replaced):
+	"""Cancel at the Consent Manager so the old code stops working, or refuse to go on."""
+	try:
+		client.cancel_consent_request(replaced.otp_transaction_id)
+	except Exception as exc:
+		frappe.clear_messages()
+		frappe.logger().warning(f"Could not cancel consent request {replaced.name} at OpenG2P: {exc}")
+		raise CMRequestError(
+			_("The previous code could not be cancelled, so no new code was sent. Please try again."),
+			error_code="cancel_failed",
+		) from exc
+
+
 def _resend_open_request(client, open_request, lead_id):
 	"""Send a new code on a lead's open consent request, so that the Consent Manager's
 	count of wrong codes carries over when the page is closed and reopened.
@@ -607,8 +652,9 @@ def _cache_otp_response(idempotency_key, kwargs, response, consent_request):
 def request_otp(**kwargs):
 	"""Open a pending consent request; the Consent Manager sends the farmer an OTP.
 
-	A lead that already has one open for this farmer gets a new code on it instead, keeping
-	its original purpose, data fields and validity.
+	A lead that already has one open for this farmer gets a new code on it instead, if the
+	purpose, data fields and validity asked for are the same. If any differ, the old request is
+	cancelled and a new one is opened.
 	"""
 	fayda_id = kwargs.get("fayda_id")
 	lead_id = kwargs.get("lead_id")
@@ -706,7 +752,21 @@ def request_otp(**kwargs):
 		open_request = (
 			_open_consent_request(lead_id, fayda_id, linked_fayda, linked_farmer) if lead_id else None
 		)
-		if open_request and (resent := _resend_open_request(client, open_request, lead_id)):
+		options = None
+		cm_open = None
+		resent = None
+		if open_request:
+			frappe.has_permission("A2C Consent Request", "write", doc=open_request.name, throw=True)
+			options = _resolve_consent_options(client, kwargs)
+			cm_open = _open_cm_request(client, open_request)
+			if cm_open and _cancelled_for_wrong_codes(cm_open):
+				failed = _fail_consent_for_otp(
+					open_request.name, lead_id, "otp_failure_limit_reached", cm_open
+				)
+				resent = failed, False
+			elif cm_open and cm_open["status"] == "pending" and _same_selection(client, cm_open, options):
+				resent = _resend_open_request(client, open_request, lead_id)
+		if resent:
 			response, cacheable = resent
 			if cacheable:
 				_cache_otp_response(idempotency_key, kwargs, response, open_request.name)
@@ -727,7 +787,7 @@ def request_otp(**kwargs):
 		else:
 			farmer = client.lookup_beneficiary(fayda_id)
 
-		purpose, selected_scopes, validity_months = _resolve_consent_options(client, kwargs)
+		purpose, selected_scopes, validity_months = options or _resolve_consent_options(client, kwargs)
 		otp_kwargs = {}
 		if purpose is not None:
 			otp_kwargs["purpose"] = purpose
@@ -735,6 +795,11 @@ def request_otp(**kwargs):
 			otp_kwargs["selected_scopes"] = selected_scopes
 		if validity_months is not None:
 			otp_kwargs["validity_months"] = validity_months
+
+		if open_request and cm_open and cm_open["status"] == "pending":
+			# Fail on a selection with nothing to ask for while the old code still works.
+			client.otp_grants(purpose or client.settings.purpose_code or "loan_origination", selected_scopes)
+			_cancel_replaced_request(client, open_request)
 
 		# Open the pending consent request.
 		#
@@ -788,6 +853,10 @@ def request_otp(**kwargs):
 			for scope in grant.get("data_scopes") or []:
 				doc.append("requested_data_fields", {"field_value": scope, "field_name": scope})
 		doc.save(ignore_permissions=False)
+
+		# Only after the new request exists, so a failed one leaves the old one usable.
+		if open_request:
+			frappe.db.set_value("A2C Consent Request", open_request.name, "status", "Failed")
 
 		res_payload = success_response(
 			data={
