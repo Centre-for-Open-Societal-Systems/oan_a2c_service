@@ -43,6 +43,7 @@ from oan_a2c.a2c_marketplace.lead_status import (
 	terminal_lead_statuses,
 )
 from oan_a2c.a2c_marketplace.lead_workflow import (
+	_farmer_profiles_for_lead,
 	_reject_transitions_have_condition,
 	can_mark_duplicate_lead,
 	can_reject_lead,
@@ -963,6 +964,30 @@ def update_lead_status(**kwargs):
 		)
 
 	if target_status == DUPLICATE:
+		# Lock the farmer's profile rows in sorted order (same as verify_lead_on_consent)
+		# to serialize concurrent duplicate/verification changes without deadlocking.
+		profiles = _farmer_profiles_for_lead(lead_doc.farmer_profile, lead_doc.consent_id)
+		for profile_name in profiles:
+			frappe.db.get_value("A2C Farmer Profile", profile_name, "name", for_update=True)
+
+		# Lock and re-read the lead row under the farmer locks before re-checking gates.
+		locked_row = frappe.db.get_value(
+			"A2C Lead",
+			lead_id,
+			["status", "assigned_to", "farmer_profile", "consent_id"],
+			as_dict=True,
+			for_update=True,
+		)
+		if not locked_row:
+			frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
+		if locked_row.status in terminal_lead_statuses():
+			frappe.throw(
+				_("Lead status cannot be changed because the lead is already {0}.").format(
+					_(locked_row.status)
+				),
+				frappe.ValidationError,
+			)
+		lead_doc = frappe.get_doc("A2C Lead", lead_id)
 		if not can_mark_duplicate_lead(lead_doc):
 			frappe.throw(
 				_("You are not allowed to mark lead {0} as Duplicate.").format(lead_id),
