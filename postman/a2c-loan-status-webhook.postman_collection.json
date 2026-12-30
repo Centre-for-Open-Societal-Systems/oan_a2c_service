@@ -858,6 +858,146 @@
           ]
         },
         {
+          "name": "No lead_id repeat 1. No lead_id again (accepted)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('farmer_id')) { pm.collectionVariables.set('farmer_id', pm.environment.get('fayda_id')); }",
+                  "if (!pm.variables.get('loan_application_id')) { pm.collectionVariables.set('loan_application_id', 'BANK-' + Date.now()); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/webhooks/loan-applications",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"loan_application_id\": \"{{loan_application_id}}-NOLEADID\",\n  \"farmer_id\": \"{{other_farmer_id}}\",\n  \"status\": \"LOAN_APPLICATION_APPROVED\",\n  \"loan_details\": {\n    \"amount\": 50000,\n    \"tenure\": 12,\n    \"interest\": 9.5,\n    \"purpose\": \"Seed and fertilizer\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Accepted: the first call sent no lead_id (lead_assigned_by_a2c=1), and this repeat call also sends no lead_id. A2C keeps the attached lead."
+          },
+          "response": [
+            {
+              "name": "No lead_id repeat 1. No lead_id again (accepted)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/v1/webhooks/loan-applications",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"loan_application_id\": \"{{loan_application_id}}-NOLEADID\",\n  \"farmer_id\": \"{{other_farmer_id}}\",\n  \"status\": \"LOAN_APPLICATION_APPROVED\",\n  \"loan_details\": {\n    \"amount\": 50000,\n    \"tenure\": 12,\n    \"interest\": 9.5,\n    \"purpose\": \"Seed and fertilizer\"\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Loan status recorded.\",\n  \"data\": {\n    \"outcome\": \"updated\",\n    \"lead_id_mismatch\": false,\n    \"external_id\": \"BANK-1001-NOLEADID\",\n    \"loan_application\": \"LA-0001\",\n    \"lead_id\": \"LD-0003\",\n    \"application_status\": \"Approved\",\n    \"lead_status\": \"Loan Approved\",\n    \"lead_status_updated\": true,\n    \"application_id_mismatch\": false,\n    \"warnings\": []\n  },\n  \"meta\": {}\n}"
+            }
+          ]
+        },
+        {
+          "name": "No lead_id repeat 2. Sending lead_id (refused)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('farmer_id')) { pm.collectionVariables.set('farmer_id', pm.environment.get('fayda_id')); }",
+                  "if (!pm.variables.get('loan_application_id')) { pm.collectionVariables.set('loan_application_id', 'BANK-' + Date.now()); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/webhooks/loan-applications",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"loan_application_id\": \"{{loan_application_id}}-NOLEADID\",\n  \"farmer_id\": \"{{other_farmer_id}}\",\n  \"lead_id\": \"LD-0003\",\n  \"status\": \"LOAN_APPLICATION_APPROVED\",\n  \"loan_details\": {\n    \"amount\": 50000,\n    \"tenure\": 12,\n    \"interest\": 9.5,\n    \"purpose\": \"Seed and fertilizer\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Refused as Invalid: the first call sent no lead_id (lead_assigned_by_a2c=1), so sending any lead_id (even the lead A2C attached) is a mismatch."
+          },
+          "response": [
+            {
+              "name": "No lead_id repeat 2. Sending lead_id (refused)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/v1/webhooks/loan-applications",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"loan_application_id\": \"{{loan_application_id}}-NOLEADID\",\n  \"farmer_id\": \"{{other_farmer_id}}\",\n  \"lead_id\": \"LD-0003\",\n  \"status\": \"LOAN_APPLICATION_APPROVED\",\n  \"loan_details\": {\n    \"amount\": 50000,\n    \"tenure\": 12,\n    \"interest\": 9.5,\n    \"purpose\": \"Seed and fertilizer\"\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Loan application BANK-1001-NOLEADID does not match the farmer and lead on record\",\n  \"code\": \"VALIDATION_ERROR\"\n}"
+            }
+          ]
+        },
+        {
           "name": "No free verified lead (warning)",
           "event": [
             {

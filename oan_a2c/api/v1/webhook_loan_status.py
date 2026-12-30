@@ -658,6 +658,15 @@ def _resolve_stage(bank: str, state: str, stage_id: str | None, application=None
 	return resolve_bank_stage(bank, state)
 
 
+def _lock_farmer_profiles(profiles: list[str]) -> None:
+	"""Lock A2C Farmer Profile rows in sorted name order (same order as lead_workflow.py in #344).
+
+	Always acquire farmer profile locks before any A2C Lead lock to prevent deadlocks.
+	"""
+	for profile_name in sorted(set(profiles)):
+		frappe.db.get_value("A2C Farmer Profile", profile_name, "name", for_update=True)
+
+
 def _resolve_farmer_and_lead(
 	farmer_id: str,
 	reported_lead: str | None,
@@ -667,6 +676,11 @@ def _resolve_farmer_and_lead(
 ) -> str | None:
 	"""Single rule for resolving and validating the (external_id, lead_id, farmer_id) combination.
 	`reported_lead` is already known to be verified.
+
+	Lock order (matches lead_workflow.py in #344):
+	  1. lock the farmer's A2C Farmer Profile rows sorted by name (serializes per farmer,
+	     including the no-lead default-lead pick);
+	  2. lock the A2C Lead row (explicit or chosen default) before the active-loan check.
 
 	The first accepted call fixes the combination. Every later call whose combination
 	differs in any part is refused as Invalid without moving the loan:
@@ -684,6 +698,9 @@ def _resolve_farmer_and_lead(
 
 	Error messages never include another farmer's or bank's data.
 	"""
+	# 1. Always lock farmer profile rows sorted by name before any lead lock or query.
+	_lock_farmer_profiles(profiles)
+
 	if existing_doc:
 		stored_lead_from_bank = (
 			None if existing_doc.get("lead_assigned_by_a2c") else (existing_doc.lead_id or None)
@@ -706,7 +723,7 @@ def _resolve_farmer_and_lead(
 		frappe.throw(_("Lead {0} belongs to another farmer").format(target_lead), frappe.ValidationError)
 
 	if target_lead:
-		# Lock the lead row before the active-loan check and insert so two concurrent
+		# 2. Lock the lead row before the active-loan check and insert so two concurrent
 		# first-time calls with different external IDs serialize on the same lead.
 		frappe.db.get_value("A2C Lead", target_lead, "name", for_update=True)
 		active_filters = {
@@ -727,7 +744,7 @@ def _resolve_farmer_and_lead(
 			)
 		return target_lead
 
-	# A2C fills in a free verified lead when the bank sent none.
+	# A2C fills in a free verified lead when the bank sent none (under the farmer profile locks).
 	return _pick_default_lead(profiles)
 
 
@@ -741,7 +758,11 @@ def _is_verified_lead(lead_id: str) -> bool:
 
 
 def _pick_default_lead(profiles: list[str]) -> str | None:
-	"""Pick the farmer's newest verified, non-terminal lead without an active application, or None."""
+	"""Pick the farmer's newest verified, non-terminal lead without an active application, or None.
+
+	Called while holding sorted FOR UPDATE locks on `profiles`. Locks each candidate lead
+	and rechecks active loans before returning it so no two calls attach the same lead.
+	"""
 	open_statuses = [s for s in _verified_lead_statuses() if s not in terminal_lead_statuses()]
 	candidates = frappe.get_all(
 		"A2C Lead",
@@ -749,16 +770,18 @@ def _pick_default_lead(profiles: list[str]) -> str | None:
 		order_by="creation desc, name desc",
 		pluck="name",
 	)
-	if candidates:
-		app_filters = {"lead_id": ("in", candidates), "docstatus": ("!=", 2)}
-		closed_states = terminal_states()
-		if closed_states:
-			app_filters["status"] = ("not in", closed_states)
-		# bank-scope-exempt: checks whether a candidate lead already has any active application
-		busy = set(frappe.get_all("A2C Loan Application", filters=app_filters, pluck="lead_id"))
-		for candidate in candidates:
-			if candidate not in busy:
-				return candidate
+	if not candidates:
+		return None
+
+	closed_states = terminal_states()
+	app_filters: dict = {"docstatus": ("!=", 2)}
+	if closed_states:
+		app_filters["status"] = ("not in", closed_states)
+	for candidate in candidates:
+		frappe.db.get_value("A2C Lead", candidate, "name", for_update=True)
+		# bank-scope-exempt: recheck under the lead lock that no active loan exists
+		if not frappe.db.exists("A2C Loan Application", {**app_filters, "lead_id": candidate}):
+			return candidate
 
 	return None
 
@@ -794,12 +817,14 @@ def _farmer_profiles(farmer_id: str, reported_lead: str | None) -> list[str]:
 		return known
 
 	# Profiles known by the Fayda ID, and those that consented on the Farmer ID.
-	matches = dict.fromkeys(
-		find_profiles_by_fayda_id(record["fayda_id"]) + find_profiles_by_fayda_id(farmer_id)
+	# Lock and update in sorted profile-name order to prevent deadlocks.
+	matches = sorted(
+		dict.fromkeys(find_profiles_by_fayda_id(record["fayda_id"]) + find_profiles_by_fayda_id(farmer_id))
 	)
 	for profile in matches:
+		current_farmer_id = frappe.db.get_value("A2C Farmer Profile", profile, "farmer_id", for_update=True)
 		# An empty id, or the registry's internal record id; another FR- id is left alone.
-		if not str(frappe.db.get_value("A2C Farmer Profile", profile, "farmer_id") or "").startswith("FR-"):
+		if not str(current_farmer_id or "").startswith("FR-"):
 			# db.set_value: an agent's empty profile would fail its mandatory fields on save.
 			frappe.db.set_value("A2C Farmer Profile", profile, "farmer_id", farmer_id, update_modified=False)
 	profiles = _profiles_numbered(farmer_id)
