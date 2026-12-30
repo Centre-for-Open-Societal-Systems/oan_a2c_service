@@ -490,11 +490,9 @@ def get_basic_profile(lead_id: str | None = None, include_consent_data: bool | N
 		place = profile.as_dict() if profile else consented
 		data["status_label"] = assigned_status_label(lead_doc, place.get("woreda"), place.get("kebele"))
 		persisted_dup = lead_doc.duplicate_of or None
-		data["duplicate_of"] = (
-			persisted_dup
-			if persisted_dup and frappe.has_permission("A2C Lead", "read", doc=persisted_dup)
-			else None
-		)
+		data["duplicate_of"] = None
+		if persisted_dup and frappe.has_permission("A2C Lead", "read", doc=persisted_dup):
+			data["duplicate_of"] = persisted_dup
 		data["is_terminal"] = lead_doc.status in terminal_lead_statuses()
 		if not data["is_terminal"] and not persisted_dup:
 			other_with_loan = find_possible_duplicate_lead(lead_id, lead_doc.farmer_profile, consent_id)
