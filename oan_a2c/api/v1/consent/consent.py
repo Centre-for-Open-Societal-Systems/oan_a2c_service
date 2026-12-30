@@ -28,8 +28,13 @@ from oan_a2c.a2c_marketplace.farmer_identity import (
 	is_same_fayda_id,
 	refuse_not_own_fayda_id,
 )
-from oan_a2c.a2c_marketplace.lead_status import REJECTED, terminal_lead_statuses
-from oan_a2c.a2c_marketplace.lead_workflow import set_lead_status, verify_lead_on_consent
+from oan_a2c.a2c_marketplace.lead_status import DUPLICATE, REJECTED, terminal_lead_statuses
+from oan_a2c.a2c_marketplace.lead_workflow import (
+	can_reject_lead,
+	set_lead_status,
+	verify_lead_on_consent,
+	visible_lead_ids,
+)
 from oan_a2c.a2c_marketplace.permissions import assert_can_work_lead
 from oan_a2c.api.v1.webhook_consent_data import validate_and_enqueue_consent
 
@@ -1212,6 +1217,8 @@ def submit_consent(**kwargs):
 
 		# Sync the lead's headline fields from the registry record.
 		farmer_preview = {}
+		verify_result = {}
+		lead_assigned_to = None
 		if lead_id:
 			mobile = profile_fields.get("phone_number") or ""
 			farmer_preview = {
@@ -1222,6 +1229,7 @@ def submit_consent(**kwargs):
 			}
 			try:
 				lead = frappe.get_doc("A2C Lead", lead_id)
+				lead_assigned_to = lead.assigned_to
 				lead.first_name = farmer_preview["given_name"]
 				if farmer_preview["family_name"]:
 					lead.last_name = farmer_preview["family_name"]
@@ -1234,8 +1242,9 @@ def submit_consent(**kwargs):
 			except Exception as e:
 				frappe.logger().warning(f"Could not save farmer fields to lead {lead_id}: {e}")
 
-			# Approved consent with the farmer's data fetched: the lead is verified.
-			verify_lead_on_consent(lead_id)
+			# Approved consent with the farmer's data fetched: the lead is verified
+			# (or marked Duplicate if the farmer already has an open lead without a loan).
+			verify_result = verify_lead_on_consent(lead_id) or {}
 
 	except Exception as e:
 		# The consent stays granted upstream and the request stays Approved with no
@@ -1244,16 +1253,32 @@ def submit_consent(**kwargs):
 		frappe.log_error(frappe.get_traceback(), f"Consent submission failed: {e!s}", defer_insert=True)
 		raise e
 
+	response_data = {
+		"lead_id": lead_id,
+		"consent_request": consent_request,
+		"status": "Approved",
+		"openg2p_consent_id": cr_doc.openg2p_consent_id,
+		"consent_receipt": receipt.get("signature") if receipt else None,
+		"data_fetched_at": data_fetched_at,
+		"farmer_preview": farmer_preview,
+	}
+	if verify_result.get("status"):
+		response_data["lead_status"] = verify_result["status"]
+		response_data["is_terminal"] = verify_result["status"] in terminal_lead_statuses()
+	dup_id = verify_result.get("duplicate_of")
+	if dup_id:
+		if verify_result.get("status") == DUPLICATE:
+			if dup_id in visible_lead_ids([dup_id]):
+				response_data["duplicate_of"] = dup_id
+		elif not lead_assigned_to:
+			lead_doc = frappe.get_doc("A2C Lead", lead_id)
+			if can_reject_lead(lead_doc) and dup_id in visible_lead_ids([dup_id]):
+				response_data["duplicate_of"] = dup_id
+				if verify_result.get("warning"):
+					response_data["warning"] = verify_result["warning"]
+
 	return success_response(
-		data={
-			"lead_id": lead_id,
-			"consent_request": consent_request,
-			"status": "Approved",
-			"openg2p_consent_id": cr_doc.openg2p_consent_id,
-			"consent_receipt": receipt.get("signature") if receipt else None,
-			"data_fetched_at": data_fetched_at,
-			"farmer_preview": farmer_preview,
-		},
+		data=response_data,
 		message="Farmer data fetched under the approved consent.",
 	)
 

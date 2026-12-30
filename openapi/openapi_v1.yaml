@@ -6937,12 +6937,19 @@ components:
           - Processed
           - Granted
           - Rejected
+          - Duplicate
           - Dormant
           title: Status
           type: string
         reason:
           maxLength: 2000
           type: string
+          nullable: true
+        duplicate_of:
+          maxLength: 140
+          minLength: 1
+          type: string
+          default: null
           nullable: true
       required:
       - status

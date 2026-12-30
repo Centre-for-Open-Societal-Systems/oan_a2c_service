@@ -22,7 +22,8 @@
   "section_notes",
   "call_notes",
   "farmer_profile",
-  "consent_id"
+  "consent_id",
+  "duplicate_of"
  ],
  "fields": [
   {
@@ -154,6 +155,15 @@
    "fieldtype": "Link",
    "label": "Consent Request",
    "options": "A2C Consent Request",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "description": "The open lead this lead was marked a duplicate of during verification.",
+   "fieldname": "duplicate_of",
+   "fieldtype": "Link",
+   "label": "Duplicate Of",
+   "options": "A2C Lead",
    "read_only": 1,
    "search_index": 1
   }

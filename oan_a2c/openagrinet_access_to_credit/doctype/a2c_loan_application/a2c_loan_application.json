@@ -31,6 +31,7 @@
   "loan_reason",
   "links_section",
   "lead_id",
+  "lead_assigned_by_a2c",
   "application_source",
   "farmer_profile",
   "farmer_id",
@@ -113,6 +114,15 @@
    "label": "Lead ID",
    "options": "A2C Lead",
    "search_index": 1
+  },
+  {
+   "default": "0",
+   "description": "Set when the bank sent no lead_id on the first webhook call for this loan.",
+   "fieldname": "lead_assigned_by_a2c",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Lead Assigned by A2C",
+   "read_only": 1
   },
   {
    "fieldname": "application_source",
