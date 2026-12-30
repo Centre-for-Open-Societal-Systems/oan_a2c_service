@@ -5954,15 +5954,26 @@ components:
           type: string
           nullable: true
           maxLength: 140
-          description: Used only if it is this farmer's lead; else the farmer's latest lead is used.
+          description: Optional. It must be a verified lead of this farmer.
         loan_details:
           $ref: '#/components/schemas/LoanStatusDetails'
         status:
           type: string
           minLength: 1
           maxLength: 140
-          description: A loan workflow state, as a code or by name, or one of the bank's stages by id,
-            external code or label.
+          enum:
+          - LOAN_APPLICATION_SUBMITTED
+          - LOAN_APPLICATION_IN_REVIEW
+          - LOAN_APPLICATION_APPROVED
+          - LOAN_APPLICATION_REJECTED
+          - LOAN_APPLICATION_DISBURSED
+          description: The loan's state, matched exactly.
+        stage_id:
+          type: string
+          nullable: true
+          maxLength: 140
+          description: Optional. The `stage_id` of one of the bank's own pipeline stages within `status`.
+            Without it an application already in that state keeps its stage.
       required:
       - loan_application_id
       - farmer_id
@@ -9103,6 +9114,34 @@ components:
           nullable: true
         lead_status_updated:
           type: boolean
+        lead_corrected:
+          type: boolean
+        warnings:
+          type: array
+          description: Where what was stored differs from what was sent. Empty when nothing does. Not
+            on a refused update, which answers with its error.
+          items:
+            type: object
+            properties:
+              code:
+                type: string
+                enum:
+                - loan_id_trimmed
+                - linked_to_existing_application
+                - loan_refiled
+                - lead_corrected
+                - no_lead
+                - lead_assigned_by_a2c
+                - lead_moved
+                - lead_has_other_loan
+                - lead_status_not_updated
+                - purpose_cleaned
+                - bank_overwritten
+              message:
+                type: string
+            required:
+            - code
+            - message
         message:
           type: string
       required:
