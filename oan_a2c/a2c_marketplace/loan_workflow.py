@@ -103,8 +103,10 @@ def entry_state() -> str | None:
 
 
 def install_loan_workflow() -> None:
-	"""Create or replace the A2C Loan Application Workflow with the default states.
+	"""Create the A2C Loan Application Workflow, or seed any missing states and transitions.
 
+	Existing states and transitions (including allowed roles an admin set in Desk)
+	are kept intact; default seed roles are added only when a transition is missing.
 	Draft is submitted by a Development Agent or the farmer. From then on the bank moves the
 	application forward to any later state, or to a terminal one. The lead workflow
 	follows (Workflow on_update -> lead_workflow.on_workflow_update).
@@ -138,8 +140,40 @@ def install_loan_workflow() -> None:
 				ignore_permissions=True
 			)
 
+	def _default_editor(index: int, docstatus: str) -> str:
+		if docstatus != "0":
+			return "System Manager"
+		return "A2C Development Agent" if index == 0 else BANK_ROLES[0]
+
 	if frappe.db.exists("Workflow", WORKFLOW_NAME):
-		frappe.delete_doc("Workflow", WORKFLOW_NAME, ignore_permissions=True, force=True)
+		workflow = frappe.get_doc("Workflow", WORKFLOW_NAME)
+		existing_states = {row.state for row in workflow.states}
+		existing_transitions = {(row.state, row.action, row.next_state) for row in workflow.transitions}
+		changed = False
+		# Keep existing states (and admin-edited allow_edit) untouched; add only missing ones.
+		for i, (state, docstatus, _style) in enumerate(DEFAULT_STATES):
+			if state not in existing_states:
+				workflow.append(
+					"states",
+					{"state": state, "doc_status": docstatus, "allow_edit": _default_editor(i, docstatus)},
+				)
+				existing_states.add(state)
+				changed = True
+		# Seed default transition rows only when no row exists for (state, action, next_state).
+		grouped: dict[tuple[str, str, str], list[dict]] = {}
+		for row in transitions:
+			key = (row["state"], row["action"], row["next_state"])
+			grouped.setdefault(key, []).append(row)
+		for key, rows in grouped.items():
+			if key in existing_transitions:
+				continue
+			for row in rows:
+				workflow.append("transitions", {**row, "allow_self_approval": 1})
+			existing_transitions.add(key)
+			changed = True
+		if changed:
+			workflow.save(ignore_permissions=True)
+		return
 
 	workflow = frappe.new_doc("Workflow")
 	workflow.workflow_name = WORKFLOW_NAME
@@ -148,11 +182,9 @@ def install_loan_workflow() -> None:
 	workflow.workflow_state_field = "workflow_state"
 	workflow.send_email_alert = 0
 	for i, (state, docstatus, _style) in enumerate(DEFAULT_STATES):
-		if docstatus != "0":
-			editor = "System Manager"
-		else:
-			editor = "A2C Development Agent" if i == 0 else BANK_ROLES[0]
-		workflow.append("states", {"state": state, "doc_status": docstatus, "allow_edit": editor})
+		workflow.append(
+			"states", {"state": state, "doc_status": docstatus, "allow_edit": _default_editor(i, docstatus)}
+		)
 	for row in transitions:
 		workflow.append("transitions", {**row, "allow_self_approval": 1})
 	workflow.insert(ignore_permissions=True)

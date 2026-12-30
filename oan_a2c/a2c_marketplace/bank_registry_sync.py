@@ -316,7 +316,7 @@ def refresh() -> None:
 @frappe.whitelist()
 def resync_bank(registry_id: str) -> dict:
 	"""Re-read one registry bank after a one-off A2C sync correction."""
-	frappe.only_for("System Manager")
+	frappe.has_permission("A2C Participating Bank", "delete", throw=True)
 	registry_id = str(registry_id or "").strip()
 	if not registry_id:
 		frappe.throw(_("A registry record ID is required."), frappe.ValidationError)

@@ -35,7 +35,6 @@ from oan_a2c.a2c_marketplace.lead_workflow import (
 	visible_lead_ids,
 )
 from oan_a2c.a2c_marketplace.loan_workflow import (
-	BANK_ROLES,
 	draft_state,
 	successful_states,
 	terminal_states,
@@ -638,12 +637,19 @@ def update_basic_profile(
 
 
 def _can_move_to_archetype(doc, target_archetype: str, roles: list[str] | None = None) -> bool:
-	"""Whether `roles` may move `doc` to `target_archetype`, including same-archetype stage moves."""
-	if roles is None:
-		roles = frappe.get_roles()
+	"""Whether the caller may move `doc` to `target_archetype`, including same-archetype stage moves."""
 	current_state = doc.get("workflow_state") or doc.status
 	if target_archetype == current_state:
-		return bool(set(roles).intersection(BANK_ROLES))
+		from frappe.model.workflow import get_transitions
+
+		# Same-archetype stage moves are allowed when the user holds `report` on the loan
+		# application (bank-scoped via doc name) and the active workflow offers at least one
+		# outgoing transition from the current state.
+		return frappe.has_permission("A2C Loan Application", "report", doc=doc.name) and bool(
+			get_transitions(doc)
+		)
+	if roles is None:
+		roles = frappe.get_roles()
 	return resolve_workflow_transition(doc, target_archetype, roles=roles)["allowed"]
 
 
@@ -1463,8 +1469,10 @@ def update_loan_status(**kwargs):
 	# save below fires on_update, which moves the dashboard counters in the cache, and a
 	# rollback cannot move them back.
 	# check_status_transition returns early when the archetype does not change, so enforce
-	# the same BANK_ROLES rule used by _allowed_stages_for_user here as well.
-	if not status_changed and not _can_move_to_archetype(doc, target_archetype):
+	# the same workflow/DocPerm rule used by _allowed_stages_for_user here as well.
+	# Submitted/cancelled applications (docstatus != 0) have no workflow transitions; let them
+	# fall through to doc.save() so they keep returning VALIDATION_ERROR (update after submit).
+	if not status_changed and doc.docstatus == 0 and not _can_move_to_archetype(doc, target_archetype):
 		frappe.throw(
 			_("You are not allowed to change status from '{0}' to '{1}'.").format(
 				doc.stage_label or doc.status, resolved["stage_label"]

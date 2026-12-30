@@ -62,6 +62,7 @@ from oan_a2c.a2c_marketplace.permissions import (
 	is_platform_admin,
 	lead_worker_roles,
 	visible_lead_statuses,
+	works_leads_only,
 )
 from oan_a2c.api.auth import (
 	_SYNTHETIC_USER_DOMAINS,
@@ -70,7 +71,7 @@ from oan_a2c.api.auth import (
 	user_by_email,
 	user_display_email,
 )
-from oan_a2c.api.utils import apply_status_transition, file_download_response
+from oan_a2c.api.utils import apply_status_transition, check_status_transition, file_download_response
 from oan_a2c.api.v1 import da_services_client
 
 route = prefixed("/api")
@@ -1313,14 +1314,17 @@ def _apply_assignment(lead_id: str, assignee_user: str, *, ignore_permissions: b
 	now_date = today()
 
 	lead_doc = frappe.get_doc("A2C Lead", lead_id)
+	# A verified lead takes the assigned status; check the workflow transition before saving
+	# so a denied move leaves the lead untouched.
+	if not ignore_permissions and lead_doc.status in VERIFIED_STATUSES:
+		check_status_transition(lead_doc, assigned_status_for(assignee_user))
 	lead_doc.assigned_to = assignee_user
 	lead_doc.assigned_date = now_date
 	# Whoever the lead was held for is no longer waiting.
 	lead_doc.assignee_kind = lead_doc.assignee_ref = lead_doc.assignee_name = None
 	lead_doc.save(ignore_permissions=ignore_permissions)
-	# A verified lead takes the assigned status; the workflow allows the helpdesk roles to
-	# make that move. An Active lead keeps its status until verification moves it on, and a
-	# lead on a loan keeps its own.
+	# An Active lead keeps its status until verification moves it on, and a lead on a loan
+	# keeps its own.
 	if lead_doc.status in VERIFIED_STATUSES:
 		apply_status_transition(lead_doc, assigned_status_for(assignee_user))
 
@@ -1831,7 +1835,15 @@ def _plan_da_visit(schedule) -> str | None:
 	# assignee_ref with assigned_to still empty; resolve the User by username when they exist.
 	if not da_user and lead.assignee_kind == "da" and lead.assignee_ref:
 		da_user = frappe.db.get_value("User", {"username": lead.assignee_ref}, "name")
-	if not da_user or da_user == lead.owner or "A2C Development Agent" not in frappe.get_roles(da_user):
+	if (
+		not da_user
+		or da_user == lead.owner
+		or not (
+			frappe.has_permission("A2C Lead", "work", user=da_user)
+			and works_leads_only(frappe.get_roles(da_user))
+			and not get_user_bank(da_user)
+		)
+	):
 		return None
 
 	farmer = (
