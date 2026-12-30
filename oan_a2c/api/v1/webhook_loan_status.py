@@ -234,6 +234,9 @@ def receive_loan_status(**kwargs):
 	  - known, nothing changed: left alone.
 	The lead follows the application to "Loan <state>" (a2c_marketplace.lead_workflow.sync_lead_with_loan).
 
+	Each accepted update carries `warnings`, a list of {code, message}, saying where what was
+	stored differs from what was sent (_warnings). A refused one is an error, not a warning.
+
 	Updates are applied one by one: a failed one is reported in its result and does not
 	stop the others. A single update that fails answers with its error.
 	"""
@@ -345,8 +348,10 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 	# No match on external_id yet: if the bank explicitly sent a valid lead that already holds
 	# an A2C-created application for this bank with a blank external_id, bind to it instead of
 	# creating a duplicate.
+	linked = False
 	if not name and reported_lead and _lead_farmer_id(reported_lead) == farmer_id:
 		name = _find_unbound_application(reported_lead, bank)
+		linked = bool(name)
 
 	existing_doc = frappe.get_doc("A2C Loan Application", name) if name else None
 	resolved_lead, refiled = _resolve_farmer_and_lead(farmer_id, reported_lead, existing_doc, profiles, meta)
@@ -384,6 +389,7 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 		if not changes and not status_changed:
 			res = _result(doc, "unchanged")
 			meta["application_id_mismatch"] = bool(res.get("application_id_mismatch"))
+			res["warnings"] = meta["warnings"] = _warnings(update, doc, res, old_lead_id=old_lead_id)
 			return res
 		# An application at a terminal state is submitted.
 		if doc.docstatus != 0:
@@ -478,6 +484,14 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 
 	res = _result(doc, outcome)
 	meta["application_id_mismatch"] = bool(res.get("application_id_mismatch"))
+	res["warnings"] = meta["warnings"] = _warnings(
+		update,
+		doc,
+		res,
+		old_lead_id=old_lead_id,
+		old_farmer_id=old_farmer_id if refiled else None,
+		linked=linked,
+	)
 
 	_write_webhook_audit(
 		doc.bank,
@@ -490,6 +504,82 @@ def _apply_update(update: dict, meta: dict | None = None, _retrying_duplicate: b
 		meta=meta,
 	)
 	return res
+
+
+def _warnings(
+	update: dict,
+	doc,
+	res: dict,
+	old_lead_id: str | None = None,
+	old_farmer_id: str | None = None,
+	linked: bool = False,
+) -> list[dict]:
+	"""Where what was stored differs from what the bank sent, in words for the bank.
+
+	`old_lead_id` is the lead the application was on before this update, and `old_farmer_id`
+	its farmer if the update moved it to another one.
+	"""
+	found = []
+
+	def warn(code: str, message: str) -> None:
+		found.append({"code": code, "message": message})
+
+	loan = doc.external_id
+	farmer_id = update["farmer_id"]
+	lead = doc.lead_id or None
+	lead_changed = lead != (old_lead_id or None)
+
+	if update["loan_application_id"] != loan:
+		warn("loan_id_trimmed", _("Spaces around the loan id were removed: it is saved as {0}.").format(loan))
+	if linked:
+		warn(
+			"linked_to_existing_application",
+			_("Loan {0} was attached to application {1}, already open on lead {2}.").format(
+				loan, doc.name, lead
+			),
+		)
+	if old_farmer_id and old_farmer_id != farmer_id:
+		message = _("Loan {0} moved from farmer {1} to farmer {2} as reported.").format(
+			loan, old_farmer_id, farmer_id
+		)
+		if old_lead_id and lead_changed:
+			message += " " + _("It left lead {0}.").format(old_lead_id)
+		warn("loan_refiled", message)
+	if not lead:
+		warn(
+			"no_lead",
+			_("Farmer {0} has no free verified lead; the loan was saved without a lead.").format(farmer_id),
+		)
+	elif lead_changed and not update.get("lead_id"):
+		warn(
+			"lead_assigned_by_a2c",
+			_("No lead_id was sent; the loan was put on lead {0}.").format(lead),
+		)
+	elif lead_changed and old_lead_id and not (old_farmer_id and old_farmer_id != farmer_id):
+		warn("lead_moved", _("Loan moved from lead {0} to {1} as reported.").format(old_lead_id, lead))
+	if res.get("application_id_mismatch"):
+		warn(
+			"lead_has_other_loan",
+			_("Lead {0} also has other active loan applications: {1}.").format(
+				lead, ", ".join(res["conflicting_application_ids"])
+			),
+		)
+	if lead and not res.get("lead_status_updated"):
+		warn(
+			"lead_status_not_updated",
+			_("Lead {0} stays at {1}; it did not follow this loan's status.").format(
+				lead, res.get("lead_status")
+			),
+		)
+	purpose = update["loan_details"].get("purpose")
+	if purpose is not None and sanitize_html(purpose) != purpose:
+		warn("purpose_cleaned", _("Unsafe HTML was removed from the loan purpose."))
+	if doc.flags.get("bank_overwritten_from"):
+		warn(
+			"bank_overwritten",
+			_("The loan was recorded under bank {0}, the bank of its loan product.").format(doc.bank),
+		)
+	return found
 
 
 def _write_webhook_audit(
@@ -541,6 +631,7 @@ def _write_webhook_audit(
 				"reported_lead_id": _as_str(update.get("lead_id")) or None,
 				"reported_status": _as_str(update.get("status")) or None,
 				"error_message": error_message,
+				"warnings": frappe.as_json(meta["warnings"]) if meta.get("warnings") else None,
 				"lead_id_mismatch": int(bool(meta.get("lead_id_mismatch"))),
 				"application_id_mismatch": int(bool(meta.get("application_id_mismatch"))),
 				"refiled": int(bool(meta.get("refiled"))),
