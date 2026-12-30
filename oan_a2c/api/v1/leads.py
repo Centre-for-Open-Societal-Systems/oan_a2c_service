@@ -412,6 +412,7 @@ def get_leads(**kwargs):
 			"farmer_profile",
 			"duplicate_of",
 			"workflow_state",
+			"owner",
 			"creation",
 		],
 		filters=filters,
@@ -438,24 +439,24 @@ def get_leads(**kwargs):
 
 	# Fetch linked loan_type and loan_amount from Credit Information for each lead in a single query (resolving N+1 query issue)
 	terminal = set(terminal_lead_statuses())
-	reject_has_conditions = _reject_transitions_have_condition()
+	candidate_dups = [
+		lead.get("duplicate_of")
+		for lead in leads
+		if lead.get("duplicate_of") and not lead.get("assigned_to")
+	]
+	readable_dups = visible_lead_ids(candidate_dups)
+	reject_has_conditions = _reject_transitions_have_condition() if readable_dups else False
 	reject_cache: dict[tuple[str | None, str | None], bool] = {}
-	candidates: dict[str, str] = {}
 	for lead in leads:
 		lead["is_terminal"] = lead.get("status") in terminal
 		dup_id = lead.get("duplicate_of")
-		if (
-			dup_id
-			and not lead.get("assigned_to")
-			and can_reject_lead(lead, cache=reject_cache, has_conditions=reject_has_conditions)
-		):
-			candidates[lead["name"]] = dup_id
-	readable_dups = visible_lead_ids(list(candidates.values()))
-	for lead in leads:
-		lead.pop("workflow_state", None)
-		dup_id = candidates.get(lead["name"])
-		if not dup_id or dup_id not in readable_dups:
+		if dup_id and not lead.get("assigned_to") and dup_id in readable_dups:
+			if not can_reject_lead(lead, cache=reject_cache, has_conditions=reject_has_conditions):
+				lead.pop("duplicate_of", None)
+		else:
 			lead.pop("duplicate_of", None)
+		lead.pop("workflow_state", None)
+		lead.pop("owner", None)
 
 	if leads:
 		lead_names = [lead["name"] for lead in leads]
