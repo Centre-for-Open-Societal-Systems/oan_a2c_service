@@ -21,12 +21,14 @@ from oan_a2c.a2c_marketplace.lead_status import (
 	ASSIGNED_BANK_AGENT,
 	ASSIGNED_DEVELOPMENT_AGENT,
 	ASSIGNED_STATUSES,
+	DUPLICATE,
 	REJECTED,
 	VERIFIED,
 	VERIFIED_STATUSES,
 	lead_status_for_loan,
 	lead_statuses,
 	loan_statuses,
+	terminal_lead_statuses,
 )
 from oan_a2c.a2c_marketplace.loan_workflow import DOCTYPE as LOAN_DOCTYPE
 from oan_a2c.a2c_marketplace.loan_workflow import move_action, pipeline_states, terminal_states
@@ -44,6 +46,7 @@ FUNNEL_STYLES = {
 	ASSIGNED_DEVELOPMENT_AGENT: "Info",
 	VERIFIED: "Info",
 	REJECTED: "Danger",
+	DUPLICATE: "Warning",
 }
 
 # (from states, action, to state, roles allowed to take it)
@@ -63,6 +66,7 @@ _FUNNEL_MOVES = (
 	(ASSIGNED_STATUSES, "Unassign", VERIFIED, HELPDESK_ROLES),
 	((ACTIVE, *VERIFIED_STATUSES), "Reject", REJECTED, HELPDESK_ROLES),
 	((ACTIVE,), "Verify", VERIFIED, (SYSTEM_ROLE,)),
+	((ACTIVE,), "Mark as Duplicate", DUPLICATE, (SYSTEM_ROLE,)),
 )
 
 
@@ -177,23 +181,112 @@ def set_lead_status(lead_id, status, reason=None):
 	return True
 
 
+def _find_open_leads_for_farmer(
+	lead_id: str, farmer_profile: str | None, consent_id: str | None
+) -> list[str]:
+	"""Return other non-terminal leads for the same farmer, ordered oldest first."""
+	from oan_a2c.a2c_marketplace.farmer_identity import find_profiles_by_fayda_id
+
+	profiles: list[str] = []
+	fayda_ids: list[str] = []
+
+	if farmer_profile:
+		profiles.append(farmer_profile)
+		profile_row = frappe.db.get_value(
+			"A2C Farmer Profile", farmer_profile, ["fayda_id", "farmer_id"], as_dict=True
+		)
+		if profile_row:
+			fayda_ids.extend(v for v in (profile_row.fayda_id, profile_row.farmer_id) if v)
+
+	if consent_id:
+		consent_fayda = frappe.db.get_value("A2C Consent Request", consent_id, "farmer_fayda_id")
+		if consent_fayda:
+			fayda_ids.append(consent_fayda)
+
+	for fid in fayda_ids:
+		for name in find_profiles_by_fayda_id(fid):
+			if name not in profiles:
+				profiles.append(name)
+
+	if not profiles:
+		return []
+
+	return frappe.get_all(
+		"A2C Lead",
+		filters={
+			"farmer_profile": ("in", profiles),
+			"name": ("!=", lead_id),
+			"status": ("not in", terminal_lead_statuses()),
+		},
+		order_by="creation asc",
+		pluck="name",
+	)
+
+
 def verify_lead_on_consent(lead_id):
 	"""Verify a lead whose consent is approved and whose farmer data is fetched.
 
-	Called when the data is fetched. A lead already verified, rejected or on a loan stays
-	where it is. A lead that already has an agent (one they created, or a helpdesk gave it
-	before verification) goes on to the assigned status for that agent.
+	Called when the data is fetched. A lead already verified, rejected, duplicate or on a
+	loan stays where it is.
+
+	Duplicate check for the same farmer:
+	- If another open lead exists with a linked loan application, verification continues
+	  and a warning is returned so the helpdesk agent can review and reject by hand.
+	- If another open lead exists with NO loan application linked, this lead is marked
+	  Duplicate instead of Verified and ``duplicate_of`` is recorded.
+
+	A lead that already has an agent (one they created, or a helpdesk gave it before
+	verification) goes on to the assigned status for that agent.
 	"""
 	from oan_a2c.a2c_marketplace.permissions import assigned_status_for
 
-	status, assigned_to = frappe.db.get_value("A2C Lead", lead_id, ["status", "assigned_to"])
-	if status != ACTIVE:
-		return
+	row = frappe.db.get_value(
+		"A2C Lead", lead_id, ["status", "assigned_to", "farmer_profile", "consent_id"], as_dict=True
+	)
+	if not row or row.status != ACTIVE:
+		return {}
+
+	other_leads = _find_open_leads_for_farmer(lead_id, row.farmer_profile, row.consent_id)
+	warning = None
+	duplicate_of = None
+	if other_leads:
+		other_with_loan = None
+		app_filters = {"docstatus": ("!=", 2)}
+		closed_states = terminal_states()
+		if closed_states:
+			app_filters["status"] = ("not in", closed_states)
+		for other in other_leads:
+			# bank-scope-exempt: duplicate check must detect any active loan application on the other lead
+			if frappe.db.exists("A2C Loan Application", {**app_filters, "lead_id": other}):
+				other_with_loan = other
+				break
+
+		if other_with_loan:
+			duplicate_of = other_with_loan
+			warning = _("Possible duplicate of {0}, which already has a loan application.").format(
+				other_with_loan
+			)
+		else:
+			duplicate_lead = other_leads[0]
+			frappe.db.set_value("A2C Lead", lead_id, "duplicate_of", duplicate_lead)
+			set_lead_status(
+				lead_id,
+				DUPLICATE,
+				reason=_("duplicate of open lead {0}").format(duplicate_lead),
+			)
+			return {"status": DUPLICATE, "duplicate_of": duplicate_lead}
+
 	set_lead_status(lead_id, VERIFIED, reason=_("consent approved and farmer data fetched"))
-	if assigned_to:
-		set_lead_status(
-			lead_id, assigned_status_for(assigned_to), reason=_("assigned to {0}").format(assigned_to)
-		)
+	final_status = VERIFIED
+	if row.assigned_to:
+		final_status = assigned_status_for(row.assigned_to)
+		set_lead_status(lead_id, final_status, reason=_("assigned to {0}").format(row.assigned_to))
+
+	result = {"status": final_status}
+	if warning:
+		result["warning"] = warning
+		result["duplicate_of"] = duplicate_of
+	return result
 
 
 def sync_lead_with_loan(loan_doc, method=None):

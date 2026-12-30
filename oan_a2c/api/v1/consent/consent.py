@@ -1212,6 +1212,7 @@ def submit_consent(**kwargs):
 
 		# Sync the lead's headline fields from the registry record.
 		farmer_preview = {}
+		verify_result = {}
 		if lead_id:
 			mobile = profile_fields.get("phone_number") or ""
 			farmer_preview = {
@@ -1234,8 +1235,9 @@ def submit_consent(**kwargs):
 			except Exception as e:
 				frappe.logger().warning(f"Could not save farmer fields to lead {lead_id}: {e}")
 
-			# Approved consent with the farmer's data fetched: the lead is verified.
-			verify_lead_on_consent(lead_id)
+			# Approved consent with the farmer's data fetched: the lead is verified
+			# (or marked Duplicate if the farmer already has an open lead without a loan).
+			verify_result = verify_lead_on_consent(lead_id) or {}
 
 	except Exception as e:
 		# The consent stays granted upstream and the request stays Approved with no
@@ -1244,16 +1246,24 @@ def submit_consent(**kwargs):
 		frappe.log_error(frappe.get_traceback(), f"Consent submission failed: {e!s}", defer_insert=True)
 		raise e
 
+	response_data = {
+		"lead_id": lead_id,
+		"consent_request": consent_request,
+		"status": "Approved",
+		"openg2p_consent_id": cr_doc.openg2p_consent_id,
+		"consent_receipt": receipt.get("signature") if receipt else None,
+		"data_fetched_at": data_fetched_at,
+		"farmer_preview": farmer_preview,
+	}
+	if verify_result.get("status"):
+		response_data["lead_status"] = verify_result["status"]
+	if verify_result.get("duplicate_of"):
+		response_data["duplicate_of"] = verify_result["duplicate_of"]
+	if verify_result.get("warning"):
+		response_data["warning"] = verify_result["warning"]
+
 	return success_response(
-		data={
-			"lead_id": lead_id,
-			"consent_request": consent_request,
-			"status": "Approved",
-			"openg2p_consent_id": cr_doc.openg2p_consent_id,
-			"consent_receipt": receipt.get("signature") if receipt else None,
-			"data_fetched_at": data_fetched_at,
-			"farmer_preview": farmer_preview,
-		},
+		data=response_data,
 		message="Farmer data fetched under the approved consent.",
 	)
 
