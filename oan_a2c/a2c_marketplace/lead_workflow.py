@@ -211,19 +211,20 @@ def set_lead_status(lead_id, status, reason=None):
 		frappe.local.form_dict = form_dict
 
 	log_lead_status_change(lead_id, status, reason)
-	if status in terminal_lead_statuses():
-		cancel_scheduled_visits_for_lead(lead_id)
 	return True
 
 
 def cancel_scheduled_visits_for_lead(lead_id: str) -> list[str]:
 	"""System-only cancel for all open visits when a lead enters a terminal lead status.
 
-	Saves through the Document lifecycle so `on_visit_update` queues the farmer
-	`visit_cancelled` SMS, and cancels the mirrored DA Services visit when `da_visit_id`
-	is set. Runs best-effort per visit so a DA outage never blocks closing a lead.
+	Idempotent: selects only visits still in the workflow's initial state, so repeat calls
+	send no second SMS and no second DA Services cancellation. Local workflow cancellation
+	is saved independently before the best-effort DA Services cancel, so a DA failure never
+	rolls back the local Cancelled state.
 	"""
-	from oan_a2c.a2c_marketplace.visit_status import cancelled_visit_status, initial_visit_status
+	from frappe.model.workflow import apply_workflow
+
+	from oan_a2c.a2c_marketplace.visit_status import initial_visit_status, system_cancel_action
 	from oan_a2c.api.v1 import da_services_client
 
 	if not lead_id:
@@ -237,22 +238,20 @@ def cancel_scheduled_visits_for_lead(lead_id: str) -> list[str]:
 	if not open_visits:
 		return []
 
+	cancel_action = system_cancel_action()
 	cancelled = []
-	cancelled_status = cancelled_visit_status()
 	actor = frappe.session.user
 	form_dict = frappe.local.form_dict
 	frappe.set_user("Administrator")  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
 	try:
 		for visit_name in open_visits:
+			da_visit_id = None
 			sp = f"cancel_visit_{visit_name}".replace("-", "_")[:60]
 			frappe.db.savepoint(sp)
 			try:
 				visit = frappe.get_doc("A2C Visit Schedule", visit_name)
-				visit.status = cancelled_status
-				visit.flags.system_cancel = True
-				visit.save(ignore_permissions=True)
-				if visit.da_visit_id and da_services_client.enabled():
-					da_services_client.cancel(visit.da_visit_id)
+				da_visit_id = visit.da_visit_id
+				apply_workflow(visit, cancel_action)
 				cancelled.append(visit_name)
 			except Exception:
 				frappe.db.rollback(save_point=sp)
@@ -261,6 +260,19 @@ def cancel_scheduled_visits_for_lead(lead_id: str) -> list[str]:
 					message=f"Could not cancel visit {visit_name} for terminal lead {lead_id}.\n"
 					+ frappe.get_traceback(),
 				)
+				continue
+
+			# DA Services cancel runs outside the visit savepoint so a remote failure
+			# never rolls back the local Cancelled state or its SMS lifecycle event.
+			if da_visit_id and da_services_client.enabled():
+				try:
+					da_services_client.cancel(da_visit_id)
+				except Exception:
+					frappe.log_error(
+						title=f"DA visit cancel failed | {visit_name}",
+						message=f"Local visit {visit_name} was cancelled, but DA visit {da_visit_id} failed.\n"
+						+ frappe.get_traceback(),
+					)
 	finally:
 		frappe.set_user(actor)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
 		frappe.local.form_dict = form_dict

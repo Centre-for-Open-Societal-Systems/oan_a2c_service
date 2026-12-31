@@ -1,78 +1,113 @@
-"""The A2C Visit Schedule status vocabulary.
+"""The A2C Visit Schedule status vocabulary, derived from the active Workflow.
 
-Derived from the `status` Select field options on the A2C Visit Schedule DocType
-so there is one source of truth for the status list and transition rules.
+States, terminal states (states with no outgoing transition), and categories are read from
+the `A2C Visit Schedule Workflow` record and its `Workflow State.style` values — no
+hardcoded status names or substring checks.
 """
 
 from __future__ import annotations
 
 import frappe
 
+from oan_a2c.api.utils import get_workflow_definition
+
 DOCTYPE = "A2C Visit Schedule"
+
+# Maps Workflow State style to the semantic category returned to clients.
+_TERMINAL_STYLE_CATEGORIES = {
+	"Success": "completed",
+	"Warning": "missed",
+	"Danger": "cancelled",
+}
+
+
+def _workflow() -> dict:
+	workflow = get_workflow_definition(DOCTYPE)
+	if not workflow:
+		frappe.throw(f"Active Workflow for {DOCTYPE} is not configured.")
+	return workflow
+
+
+def _states() -> list[dict]:
+	return [row for row in _workflow().get("states", []) if row.get("state")]
+
+
+def _transitions() -> list[dict]:
+	return [row for row in _workflow().get("transitions", []) if row.get("state") and row.get("next_state")]
 
 
 def visit_statuses() -> tuple[str, ...]:
-	"""All valid visit schedule statuses from the DocType metadata, in option order."""
-	field = frappe.get_meta(DOCTYPE).get_field("status")
-	if not field or not field.options:
-		return ()
-	return tuple(opt.strip() for opt in field.options.splitlines() if opt.strip())
+	"""Every state in the active workflow, in definition order."""
+	return tuple(row["state"] for row in _states())
 
 
 def initial_visit_status() -> str:
-	"""The default status assigned to a newly created visit schedule."""
-	field = frappe.get_meta(DOCTYPE).get_field("status")
-	if field and field.default:
-		return field.default.strip()
-	statuses = visit_statuses()
-	if not statuses:
-		frappe.throw("A2C Visit Schedule status options are not configured.")
-	return statuses[0]
+	"""The first state in the active workflow."""
+	states = visit_statuses()
+	if not states:
+		frappe.throw(f"Workflow states for {DOCTYPE} are not configured.")
+	return states[0]
 
 
 def terminal_visit_statuses() -> tuple[str, ...]:
-	"""Statuses with no outgoing transitions (every status after the initial status)."""
-	initial = initial_visit_status()
-	return tuple(s for s in visit_statuses() if s != initial)
-
-
-def cancelled_visit_status() -> str:
-	"""The system-only cancellation status from the DocType metadata."""
-	for status in visit_statuses():
-		if "cancel" in status.lower():
-			return status
-	raise ValueError(f"No cancellation status configured on {DOCTYPE}.")
-
-
-def outcome_visit_statuses() -> tuple[str, ...]:
-	"""Statuses that only the lead's assigned visiting agent may record."""
-	cancelled = cancelled_visit_status()
-	return tuple(s for s in terminal_visit_statuses() if s != cancelled)
-
-
-def completed_visit_status() -> str:
-	"""The outcome status indicating the visit took place."""
-	for status in outcome_visit_statuses():
-		if "complet" in status.lower():
-			return status
-	raise ValueError(f"No completed status configured on {DOCTYPE}.")
-
-
-def missed_visit_status() -> str:
-	"""The outcome status indicating the visit did not take place."""
-	for status in outcome_visit_statuses():
-		if "miss" in status.lower():
-			return status
-	raise ValueError(f"No missed status configured on {DOCTYPE}.")
+	"""States with no outgoing transitions in the active workflow."""
+	sources = {row["state"] for row in _transitions()}
+	return tuple(state for state in visit_statuses() if state not in sources)
 
 
 def is_terminal_visit_status(status: str | None) -> bool:
-	"""True when `status` is a terminal visit status with no outgoing transitions."""
+	"""True when `status` has no outgoing workflow transitions."""
 	return bool(status) and status in terminal_visit_statuses()
 
 
+def _state_style(status: str | None) -> str:
+	if not status:
+		return ""
+	return (frappe.get_cached_value("Workflow State", status, "style") or "").strip()
+
+
+def status_category(status: str | None) -> str:
+	"""Semantic category derived from the workflow structure and Workflow State style."""
+	if not status or status not in visit_statuses():
+		return "unknown"
+	if not is_terminal_visit_status(status):
+		return "scheduled"
+	return _TERMINAL_STYLE_CATEGORIES.get(_state_style(status), "unknown")
+
+
+def cancelled_visit_status() -> str:
+	"""The system-only cancellation state (terminal state with style Danger)."""
+	for state in terminal_visit_statuses():
+		if _state_style(state) == "Danger":
+			return state
+	raise ValueError(f"No terminal Danger (cancelled) state configured in {DOCTYPE} Workflow.")
+
+
+def system_cancel_action() -> str:
+	"""The workflow action that moves the initial state to the cancellation state."""
+	initial = initial_visit_status()
+	cancelled = cancelled_visit_status()
+	for row in _transitions():
+		if row["state"] == initial and row["next_state"] == cancelled:
+			return row["action"]
+	raise ValueError(f"No workflow transition from {initial} to {cancelled} configured on {DOCTYPE}.")
+
+
+def outcome_visit_statuses() -> tuple[str, ...]:
+	"""Terminal states reachable via user outcome actions (excludes cancellation)."""
+	cancelled = cancelled_visit_status()
+	return tuple(state for state in terminal_visit_statuses() if state != cancelled)
+
+
 def allowed_next_statuses(current_status: str | None) -> tuple[str, ...]:
-	"""User-selectable statuses reachable from `current_status` (system-only cancel excluded)."""
+	"""User-selectable target states reachable from `current_status`."""
 	if not current_status or is_terminal_visit_status(current_status):
 		return ()
-	return outcome_visit_statuses()
+	cancelled = cancelled_visit_status()
+	return tuple(
+		dict.fromkeys(
+			row["next_state"]
+			for row in _transitions()
+			if row["state"] == current_status and row["next_state"] != cancelled
+		)
+	)

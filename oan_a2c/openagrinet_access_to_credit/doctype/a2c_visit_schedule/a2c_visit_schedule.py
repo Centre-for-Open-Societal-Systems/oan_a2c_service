@@ -3,18 +3,15 @@ from frappe import _
 from frappe.model.document import Document
 
 from oan_a2c.a2c_marketplace.lead_status import terminal_lead_statuses
-from oan_a2c.a2c_marketplace.permissions import is_lead_assignee
-from oan_a2c.a2c_marketplace.visit_status import (
-	cancelled_visit_status,
-	is_terminal_visit_status,
-	outcome_visit_statuses,
-)
+from oan_a2c.a2c_marketplace.visit_status import initial_visit_status
+
+_RESCHEDULE_FIELDS = ("visit_date", "visit_time", "administrative_area", "meeting_location", "notes")
 
 
 class A2CVisitSchedule(Document):
 	def validate(self):
 		self.validate_lead_not_frozen()
-		self.validate_status_transition()
+		self.validate_reschedule()
 
 	def validate_lead_not_frozen(self):
 		if not self.is_new() or not self.lead:
@@ -26,28 +23,29 @@ class A2CVisitSchedule(Document):
 				frappe.ValidationError,
 			)
 
-	def validate_status_transition(self):
-		if self.is_new():
+	def validate_reschedule(self):
+		"""Enforce reschedule permissions and initial-state requirement on direct saves too.
+
+		Status transitions themselves are enforced by the `A2C Visit Schedule Workflow`.
+		"""
+		if self.is_new() or self.flags.get("ignore_permissions"):
 			return
+		if not any(self.has_value_changed(field) for field in _RESCHEDULE_FIELDS):
+			return
+		initial = initial_visit_status()
 		db_status = frappe.db.get_value("A2C Visit Schedule", self.name, "status")
-		if db_status == self.status:
-			return
-		if is_terminal_visit_status(db_status):
+		if db_status != initial:
 			frappe.throw(
-				_("Cannot update status of a {0} visit.").format(db_status), frappe.ValidationError
+				_("Only a {0} visit can be rescheduled.").format(_(initial)),
+				frappe.ValidationError,
 			)
-		if self.status == cancelled_visit_status():
-			if not self.flags.get("system_cancel"):
-				frappe.throw(
-					_("Visits cannot be cancelled manually."), frappe.PermissionError
-				)
-			return
-		if self.status in outcome_visit_statuses():
-			if not (
-				frappe.has_permission("A2C Lead", "work", user=frappe.session.user)
-				and is_lead_assignee(self.lead, frappe.session.user)
-			):
-				frappe.throw(
-					_("Only the assigned agent can mark a visit as {0}.").format(_(self.status)),
-					frappe.PermissionError,
-				)
+		user = frappe.session.user
+		if not (
+			frappe.has_permission("A2C Lead", "work", user=user)
+			and frappe.has_permission("A2C Lead", "read", doc=self.lead, user=user)
+			and frappe.has_permission("A2C Visit Schedule", "write", user=user)
+		):
+			frappe.throw(
+				_("You do not have permission to reschedule this visit."),
+				frappe.PermissionError,
+			)

@@ -2,7 +2,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from oan_a2c.a2c_marketplace.lead_status import locked_statuses
+from oan_a2c.a2c_marketplace.lead_status import locked_statuses, terminal_lead_statuses
 from oan_a2c.a2c_marketplace.permissions import can_manage_all_leads, check_lead_assignee
 
 
@@ -33,6 +33,19 @@ class A2CLead(Document):
 
 	def after_insert(self):
 		self._clear_number_card_cache()
+
+	def on_update(self):
+		self._cancel_visits_if_terminal()
+
+	def _cancel_visits_if_terminal(self):
+		"""System-cancel open visits whenever the lead enters a terminal status via any path."""
+		current_status = self.get("workflow_state") or self.status
+		previous = self.get_doc_before_save()
+		prev_status = (previous.get("workflow_state") or previous.status) if previous else None
+		if current_status != prev_status and current_status in terminal_lead_statuses():
+			from oan_a2c.a2c_marketplace.lead_workflow import cancel_scheduled_visits_for_lead
+
+			cancel_scheduled_visits_for_lead(self.name)
 
 	def on_change(self):
 		self._clear_number_card_cache()

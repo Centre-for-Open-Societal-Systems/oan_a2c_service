@@ -2047,16 +2047,18 @@ def get_visit_schedules(**kwargs):
 @handle_api_errors
 @api_doc(summary="Update a visit's status", tags=["CRM - Leads & Field Ops"])
 def update_visit_schedule_status(**kwargs):
-	"""Updates a visit schedule's outcome status for the lead's assigned agent.
+	"""Apply an allowed workflow outcome transition to a visit schedule.
 
 	Cancellation is system-only (when a lead enters a terminal status).
-	Terminal visits cannot transition to another status.
+	Terminal visits have no outgoing workflow transitions.
 	"""
+	from frappe.model.workflow import apply_workflow, get_transitions
+
 	schedule_id = kwargs.get("schedule_id")
 	status = kwargs.get("status")
 
-	lead = None
 	assert_can_work_lead()
+	lead = None
 	if frappe.db.exists("A2C Visit Schedule", schedule_id):
 		lead = frappe.db.get_value("A2C Visit Schedule", schedule_id, "lead")
 
@@ -2070,26 +2072,28 @@ def update_visit_schedule_status(**kwargs):
 		frappe.throw(_("Visits cannot be cancelled manually."), frappe.PermissionError)
 
 	schedule = frappe.get_doc("A2C Visit Schedule", schedule_id)
+	schedule.check_permission("write")
+
 	if is_terminal_visit_status(schedule.status):
 		frappe.throw(
-			_("Cannot update status of a {0} visit.").format(schedule.status), frappe.ValidationError
+			_("Cannot update status of a {0} visit.").format(schedule.status),
+			frappe.ValidationError,
 		)
 
-	allowed = outcome_visit_statuses()
-	if status not in allowed:
-		frappe.throw(
-			_("Invalid visit status '{0}'.").format(status), frappe.ValidationError
-		)
+	if status not in outcome_visit_statuses():
+		frappe.throw(_("Invalid visit status '{0}'.").format(status), frappe.ValidationError)
 
-	actions = visit_schedule_actions(schedule)
-	if status not in actions["allowed_statuses"]:
+	transition = next(
+		(t for t in get_transitions(schedule) if t.get("next_state") == status),
+		None,
+	)
+	if not transition:
 		frappe.throw(
 			_("Only the assigned agent can mark a visit as {0}.").format(_(status)),
 			frappe.PermissionError,
 		)
 
-	schedule.status = status
-	schedule.save(ignore_permissions=False)
+	apply_workflow(schedule, transition["action"])
 
 	return success_response(
 		data={"schedule_id": schedule_id, "new_status": status},
