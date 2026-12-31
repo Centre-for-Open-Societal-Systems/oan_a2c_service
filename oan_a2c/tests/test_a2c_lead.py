@@ -953,7 +953,7 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		for target in ("Completed", "Missed", "Cancelled"):
 			blocked = update_visit_schedule_status(schedule_id=schedule_id, status=target)
 			self.assertEqual(blocked["status"], "error")
-			self.assertEqual(blocked["code"], "PERMISSION_ERROR")
+			self.assertEqual(blocked["code"], "PERMISSION_DENIED")
 
 		resched = reschedule_visit(schedule_id=schedule_id, visit_date="2026-06-15", visit_time="11:00:00")
 		self.assertEqual(resched["status"], "success")
@@ -967,7 +967,7 @@ class TestVisitScheduleAPI(unittest.TestCase):
 
 		res_cancel_user = update_visit_schedule_status(schedule_id=schedule_id, status="Cancelled")
 		self.assertEqual(res_cancel_user["status"], "error")
-		self.assertEqual(res_cancel_user["code"], "PERMISSION_ERROR")
+		self.assertEqual(res_cancel_user["code"], "PERMISSION_DENIED")
 
 		# 4. Assignee marks Completed; leaving Completed is blocked
 		update_visit_schedule_status(schedule_id=schedule_id, status="Completed")
@@ -1003,7 +1003,7 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		schedule_id_3 = res3["data"]["schedule_id"]
 		admin_api_cancel = update_visit_schedule_status(schedule_id=schedule_id_3, status="Cancelled")
 		self.assertEqual(admin_api_cancel["status"], "error")
-		self.assertEqual(admin_api_cancel["code"], "PERMISSION_ERROR")
+		self.assertEqual(admin_api_cancel["code"], "PERMISSION_DENIED")
 		visit_doc = frappe.get_doc("A2C Visit Schedule", schedule_id_3)
 		visit_doc.status = "Cancelled"
 		with self.assertRaises(frappe.PermissionError):
