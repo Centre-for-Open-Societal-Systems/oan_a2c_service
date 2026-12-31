@@ -720,8 +720,11 @@ class OpenG2PClient:
 			return None
 
 		expected_issuer = f"{self.settings.keycloak_url}/realms/{self.settings.partner_realm or 'partner'}"
-		issuer = iam_tokens.peek_issuer(token)
-		if issuer and issuer.rstrip("/") != expected_issuer.rstrip("/"):
+		# Consent Manager performs the JWT signature verification; A2C only decodes
+		# claims here to verify issuer and cross-check partner_id before forwarding.
+		claims = iam_tokens.peek_claims(token)
+		issuer = claims.get("iss")
+		if isinstance(issuer, str) and issuer.rstrip("/") != expected_issuer.rstrip("/"):
 			return None
 		return token
 
@@ -730,7 +733,8 @@ class OpenG2PClient:
 
 		Returns `None` for non-bank users so `_request` uses the cached `a2c_service`
 		partner token (with automatic refresh on bare 401). For bank users, forwards
-		their own Keycloak partner-realm token and fails closed if none is present.
+		their own Keycloak partner-realm token and fails closed if none is present or
+		if its `partner_id` claim disagrees with the bank's configured `partner_id`.
 		"""
 		if not self._caller_bank():
 			return None
@@ -738,6 +742,29 @@ class OpenG2PClient:
 		if not token:
 			frappe.throw(
 				_("A partner sign-in is required to call the Consent Manager."),
+				frappe.PermissionError,
+			)
+
+		from oan_auth_service.api import iam_tokens
+
+		# Consent Manager verifies the JWT signature; A2C only decodes claims here
+		# so doc.partner, sender_id, and the bindings cache key cannot diverge from
+		# the partner the Consent Manager authenticates from the token.
+		claims = iam_tokens.peek_claims(token)
+		raw_claim = claims.get("partner_id")
+		if isinstance(raw_claim, list):
+			raw_claim = raw_claim[0] if len(raw_claim) == 1 else None
+		token_partner_id = raw_claim.strip() if isinstance(raw_claim, str) and raw_claim.strip() else None
+		bank_partner_id = self.effective_partner_id
+		if token_partner_id != bank_partner_id:
+			frappe.log_error(
+				f"Bank partner_id mismatch for {frappe.session.user}: "
+				f"bank={bank_partner_id!r}, token={token_partner_id!r}",
+				"OpenG2P Partner Mismatch",
+				defer_insert=True,
+			)
+			frappe.throw(
+				_("Your sign-in token's partner ID does not match your bank's partner ID."),
 				frappe.PermissionError,
 			)
 		return token
@@ -900,6 +927,16 @@ class OpenG2PClient:
 			from .legacy_aggregation import fetch_farmer_profile
 
 			return fetch_farmer_profile(self, _fayda_digits(national_id), consent_id, AL_ERROR_MESSAGES)
+
+		# No per-bank signing key mechanism exists in A2C (only the global
+		# A2C OpenG2P Settings keypair), so refuse to sign composite queries as
+		# a2c_service for bank-owned consents. Dev and QA both currently run
+		# Aggregation Layer (legacy), which forwards the bank user's bearer token.
+		if self._caller_bank():
+			frappe.throw(
+				_("Per-bank signing keys are not configured for Agri Stack composite queries."),
+				frappe.PermissionError,
+			)
 
 		header = {
 			"version": "1.0.0",
