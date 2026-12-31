@@ -674,6 +674,75 @@ class OpenG2PClient:
 		return location
 
 	# -------------------------------------------------------------------------
+	# Caller identity — bank partner pass-through vs. default a2c_service
+	# -------------------------------------------------------------------------
+
+	def _caller_bank(self) -> str | None:
+		"""The A2C Participating Bank bound to the current user via User Permission, or None."""
+		from oan_a2c.a2c_marketplace.permissions import get_user_bank
+
+		return get_user_bank(frappe.session.user)
+
+	@property
+	def effective_partner_id(self) -> str:
+		"""The Consent Manager / Aggregation partner ID for this request.
+
+		Bank users (bound to a bank via User Permission) act under their own bank's
+		`partner_id`. Non-bank users (DAs, ATI Helpdesk, farmers, admins) continue to
+		use the configured `settings.partner_id` (`a2c_service`).
+		"""
+		bank = self._caller_bank()
+		if not bank:
+			return self.settings.partner_id
+		partner_id = frappe.db.get_value("A2C Participating Bank", bank, "partner_id")
+		if not partner_id:
+			frappe.throw(
+				_("Your bank is not linked to a partner ID in OpenG2P. Please contact the administrator."),
+				frappe.PermissionError,
+			)
+		return partner_id
+
+	def _partner_realm_token_from_request(self) -> str | None:
+		"""Return the caller's Keycloak partner-realm JWT from Authorization: Bearer or cookie."""
+		from oan_auth_service.api import iam_tokens
+		from oan_auth_service.api.middleware import bearer_token
+		from oan_auth_service.config import settings as auth_settings
+
+		token = bearer_token()
+		if not token and getattr(frappe, "request", None):
+			for svc in auth_settings.iam_services():
+				if svc.key == "partner" and svc.cookie_prefix:
+					cookie = iam_tokens.cookie_name(iam_tokens.ACCESS_COOKIE, svc.cookie_prefix)
+					token = frappe.request.cookies.get(cookie)
+					if token:
+						break
+		if not token:
+			return None
+
+		expected_issuer = f"{self.settings.keycloak_url}/realms/{self.settings.partner_realm or 'partner'}"
+		issuer = iam_tokens.peek_issuer(token)
+		if issuer and issuer.rstrip("/") != expected_issuer.rstrip("/"):
+			return None
+		return token
+
+	def _consent_token(self) -> str | None:
+		"""Bearer token for Consent Manager / legacy Aggregation Layer calls.
+
+		Returns `None` for non-bank users so `_request` uses the cached `a2c_service`
+		partner token (with automatic refresh on bare 401). For bank users, forwards
+		their own Keycloak partner-realm token and fails closed if none is present.
+		"""
+		if not self._caller_bank():
+			return None
+		token = self._partner_realm_token_from_request()
+		if not token:
+			frappe.throw(
+				_("A partner sign-in is required to call the Consent Manager."),
+				frappe.PermissionError,
+			)
+		return token
+
+	# -------------------------------------------------------------------------
 	# Consent Manager — OTP consent
 	# -------------------------------------------------------------------------
 
@@ -715,7 +784,11 @@ class OpenG2PClient:
 				"valid_until": to_tz_aware_iso(valid_until),
 			}
 		result = self._request(
-			"POST", self._cm("/consent-requests"), json=body, error_messages=CM_ERROR_MESSAGES
+			"POST",
+			self._cm("/consent-requests"),
+			token=self._consent_token(),
+			json=body,
+			error_messages=CM_ERROR_MESSAGES,
 		)
 		return self._parse(CMConsentRequest, result, "create consent request").model_dump()
 
@@ -746,6 +819,7 @@ class OpenG2PClient:
 		result = self._request(
 			"POST",
 			self._cm(f"/consent-requests/{request_id}/verify-otp"),
+			token=self._consent_token(),
 			json={"otp": str(otp)},
 			error_messages=CM_ERROR_MESSAGES,
 		)
@@ -754,29 +828,46 @@ class OpenG2PClient:
 	def cancel_consent_request(self, request_id) -> None:
 		"""Close a pending consent request; its code stops working."""
 		self._request(
-			"POST", self._cm(f"/consent-requests/{request_id}/cancel"), error_messages=CM_ERROR_MESSAGES
+			"POST",
+			self._cm(f"/consent-requests/{request_id}/cancel"),
+			token=self._consent_token(),
+			error_messages=CM_ERROR_MESSAGES,
 		)
 
 	def resend_otp(self, request_id) -> dict:
 		result = self._request(
-			"POST", self._cm(f"/consent-requests/{request_id}/resend-otp"), error_messages=CM_ERROR_MESSAGES
+			"POST",
+			self._cm(f"/consent-requests/{request_id}/resend-otp"),
+			token=self._consent_token(),
+			error_messages=CM_ERROR_MESSAGES,
 		)
 		return self._parse(CMConsentRequest, result, "resend OTP").model_dump()
 
 	def get_consent_request(self, request_id) -> dict:
 		result = self._request(
-			"GET", self._cm(f"/consent-requests/{request_id}"), error_messages=CM_ERROR_MESSAGES
+			"GET",
+			self._cm(f"/consent-requests/{request_id}"),
+			token=self._consent_token(),
+			error_messages=CM_ERROR_MESSAGES,
 		)
 		return self._parse(CMConsentRequest, result, "get consent request").model_dump()
 
 	def get_bindings(self) -> list[dict]:
 		"""What this partner may ask for: one binding per data controller, with its scopes and purposes."""
-		cache_key = "openg2p_partner_bindings"
+		cache_key = f"openg2p_partner_bindings:{self.effective_partner_id}"
 		cached = frappe.cache().get_value(cache_key)
 		if cached:
 			return cached
 
-		result = self._request("GET", self._cm("/bindings"), error_messages=CM_ERROR_MESSAGES) or []
+		result = (
+			self._request(
+				"GET",
+				self._cm("/bindings"),
+				token=self._consent_token(),
+				error_messages=CM_ERROR_MESSAGES,
+			)
+			or []
+		)
 		bindings = [self._parse(CMBinding, b, "bindings").model_dump() for b in result]
 		frappe.cache().set_value(cache_key, bindings, expires_in_sec=3600)
 		return bindings
@@ -786,6 +877,7 @@ class OpenG2PClient:
 		return self._request(
 			"POST",
 			self._cm(f"/consent-requests/{request_id}/evidence"),
+			token=self._consent_token(),
 			files={"file": (filename, content, content_type)},
 			data={"kind": kind},
 			error_messages=CM_ERROR_MESSAGES,
