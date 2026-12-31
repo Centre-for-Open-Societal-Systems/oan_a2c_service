@@ -218,6 +218,60 @@ def assert_can_work_lead(user=None) -> None:
 		frappe.throw(_("You can view leads but not change them."), frappe.PermissionError)
 
 
+def is_lead_assignee(lead_id: str | None, user: str | None = None) -> bool:
+	"""True when `user` is the lead's assigned_to user (source of truth on A2C Lead)."""
+	if not lead_id:
+		return False
+	user = user or frappe.session.user
+	assigned_to = frappe.db.get_value("A2C Lead", lead_id, "assigned_to")
+	return bool(assigned_to) and assigned_to == user
+
+
+def visit_schedule_actions(schedule, user: str | None = None) -> dict:
+	"""Compute allowed action flags for a visit schedule from real DocPerms and lead ownership.
+
+	Helpdesk (can work the lead, not its assignee): reschedule only.
+	Assigned agent (can work the lead, is lead.assigned_to): reschedule, complete, mark missed.
+	Terminal visits (Completed, Cancelled, Missed): no actions allowed.
+	Cancel is system-only and never exposed to users.
+	"""
+	from oan_a2c.a2c_marketplace.visit_status import (
+		allowed_next_statuses,
+		completed_visit_status,
+		is_terminal_visit_status,
+		missed_visit_status,
+	)
+
+	user = user or frappe.session.user
+	status = schedule.get("status") if isinstance(schedule, dict) else getattr(schedule, "status", None)
+	lead_id = schedule.get("lead") if isinstance(schedule, dict) else getattr(schedule, "lead", None)
+	is_terminal = is_terminal_visit_status(status)
+
+	if is_terminal or not lead_id:
+		return {
+			"is_terminal": is_terminal,
+			"can_reschedule": False,
+			"can_complete": False,
+			"can_mark_missed": False,
+			"allowed_statuses": [],
+		}
+
+	can_work = frappe.has_permission("A2C Lead", "work", user=user)
+	can_read_lead = frappe.has_permission("A2C Lead", "read", doc=lead_id, user=user)
+	can_write_schedule = frappe.has_permission("A2C Visit Schedule", "write", user=user)
+	can_manage = bool(can_work and can_read_lead and can_write_schedule)
+	can_record_outcome = bool(can_manage and is_lead_assignee(lead_id, user))
+	allowed = list(allowed_next_statuses(status)) if can_record_outcome else []
+
+	return {
+		"is_terminal": False,
+		"can_reschedule": can_manage,
+		"can_complete": completed_visit_status() in allowed,
+		"can_mark_missed": missed_visit_status() in allowed,
+		"allowed_statuses": allowed,
+	}
+
+
 def sync_lead_assignment_permission(doc, method=None):
 	"""doc_events hook on User: bind an agent to their assigned leads by a User Permission.
 

@@ -62,7 +62,14 @@ from oan_a2c.a2c_marketplace.permissions import (
 	is_platform_admin,
 	lead_worker_roles,
 	visible_lead_statuses,
+	visit_schedule_actions,
 	works_leads_only,
+)
+from oan_a2c.a2c_marketplace.visit_status import (
+	cancelled_visit_status,
+	initial_visit_status,
+	is_terminal_visit_status,
+	outcome_visit_statuses,
 )
 from oan_a2c.api.auth import (
 	_SYNTHETIC_USER_DOMAINS,
@@ -217,7 +224,7 @@ class GetVisitSchedulesSchema(BaseModel):
 
 class UpdateVisitScheduleStatusSchema(BaseModel):
 	schedule_id: str = Field(..., min_length=1)
-	status: Literal["Scheduled", "Completed", "Cancelled", "Missed"]
+	status: str = Field(..., min_length=1, max_length=140)
 
 
 def _latest_application_amounts(lead_ids: list[str]) -> dict[str, float]:
@@ -1915,7 +1922,7 @@ def schedule_visit(**kwargs):
 	schedule.meeting_location = meeting_location
 	schedule.notes = notes
 	schedule.scheduled_by = frappe.session.user
-	schedule.status = "Scheduled"
+	schedule.status = initial_visit_status()
 	schedule.insert(ignore_permissions=False)
 
 	# After the insert, so A2C's own checks run first; a refusal here rolls the insert back.
@@ -2012,6 +2019,7 @@ def get_visit_schedules(**kwargs):
 				schedule["scheduled_by"] = scheduler_map[raw_scheduler]
 			elif raw_scheduler.strip().lower().endswith(_SYNTHETIC_USER_DOMAINS):
 				schedule["scheduled_by"] = None
+		schedule.update(visit_schedule_actions(schedule))
 
 	total_pages = -(-total_count // page_length)
 	has_next = start + page_length < total_count
@@ -2039,8 +2047,10 @@ def get_visit_schedules(**kwargs):
 @handle_api_errors
 @api_doc(summary="Update a visit's status", tags=["CRM - Leads & Field Ops"])
 def update_visit_schedule_status(**kwargs):
-	"""
-	Updates the status of an A2C Visit Schedule (Scheduled, Completed, Cancelled, Missed).
+	"""Updates a visit schedule's outcome status for the lead's assigned agent.
+
+	Cancellation is system-only (when a lead enters a terminal status).
+	Terminal visits cannot transition to another status.
 	"""
 	schedule_id = kwargs.get("schedule_id")
 	status = kwargs.get("status")
@@ -2056,18 +2066,30 @@ def update_visit_schedule_status(**kwargs):
 		frappe.has_permission("A2C Lead", "read", throw=True)
 		frappe.throw(_("A2C Visit Schedule {0} not found").format(schedule_id), frappe.DoesNotExistError)
 
+	if status == cancelled_visit_status():
+		frappe.throw(_("Visits cannot be cancelled manually."), frappe.PermissionError)
+
 	schedule = frappe.get_doc("A2C Visit Schedule", schedule_id)
-	previous = schedule.status
-	# DA Services cannot reopen a cancelled visit.
-	if schedule.da_visit_id and previous == "Cancelled" and status != previous:
-		frappe.throw(_("Cannot update status of a {0} visit.").format(previous), frappe.ValidationError)
+	if is_terminal_visit_status(schedule.status):
+		frappe.throw(
+			_("Cannot update status of a {0} visit.").format(schedule.status), frappe.ValidationError
+		)
+
+	allowed = outcome_visit_statuses()
+	if status not in allowed:
+		frappe.throw(
+			_("Invalid visit status '{0}'.").format(status), frappe.ValidationError
+		)
+
+	actions = visit_schedule_actions(schedule)
+	if status not in actions["allowed_statuses"]:
+		frappe.throw(
+			_("Only the assigned agent can mark a visit as {0}.").format(_(status)),
+			frappe.PermissionError,
+		)
 
 	schedule.status = status
 	schedule.save(ignore_permissions=False)
-
-	if status == "Cancelled" and previous != status and schedule.da_visit_id:
-		if da_services_client.enabled():
-			da_services_client.cancel(schedule.da_visit_id)
 
 	return success_response(
 		data={"schedule_id": schedule_id, "new_status": status},
@@ -2085,22 +2107,26 @@ def update_visit_schedule_status(**kwargs):
 @handle_api_errors
 @api_doc(summary="Move a visit to a new time", tags=["CRM - Leads & Field Ops"])
 def reschedule_visit(**kwargs):
-	"""Move a Scheduled visit to a new date and time. The schedule id stays the same.
+	"""Move an open visit to a new date and time. The schedule id stays the same.
 
 	`administrative_area`, `meeting_location` and `notes` may be changed along with it.
 	"""
 	schedule_id = kwargs.get("schedule_id")
 
-	lead = frappe.db.get_value("A2C Visit Schedule", schedule_id, "lead")
-	frappe.has_permission("A2C Lead", "read", doc=lead, throw=True)
 	assert_can_work_lead()
+	frappe.has_permission("A2C Lead", "read", throw=True)
+	lead = frappe.db.get_value("A2C Visit Schedule", schedule_id, "lead")
 	if not lead:
 		frappe.throw(_("A2C Visit Schedule {0} not found").format(schedule_id), frappe.DoesNotExistError)
+	frappe.has_permission("A2C Lead", "read", doc=lead, throw=True)
 
 	schedule = frappe.get_doc("A2C Visit Schedule", schedule_id)
 	schedule.check_permission("write")
-	if schedule.status != "Scheduled":
-		frappe.throw(_("Only a Scheduled visit can be rescheduled."), frappe.ValidationError)
+	if schedule.status != initial_visit_status():
+		frappe.throw(
+			_("Only a {0} visit can be rescheduled.").format(_(initial_visit_status())),
+			frappe.ValidationError,
+		)
 
 	schedule.visit_date = kwargs.get("visit_date")
 	schedule.visit_time = kwargs.get("visit_time")

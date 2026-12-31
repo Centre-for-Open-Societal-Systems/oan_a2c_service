@@ -211,7 +211,60 @@ def set_lead_status(lead_id, status, reason=None):
 		frappe.local.form_dict = form_dict
 
 	log_lead_status_change(lead_id, status, reason)
+	if status in terminal_lead_statuses():
+		cancel_scheduled_visits_for_lead(lead_id)
 	return True
+
+
+def cancel_scheduled_visits_for_lead(lead_id: str) -> list[str]:
+	"""System-only cancel for all open visits when a lead enters a terminal lead status.
+
+	Saves through the Document lifecycle so `on_visit_update` queues the farmer
+	`visit_cancelled` SMS, and cancels the mirrored DA Services visit when `da_visit_id`
+	is set. Runs best-effort per visit so a DA outage never blocks closing a lead.
+	"""
+	from oan_a2c.a2c_marketplace.visit_status import cancelled_visit_status, initial_visit_status
+	from oan_a2c.api.v1 import da_services_client
+
+	if not lead_id:
+		return []
+
+	open_visits = frappe.get_all(
+		"A2C Visit Schedule",
+		filters={"lead": lead_id, "status": initial_visit_status()},
+		pluck="name",
+	)
+	if not open_visits:
+		return []
+
+	cancelled = []
+	cancelled_status = cancelled_visit_status()
+	actor = frappe.session.user
+	form_dict = frappe.local.form_dict
+	frappe.set_user("Administrator")  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
+	try:
+		for visit_name in open_visits:
+			sp = f"cancel_visit_{visit_name}".replace("-", "_")[:60]
+			frappe.db.savepoint(sp)
+			try:
+				visit = frappe.get_doc("A2C Visit Schedule", visit_name)
+				visit.status = cancelled_status
+				visit.flags.system_cancel = True
+				visit.save(ignore_permissions=True)
+				if visit.da_visit_id and da_services_client.enabled():
+					da_services_client.cancel(visit.da_visit_id)
+				cancelled.append(visit_name)
+			except Exception:
+				frappe.db.rollback(save_point=sp)
+				frappe.log_error(
+					title=f"System visit cancel failed | {visit_name}",
+					message=f"Could not cancel visit {visit_name} for terminal lead {lead_id}.\n"
+					+ frappe.get_traceback(),
+				)
+	finally:
+		frappe.set_user(actor)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
+		frappe.local.form_dict = form_dict
+	return cancelled
 
 
 def _farmer_profiles_for_lead(farmer_profile: str | None, consent_id: str | None) -> list[str]:
