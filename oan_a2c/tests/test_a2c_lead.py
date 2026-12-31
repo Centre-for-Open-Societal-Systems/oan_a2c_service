@@ -837,7 +837,7 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		for doctype, name in self._verifiable_cleanup:
 			if frappe.db.exists(doctype, name):
 				frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test teardown isolation
 
 	def test_schedule_visit_success(self):
 		"""Verifies schedule_visit creates a visit and the assigned agent can complete it."""
@@ -992,7 +992,7 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		self.assertEqual(res_from_missed["status"], "error")
 		self.assertEqual(res_from_missed["code"], "VALIDATION_ERROR")
 
-		# 6. System-cancelled visit is terminal and cannot be reopened
+		# 6. Administrator cannot cancel a visit manually (via API or direct save)
 		frappe.set_user("Administrator")
 		res3 = schedule_visit(
 			lead_id=self.lead_id,
@@ -1001,6 +1001,16 @@ class TestVisitScheduleAPI(unittest.TestCase):
 			administrative_area=area,
 		)
 		schedule_id_3 = res3["data"]["schedule_id"]
+		admin_api_cancel = update_visit_schedule_status(schedule_id=schedule_id_3, status="Cancelled")
+		self.assertEqual(admin_api_cancel["status"], "error")
+		self.assertEqual(admin_api_cancel["code"], "PERMISSION_ERROR")
+		visit_doc = frappe.get_doc("A2C Visit Schedule", schedule_id_3)
+		visit_doc.status = "Cancelled"
+		with self.assertRaises(frappe.PermissionError):
+			visit_doc.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("A2C Visit Schedule", schedule_id_3, "status"), "Scheduled")
+
+		# 7. System-cancelled visit is terminal and cannot be reopened
 		cancel_scheduled_visits_for_lead(self.lead_id)
 		self.assertEqual(frappe.db.get_value("A2C Visit Schedule", schedule_id_3, "status"), "Cancelled")
 		frappe.set_user(agent)
@@ -1116,7 +1126,7 @@ class TestLeadStatusUpdateAPI(unittest.TestCase):
 		for doctype, name in self._verifiable_cleanup:
 			if frappe.db.exists(doctype, name):
 				frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test teardown isolation
 
 	def test_verify_requires_completed_visit(self):
 		"""Manual Verified transition is rejected because verification is automatic."""
@@ -1375,7 +1385,7 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 			}
 		).insert(ignore_permissions=True)
 		cls.test_product = cls._product.name
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test fixture setup isolation
 
 	@classmethod
 	def tearDownClass(cls):
@@ -1386,7 +1396,7 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 			frappe.delete_doc("A2C Loan Product", cls._product.name, ignore_permissions=True, force=True)
 		if frappe.db.exists("A2C Participating Bank", cls._bank.name):
 			frappe.delete_doc("A2C Participating Bank", cls._bank.name, ignore_permissions=True, force=True)
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test fixture teardown isolation
 
 	def setUp(self):
 		frappe.set_user("Administrator")
@@ -1397,7 +1407,7 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 		for doctype, name in self._verifiable_cleanup:
 			if frappe.db.exists(doctype, name):
 				frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test teardown isolation
 
 	def test_comment_content_sanitization(self):
 		from oan_a2c.api.v1.leads import add_lead_comment
@@ -1493,7 +1503,7 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 
 		# Clean up
 		frappe.delete_doc("A2C Lead", lead_id, ignore_permissions=True, force=True)
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test cleanup isolation
 
 
 class TestLeadAssignmentPermissions(unittest.TestCase):

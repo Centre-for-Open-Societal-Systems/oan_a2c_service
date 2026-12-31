@@ -70,14 +70,6 @@
     "condition": "frappe.db.get_value(\"A2C Lead\", doc.lead, \"assigned_to\") == frappe.session.user",
     "next_state": "Missed",
     "state": "Scheduled"
-   },
-   {
-    "action": "Cancel",
-    "allow_self_approval": 1,
-    "allowed": "Administrator",
-    "condition": "",
-    "next_state": "Cancelled",
-    "state": "Scheduled"
    }
   ],
   "workflow_name": "A2C Visit Schedule Workflow",

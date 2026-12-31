@@ -218,13 +218,16 @@ def cancel_scheduled_visits_for_lead(lead_id: str) -> list[str]:
 	"""System-only cancel for all open visits when a lead enters a terminal lead status.
 
 	Idempotent: selects only visits still in the workflow's initial state, so repeat calls
-	send no second SMS and no second DA Services cancellation. Local workflow cancellation
-	is saved independently before the best-effort DA Services cancel, so a DA failure never
-	rolls back the local Cancelled state.
+	send no second SMS and no second DA Services cancellation. Uses the trusted in-process
+	`system_visit_cancel()` context (no Cancel transition is exposed in the Workflow).
+	Local cancellation is saved independently before the best-effort DA Services cancel, so
+	a DA failure never rolls back the local Cancelled state.
 	"""
-	from frappe.model.workflow import apply_workflow
-
-	from oan_a2c.a2c_marketplace.visit_status import initial_visit_status, system_cancel_action
+	from oan_a2c.a2c_marketplace.visit_status import (
+		cancelled_visit_status,
+		initial_visit_status,
+		system_visit_cancel,
+	)
 	from oan_a2c.api.v1 import da_services_client
 
 	if not lead_id:
@@ -238,7 +241,7 @@ def cancel_scheduled_visits_for_lead(lead_id: str) -> list[str]:
 	if not open_visits:
 		return []
 
-	cancel_action = system_cancel_action()
+	cancelled_status = cancelled_visit_status()
 	cancelled = []
 	actor = frappe.session.user
 	form_dict = frappe.local.form_dict
@@ -251,7 +254,9 @@ def cancel_scheduled_visits_for_lead(lead_id: str) -> list[str]:
 			try:
 				visit = frappe.get_doc("A2C Visit Schedule", visit_name)
 				da_visit_id = visit.da_visit_id
-				apply_workflow(visit, cancel_action)
+				with system_visit_cancel():
+					visit.status = cancelled_status
+					visit.save(ignore_permissions=True)
 				cancelled.append(visit_name)
 			except Exception:
 				frappe.db.rollback(save_point=sp)

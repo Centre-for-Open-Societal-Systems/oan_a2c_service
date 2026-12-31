@@ -168,7 +168,7 @@ fixtures = [
 	},
 	{
 		"dt": "Workflow Action Master",
-		"filters": [["name", "in", ["Complete", "Mark Missed", "Cancel"]]],
+		"filters": [["name", "in", ["Complete", "Mark Missed"]]],
 	},
 	{
 		"dt": "Workflow",

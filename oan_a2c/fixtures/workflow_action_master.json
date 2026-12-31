@@ -86,13 +86,6 @@
  {
   "docstatus": 0,
   "doctype": "Workflow Action Master",
-  "modified": "2026-12-31 00:00:00.000000",
-  "name": "Cancel",
-  "workflow_action_name": "Cancel"
- },
- {
-  "docstatus": 0,
-  "doctype": "Workflow Action Master",
   "modified": "2026-06-29 12:43:23.681578",
   "name": "Assign to Bank Agent",
   "workflow_action_name": "Assign to Bank Agent"

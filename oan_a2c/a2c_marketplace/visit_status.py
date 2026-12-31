@@ -2,16 +2,25 @@
 
 States, terminal states (states with no outgoing transition), and categories are read from
 the `A2C Visit Schedule Workflow` record and its `Workflow State.style` values — no
-hardcoded status names or substring checks.
+hardcoded status names or substring checks. Also validates that the Workflow states stay
+in sync with the DocType's `status` Select options.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 import frappe
+from frappe import _
 
 from oan_a2c.api.utils import get_workflow_definition
 
 DOCTYPE = "A2C Visit Schedule"
+
+# Trusted in-process guard for system-only visit cancellation.
+# Cannot be set through Desk, RPC, form_dict, or document payloads.
+_SYSTEM_VISIT_CANCEL: ContextVar[bool] = ContextVar("a2c_system_visit_cancel", default=False)
 
 # Maps Workflow State style to the semantic category returned to clients.
 _TERMINAL_STYLE_CATEGORIES = {
@@ -21,11 +30,38 @@ _TERMINAL_STYLE_CATEGORIES = {
 }
 
 
+@contextmanager
+def system_visit_cancel():
+	"""Mark the current server execution context as trusted system visit cancellation."""
+	token = _SYSTEM_VISIT_CANCEL.set(True)
+	try:
+		yield
+	finally:
+		_SYSTEM_VISIT_CANCEL.reset(token)
+
+
+def is_system_visit_cancel() -> bool:
+	"""True only inside `system_visit_cancel()`."""
+	return _SYSTEM_VISIT_CANCEL.get()
+
+
 def _workflow() -> dict:
 	workflow = get_workflow_definition(DOCTYPE)
 	if not workflow:
-		frappe.throw(f"Active Workflow for {DOCTYPE} is not configured.")
+		frappe.throw(_("Active Workflow for {0} is not configured.").format(DOCTYPE))
+	_validate_workflow_matches_meta(workflow)
 	return workflow
+
+
+def _validate_workflow_matches_meta(workflow: dict) -> None:
+	"""Ensure active Workflow states match the DocType's `status` Select options."""
+	field = frappe.get_meta(DOCTYPE).get_field("status")
+	meta_options = (
+		{opt.strip() for opt in (field.options or "").splitlines() if opt.strip()} if field else set()
+	)
+	workflow_states = {row["state"] for row in workflow.get("states", []) if row.get("state")}
+	if meta_options and workflow_states != meta_options:
+		frappe.throw(_("Workflow states for {0} do not match its status field options.").format(DOCTYPE))
 
 
 def _states() -> list[dict]:
@@ -45,7 +81,7 @@ def initial_visit_status() -> str:
 	"""The first state in the active workflow."""
 	states = visit_statuses()
 	if not states:
-		frappe.throw(f"Workflow states for {DOCTYPE} are not configured.")
+		frappe.throw(_("Workflow states for {0} are not configured.").format(DOCTYPE))
 	return states[0]
 
 
@@ -81,16 +117,6 @@ def cancelled_visit_status() -> str:
 		if _state_style(state) == "Danger":
 			return state
 	raise ValueError(f"No terminal Danger (cancelled) state configured in {DOCTYPE} Workflow.")
-
-
-def system_cancel_action() -> str:
-	"""The workflow action that moves the initial state to the cancellation state."""
-	initial = initial_visit_status()
-	cancelled = cancelled_visit_status()
-	for row in _transitions():
-		if row["state"] == initial and row["next_state"] == cancelled:
-			return row["action"]
-	raise ValueError(f"No workflow transition from {initial} to {cancelled} configured on {DOCTYPE}.")
 
 
 def outcome_visit_statuses() -> tuple[str, ...]:
