@@ -273,12 +273,12 @@ def _enrich_products_with_saved_flag(products: list[dict]) -> None:
 
 
 def _enrich_products_with_application_counts(products: list[dict]) -> None:
-	"""Batch attach applications_count per product if caller is a bank user or admin."""
+	"""Batch attach applications_count per product if caller is a bank user or admin with read access."""
 	if not products:
 		return
 	user = frappe.session.user
 	is_bank_user = bool(get_user_bank(user)) or is_platform_admin(user)
-	if not is_bank_user:
+	if not is_bank_user or not frappe.has_permission("A2C Loan Application", "read"):
 		return
 
 	product_names = [p["name"] for p in products if p.get("name")]
