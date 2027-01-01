@@ -821,7 +821,7 @@ def request_otp(**kwargs):
 		doc = frappe.new_doc("A2C Consent Request")
 		doc.farmer = farmer["internal_record_id"]
 		doc.farmer_fayda_id = fayda_id
-		doc.partner = client.settings.partner_id
+		doc.partner = client.effective_partner_id
 		if kwargs.get("consent_type"):
 			doc.consent_type = kwargs.get("consent_type")
 		if lead_id:

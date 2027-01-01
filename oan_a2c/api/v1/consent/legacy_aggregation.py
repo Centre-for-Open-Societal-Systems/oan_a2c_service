@@ -20,7 +20,7 @@ def fetch_farmer_profile(client, national_digits, consent_id, error_messages) ->
 	"""Query the Aggregation Layer under a granted consent; returns a composite-shaped `message`."""
 	settings = client.settings
 	body = {
-		"header": {"sender_id": settings.partner_id, "receiver_id": "aggregation-layer"},
+		"header": {"sender_id": client.effective_partner_id, "receiver_id": "aggregation-layer"},
 		"message": {
 			"transaction_id": frappe.generate_hash(length=20),
 			"search_request": [
@@ -44,6 +44,7 @@ def fetch_farmer_profile(client, national_digits, consent_id, error_messages) ->
 	result = client._request(
 		"POST",
 		f"{settings.composite_url}/dci/registry/sync/search",
+		token=client._consent_token(),
 		json=body,
 		error_messages=error_messages,
 	)
