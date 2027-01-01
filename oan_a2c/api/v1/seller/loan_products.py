@@ -427,24 +427,28 @@ def list_products(
 	if products:
 		product_names = [p["name"] for p in products]
 
-		# Batch fetch categories for each product (get_list applies the bank scope).
-		cat_rows = frappe.get_list(
-			"A2C Term Relationship",
-			filters={"loan_product": ["in", product_names], "term_type": "Category"},
-			fields=["loan_product", "term_category"],
-		)
+		# Batch fetch categories for each product when the caller may read them.
 		categories_map = {}
-		for row in cat_rows:
-			categories_map.setdefault(row.loan_product, []).append(row.term_category)
+		if frappe.has_permission("A2C Term Relationship", "read"):
+			cat_rows = frappe.get_list(
+				"A2C Term Relationship",
+				filters={"loan_product": ["in", product_names], "term_type": "Category"},
+				fields=["loan_product", "term_category"],
+			)
+			for row in cat_rows:
+				categories_map.setdefault(row.loan_product, []).append(row.term_category)
 
-		# Batch fetch application counts. get_list enforces DocPerm + bank scope.
-		app_counts = frappe.get_list(
-			"A2C Loan Application",
-			filters={"loan_product": ["in", product_names]},
-			fields=["loan_product", {"COUNT": "*", "as": "count"}],
-			group_by="loan_product",
-		)
-		counts_map = {row.loan_product: row.get("count") for row in app_counts}
+		# Batch fetch application counts only when the caller may read applications.
+		can_read_applications = frappe.has_permission("A2C Loan Application", "read")
+		counts_map = {}
+		if can_read_applications:
+			app_counts = frappe.get_list(
+				"A2C Loan Application",
+				filters={"loan_product": ["in", product_names]},
+				fields=["loan_product", {"COUNT": "*", "as": "count"}],
+				group_by="loan_product",
+			)
+			counts_map = {row.loan_product: row.get("count") for row in app_counts}
 
 		# Batch resolve bank display names for the result rows. A2C Participating Bank
 		# is the public lender directory (not bank-scoped), so get_all is fine.
@@ -460,7 +464,8 @@ def list_products(
 
 		for p in products:
 			p["categories"] = categories_map.get(p["name"], [])
-			p["applications_count"] = counts_map.get(p["name"], 0)
+			if can_read_applications:
+				p["applications_count"] = counts_map.get(p["name"], 0)
 			p["bank_name"] = bank_name_map.get(p.get("bank"))
 
 	total_pages = -(-total_records // page_size)
