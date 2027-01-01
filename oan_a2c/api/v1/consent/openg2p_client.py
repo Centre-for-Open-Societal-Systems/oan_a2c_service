@@ -30,6 +30,7 @@ import jwt
 import requests
 from frappe import _
 from frappe.utils import now_datetime
+from oan_auth_service.api import operational_log as oplog
 from oan_auth_service.api.utils import to_tz_aware_iso
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
@@ -232,6 +233,8 @@ class CMBinding(DriftWarnModel):
 # OTP provider's wrong/expired-code reasons on verify — is surfaced as sent.
 CM_ERROR_MESSAGES = {
 	"otp_unavailable": "The OTP service is unavailable. Please try again later.",
+	"otp_delivery_unavailable": "The OTP could not be delivered right now. Please try again later.",
+	"otp_delivery_rejected": "The OTP could not be delivered. Please contact the administrator.",
 	"subject_otp_limit_reached": "Too many OTPs have been sent to this farmer. Please try again later.",
 	"resend_too_soon": "Please wait a minute before requesting another OTP.",
 	"resend_limit_reached": "No more codes can be sent for this consent request.",
@@ -459,10 +462,9 @@ class OpenG2PClient:
 			frappe.cache().delete_value("cb:openg2p_fails")
 			return response.json() if response.content else {}
 
-		frappe.log_error(
-			f"OpenG2P returned {response.status_code} on {url}: {response.text[:1000]}",
+		oplog.log_error(
 			"OpenG2P Error",
-			defer_insert=True,
+			f"OpenG2P returned {response.status_code} on {url}: {response.text[:1000]}",
 		)
 		try:
 			body = response.json()
