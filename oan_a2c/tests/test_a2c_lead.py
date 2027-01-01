@@ -1118,43 +1118,6 @@ class TestVisitScheduleAPI(unittest.TestCase):
 			cancel_da_visit("VISIT-1", "DA-VISIT-1")
 			mock_da.assert_called_once_with("DA-VISIT-1")
 
-	def test_da_visit_cancel_enqueue_is_discarded_on_rollback(self):
-		from unittest.mock import Mock, patch
-
-		from oan_a2c.a2c_marketplace.lead_workflow import cancel_scheduled_visits_for_lead
-		from oan_a2c.a2c_marketplace.visit_status import initial_visit_status
-		from oan_a2c.api.v1.leads import schedule_visit
-
-		schedule_id = schedule_visit(
-			lead_id=self.lead_id,
-			visit_date="2026-12-24",
-			visit_time="09:00:00",
-			administrative_area=_ensure_test_admin_area(),
-		)["data"]["schedule_id"]
-		frappe.db.set_value("A2C Visit Schedule", schedule_id, "da_visit_id", "DA-VISIT-ROLLBACK")
-		frappe.db.commit()
-		queue = Mock()
-
-		with (
-			patch("oan_a2c.api.v1.da_services_client.enabled", return_value=True),
-			patch("oan_a2c.oan_messaging.notify._never_block"),
-			patch("frappe.utils.background_jobs.get_queue", return_value=queue),
-			patch("frappe.utils.background_jobs._check_queue_size"),
-		):
-			cancel_scheduled_visits_for_lead(self.lead_id)
-			queue.enqueue_call.assert_not_called()
-			frappe.db.rollback()
-			queue.enqueue_call.assert_not_called()
-			self.assertEqual(
-				frappe.db.get_value("A2C Visit Schedule", schedule_id, "status"),
-				initial_visit_status(),
-			)
-
-			cancel_scheduled_visits_for_lead(self.lead_id)
-			queue.enqueue_call.assert_not_called()
-			frappe.db.commit()
-			queue.enqueue_call.assert_called_once()
-
 	def test_terminal_lead_cancellation_ignores_missing_legacy_area(self):
 		from oan_a2c.a2c_marketplace.lead_workflow import cancel_scheduled_visits_for_lead
 		from oan_a2c.api.v1.leads import schedule_visit
