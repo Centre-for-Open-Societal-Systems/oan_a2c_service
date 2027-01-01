@@ -1,5 +1,6 @@
 import frappe
 from frappe import _
+from oan_auth_service.api import operational_log as oplog
 from oan_auth_service.api.iam_users import LoginDenied
 from oan_auth_service.api.router import prefixed
 from oan_auth_service.api.utils import (
@@ -280,24 +281,78 @@ def user_by_email(email: str | None) -> str | None:
 	return frappe.db.exists("User", email) or frappe.db.get_value("User", {"oan_login_email": email}, "name")
 
 
-def _phone_number(user) -> str | None:
-	"""The number on the account, else the one the staff member's registry holds.
+def _clean_email(value: str | None) -> str | None:
+	"""Return a lowercased real email address, or None when blank or synthetic."""
+	email = (value or "").strip().lower()
+	if not email or email.endswith(_SYNTHETIC_USER_DOMAINS):
+		return None
+	return email
 
-	A staff sign-in often carries no `phone_number` claim, while the Participant Registry
-	or DA registry has the number.
+
+def _registry_identity(user) -> tuple[str, str] | None:
+	"""Return `(source, id)` when `user`'s identity comes from a registry, else None.
+
+	Decided from identity bindings and registry IDs, never role names.
 	"""
-	from oan_a2c.a2c_marketplace.registry_agents import registry_mobile
+	username = (getattr(user, "username", None) or "").strip().upper()
+	da_id = (getattr(user, "da_registry_id", None) or "").strip().upper()
+	if get_user_bank(user.name) and username.startswith("PS-"):
+		return "staff", username
+	if da_id or username.startswith("DA-"):
+		return "da", da_id or username
+	farmer_profile = get_user_farmer_profile(user.name)
+	if farmer_profile:
+		return "farmer", farmer_profile
+	return None
 
-	number = user.mobile_no or user.phone
-	# Only staff read leads; a farmer is in neither registry.
-	if number or not frappe.has_permission("A2C Lead", "read"):
-		return number
+
+def _registry_personal_info(user, source: str, registry_id: str) -> dict | None:
+	"""Read personal fields strictly from the user's registry record.
+
+	Returns None when the lookup fails or no record is found (after logging via oplog)
+	so the caller can fall back to the local Frappe User record. When the registry answers
+	successfully, returns all fields as-is with no per-field Frappe fallback.
+	"""
 	try:
-		return registry_mobile(user.name)
+		if source == "farmer":
+			fp = frappe.db.get_value(
+				"A2C Farmer Profile",
+				registry_id,
+				["first_name", "last_name", "email", "gender", "phone_number", "language"],
+				as_dict=True,
+			)
+			if not fp:
+				raise LookupError(f"Farmer profile '{registry_id}' not found")
+			full_name = (
+				" ".join(
+					str(fp.get(k) or "").strip()
+					for k in ("first_name", "last_name")
+					if str(fp.get(k) or "").strip()
+				)
+				or None
+			)
+			return {
+				"full_name": full_name,
+				"email_address": _clean_email(fp.get("email")),
+				"gender": str(fp.get("gender") or "").strip() or None,
+				"phone_number": str(fp.get("phone_number") or "").strip() or None,
+				"language": _language_display_name(fp.get("language")),
+			}
+
+		from oan_a2c.a2c_marketplace.registry_agents import registry_profile
+
+		record = registry_profile(user.name, source=source, registry_id=registry_id)
+		return {
+			"full_name": record.get("full_name"),
+			"email_address": _clean_email(record.get("email")),
+			"gender": record.get("gender"),
+			"phone_number": record.get("phone_number"),
+			"language": _language_display_name(record.get("language")),
+		}
 	except Exception:
-		# The profile still opens when the registry is down or not configured.
+		# The profile still opens when the registry is down, unconfigured, or has no record.
 		frappe.clear_last_message()
-		frappe.log_error(frappe.get_traceback(), "Profile: registry phone lookup", defer_insert=True)
+		oplog.log_error(f"Profile: {source} registry lookup failed", defer_insert=True)
 		return None
 
 
@@ -328,6 +383,21 @@ def get_user_profile():
 	# `<hash>@id.openagrinet.internal` id, which the UI showed as the email (A2C-598).
 	employee_id = getattr(user, "employee_id", None) or getattr(user, "employee", None) or account_email(user)
 
+	identity = _registry_identity(user)
+	registry_info = _registry_personal_info(user, *identity) if identity else None
+
+	if registry_info is not None:
+		personal_fields = registry_info
+	else:
+		personal_fields = {
+			"full_name": user.full_name,
+			# The address the user signed up with, not the synthetic account id (A2C-596).
+			"email_address": account_email(user),
+			"gender": getattr(user, "gender", None),
+			"phone_number": user.mobile_no or user.phone,
+			"language": _language_display_name(getattr(user, "language", None)),
+		}
+
 	member_since = ""
 	if getattr(user, "creation", None):
 		try:
@@ -339,12 +409,7 @@ def get_user_profile():
 		data={
 			"personal_information": {
 				"user_image": getattr(user, "user_image", None),
-				"full_name": user.full_name,
-				# The address the user signed up with, not the synthetic account id (A2C-596).
-				"email_address": account_email(user),
-				"gender": getattr(user, "gender", None),
-				"phone_number": _phone_number(user),
-				"language": _language_display_name(getattr(user, "language", None)),
+				**personal_fields,
 			},
 			"account_information": {
 				"user_role": user_role_label,

@@ -30,6 +30,7 @@ import jwt
 import requests
 from frappe import _
 from frappe.utils import now_datetime
+from oan_auth_service.api import operational_log as oplog
 from oan_auth_service.api.utils import to_tz_aware_iso
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
@@ -232,6 +233,8 @@ class CMBinding(DriftWarnModel):
 # OTP provider's wrong/expired-code reasons on verify — is surfaced as sent.
 CM_ERROR_MESSAGES = {
 	"otp_unavailable": "The OTP service is unavailable. Please try again later.",
+	"otp_delivery_unavailable": "The OTP could not be delivered right now. Please try again later.",
+	"otp_delivery_rejected": "The OTP could not be delivered. Please contact the administrator.",
 	"subject_otp_limit_reached": "Too many OTPs have been sent to this farmer. Please try again later.",
 	"resend_too_soon": "Please wait a minute before requesting another OTP.",
 	"resend_limit_reached": "No more codes can be sent for this consent request.",
@@ -459,10 +462,9 @@ class OpenG2PClient:
 			frappe.cache().delete_value("cb:openg2p_fails")
 			return response.json() if response.content else {}
 
-		frappe.log_error(
-			f"OpenG2P returned {response.status_code} on {url}: {response.text[:1000]}",
+		oplog.log_error(
 			"OpenG2P Error",
-			defer_insert=True,
+			f"OpenG2P returned {response.status_code} on {url}: {response.text[:1000]}",
 		)
 		try:
 			body = response.json()
@@ -776,6 +778,70 @@ class OpenG2PClient:
 	def _cm(self, path):
 		return f"{self.settings.consent_manager_url}/consent/v1/partner-portal{path}"
 
+	def default_purpose(self, bindings: list[dict] | None = None) -> str:
+		"""Resolve the partner's purpose when the caller did not specify one.
+
+		Uses the calling partner's own allowed purposes: returns the sole purpose if
+		there is exactly one, asks the caller to choose when there are several, and
+		fails closed when none are configured.
+		"""
+		source = self.get_bindings() if bindings is None else bindings
+		purposes = list(dict.fromkeys(p for b in source for p in b.get("allowed_purposes") or []))
+		if len(purposes) == 1:
+			return purposes[0]
+		if len(purposes) > 1:
+			frappe.throw(_("Please select a consent reason."), frappe.ValidationError)
+		frappe.throw(
+			_("No consent purposes are configured for your partner. Please contact the administrator."),
+			frappe.ValidationError,
+		)
+
+	def subject_id_type_for_partner(
+		self,
+		national_id,
+		purpose: str,
+		selected_scopes: dict[str, list[str]] | None = None,
+		bindings: list[dict] | None = None,
+	) -> str:
+		"""Choose a subject ID type accepted by the calling partner's active bindings."""
+		preferred = subject_id_type_for(national_id)
+		source = self.get_bindings() if bindings is None else bindings
+		active_bindings = [
+			b
+			for b in source
+			if (not (b.get("allowed_purposes") or []) or purpose in b["allowed_purposes"])
+			and b.get("allowed_data_scopes")
+			and (selected_scopes is None or b["data_controller"] in selected_scopes)
+		]
+		restricted = [
+			list(dict.fromkeys(b["allowed_subject_id_types"]))
+			for b in active_bindings
+			if b.get("allowed_subject_id_types")
+		]
+		if not restricted:
+			return preferred
+		allowed = [t for t in restricted[0] if all(t in r for r in restricted[1:])]
+		if not allowed:
+			frappe.throw(
+				_("Your partner's policies do not share any allowed subject ID type."),
+				frappe.ValidationError,
+			)
+		if preferred in allowed:
+			return preferred
+		if is_farmer_id(national_id):
+			candidates = ("farmer_id",)
+		else:
+			candidates = ("fayda_fan", "fayda_fan_id", "fayda_fin", "fin", "uin", "national_id")
+		for item in allowed:
+			if item.lower() in candidates:
+				return item
+		frappe.throw(
+			_("Subject ID type '{0}' is not allowed by your partner's policy (allowed: {1}).").format(
+				preferred, ", ".join(allowed)
+			),
+			frappe.ValidationError,
+		)
+
 	def create_otp_request(
 		self,
 		national_id,
@@ -790,13 +856,16 @@ class OpenG2PClient:
 		that allows our purpose contributes its data controller and allowed scopes (all of
 		them by default, or narrowed to `selected_scopes` when the caller specifies them).
 		"""
-		purpose = purpose or self.settings.purpose_code or "loan_origination"
+		bindings = self.get_bindings()
+		purpose = purpose or self.default_purpose(bindings)
 		grants = self.otp_grants(purpose, selected_scopes)
 
 		body = {
 			"method": "otp",
 			"subject_id": {
-				"type": subject_id_type_for(national_id),
+				"type": self.subject_id_type_for_partner(
+					national_id, purpose, selected_scopes, bindings=bindings
+				),
 				"value": _fayda_digits(national_id),
 			},
 			"purpose": {"code": purpose},
@@ -914,7 +983,7 @@ class OpenG2PClient:
 	# Agri Stack composite — farmer data
 	# -------------------------------------------------------------------------
 
-	def fetch_farmer_profile(self, national_id, consent_id) -> dict:
+	def fetch_farmer_profile(self, national_id, consent_id, purpose: str | None = None) -> dict:
 		"""Query the composite use case under a granted consent; returns the response `message`
 		(`sources` status per registry, `data` the mapped result).
 
@@ -926,7 +995,9 @@ class OpenG2PClient:
 		if self.legacy_aggregation:
 			from .legacy_aggregation import fetch_farmer_profile
 
-			return fetch_farmer_profile(self, _fayda_digits(national_id), consent_id, AL_ERROR_MESSAGES)
+			return fetch_farmer_profile(
+				self, _fayda_digits(national_id), consent_id, AL_ERROR_MESSAGES, purpose=purpose
+			)
 
 		# No per-bank signing key mechanism exists in A2C (only the global
 		# A2C OpenG2P Settings keypair), so refuse to sign composite queries as
