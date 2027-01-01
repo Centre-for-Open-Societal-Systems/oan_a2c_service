@@ -30,7 +30,9 @@ class A2CVisitSchedule(Document):
 	def validate_lead_not_frozen(self):
 		if not self.is_new() or not self.lead:
 			return
-		lead_status = frappe.db.get_value("A2C Lead", self.lead, "status")
+		lead_status = frappe.db.get_value("A2C Lead", self.lead, "status", for_update=True)
+		if not lead_status:
+			frappe.throw(_("A2C Lead {0} not found").format(self.lead), frappe.DoesNotExistError)
 		if lead_status in terminal_lead_statuses():
 			frappe.throw(
 				_("Visit cannot be scheduled because the lead is already {0}.").format(_(lead_status)),

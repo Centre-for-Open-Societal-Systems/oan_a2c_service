@@ -1905,7 +1905,7 @@ def schedule_visit(**kwargs):
 	frappe.has_permission("A2C Lead", "read", doc=lead_id, throw=True)
 	frappe.has_permission("A2C Visit Schedule", "create", throw=True)
 
-	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status")
+	lead_status = frappe.db.get_value("A2C Lead", lead_id, "status", for_update=True)
 	if not lead_status:
 		frappe.throw(_("A2C Lead {0} not found").format(lead_id), frappe.DoesNotExistError)
 	if lead_status in terminal_lead_statuses():
