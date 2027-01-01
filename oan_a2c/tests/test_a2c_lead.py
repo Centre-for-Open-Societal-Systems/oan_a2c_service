@@ -1207,7 +1207,7 @@ class TestLeadStatusUpdateAPI(unittest.TestCase):
 		cls.lead.status = "Active"
 		cls.lead.insert(ignore_permissions=True)
 		cls.lead_id = cls.lead.name
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test fixture setup isolation
 
 	@classmethod
 	def tearDownClass(cls):
@@ -1400,7 +1400,7 @@ class TestLeadAssignmentAPI(unittest.TestCase):
 					}
 				).insert(ignore_permissions=True)
 
-			frappe.db.commit()
+			frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test fixture setup isolation
 
 			res = get_assignable_users()
 			self.assertTrue(len(res["data"]) >= 1)
