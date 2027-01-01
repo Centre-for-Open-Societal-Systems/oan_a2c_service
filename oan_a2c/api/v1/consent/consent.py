@@ -397,10 +397,7 @@ def _resolve_consent_options(
 			frappe.ValidationError,
 		)
 
-	needs_bindings = (
-		consent_reason_id is not None or allowed_data_field_ids is not None or validity_months is not None
-	)
-	bindings = client.get_bindings() if needs_bindings else []
+	bindings = client.get_bindings()
 
 	purpose: str | None = None
 	if consent_reason_id is not None:
@@ -409,7 +406,7 @@ def _resolve_consent_options(
 			frappe.throw(_("Invalid consent reason."), frappe.ValidationError)
 		purpose = purposes[consent_reason_id - 1]
 
-	effective_purpose = purpose or client.settings.purpose_code or "loan_origination"
+	effective_purpose = purpose or client.default_purpose(bindings)
 
 	selected_scopes: dict[str, list[str]] | None = None
 	if consent_type != "baseline" and allowed_data_field_ids is not None:
@@ -550,7 +547,7 @@ def _open_cm_request(client, open_request):
 def _same_selection(client, cm_request, options) -> bool:
 	"""True when `options` ask for what `cm_request` already asks for, in any order."""
 	purpose, selected_scopes, validity_months = options
-	purpose = purpose or client.settings.purpose_code or "loan_origination"
+	purpose = purpose or client.default_purpose()
 
 	def fields(grants):
 		return {(g["data_controller"], scope) for g in grants for scope in g["data_scopes"]}
@@ -803,7 +800,7 @@ def request_otp(**kwargs):
 
 		if open_request and cm_open and cm_open["status"] == "pending":
 			# Fail on a selection with nothing to ask for while the old code still works.
-			client.otp_grants(purpose or client.settings.purpose_code or "loan_origination", selected_scopes)
+			client.otp_grants(purpose or client.default_purpose(), selected_scopes)
 			_cancel_replaced_request(client, open_request)
 
 		# Open the pending consent request.

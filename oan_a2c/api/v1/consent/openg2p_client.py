@@ -776,6 +776,70 @@ class OpenG2PClient:
 	def _cm(self, path):
 		return f"{self.settings.consent_manager_url}/consent/v1/partner-portal{path}"
 
+	def default_purpose(self, bindings: list[dict] | None = None) -> str:
+		"""Resolve the partner's purpose when the caller did not specify one.
+
+		Uses the calling partner's own allowed purposes: returns the sole purpose if
+		there is exactly one, asks the caller to choose when there are several, and
+		fails closed when none are configured.
+		"""
+		source = self.get_bindings() if bindings is None else bindings
+		purposes = list(dict.fromkeys(p for b in source for p in b.get("allowed_purposes") or []))
+		if len(purposes) == 1:
+			return purposes[0]
+		if len(purposes) > 1:
+			frappe.throw(_("Please select a consent reason."), frappe.ValidationError)
+		frappe.throw(
+			_("No consent purposes are configured for your partner. Please contact the administrator."),
+			frappe.ValidationError,
+		)
+
+	def subject_id_type_for_partner(
+		self,
+		national_id,
+		purpose: str,
+		selected_scopes: dict[str, list[str]] | None = None,
+		bindings: list[dict] | None = None,
+	) -> str:
+		"""Choose a subject ID type accepted by the calling partner's active bindings."""
+		preferred = subject_id_type_for(national_id)
+		source = self.get_bindings() if bindings is None else bindings
+		active_bindings = [
+			b
+			for b in source
+			if (not (b.get("allowed_purposes") or []) or purpose in b["allowed_purposes"])
+			and b.get("allowed_data_scopes")
+			and (selected_scopes is None or b["data_controller"] in selected_scopes)
+		]
+		restricted = [
+			list(dict.fromkeys(b["allowed_subject_id_types"]))
+			for b in active_bindings
+			if b.get("allowed_subject_id_types")
+		]
+		if not restricted:
+			return preferred
+		allowed = [t for t in restricted[0] if all(t in r for r in restricted[1:])]
+		if not allowed:
+			frappe.throw(
+				_("Your partner's policies do not share any allowed subject ID type."),
+				frappe.ValidationError,
+			)
+		if preferred in allowed:
+			return preferred
+		if is_farmer_id(national_id):
+			candidates = ("farmer_id",)
+		else:
+			candidates = ("fayda_fan", "fayda_fan_id", "fayda_fin", "fin", "uin", "national_id")
+		for item in allowed:
+			if item.lower() in candidates:
+				return item
+		frappe.throw(
+			_("Subject ID type '{0}' is not allowed by your partner's policy (allowed: {1}).").format(
+				preferred, ", ".join(allowed)
+			),
+			frappe.ValidationError,
+		)
+
 	def create_otp_request(
 		self,
 		national_id,
@@ -790,13 +854,16 @@ class OpenG2PClient:
 		that allows our purpose contributes its data controller and allowed scopes (all of
 		them by default, or narrowed to `selected_scopes` when the caller specifies them).
 		"""
-		purpose = purpose or self.settings.purpose_code or "loan_origination"
+		bindings = self.get_bindings()
+		purpose = purpose or self.default_purpose(bindings)
 		grants = self.otp_grants(purpose, selected_scopes)
 
 		body = {
 			"method": "otp",
 			"subject_id": {
-				"type": subject_id_type_for(national_id),
+				"type": self.subject_id_type_for_partner(
+					national_id, purpose, selected_scopes, bindings=bindings
+				),
 				"value": _fayda_digits(national_id),
 			},
 			"purpose": {"code": purpose},
