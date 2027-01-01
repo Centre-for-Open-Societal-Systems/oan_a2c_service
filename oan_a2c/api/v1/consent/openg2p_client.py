@@ -914,7 +914,7 @@ class OpenG2PClient:
 	# Agri Stack composite — farmer data
 	# -------------------------------------------------------------------------
 
-	def fetch_farmer_profile(self, national_id, consent_id) -> dict:
+	def fetch_farmer_profile(self, national_id, consent_id, purpose: str | None = None) -> dict:
 		"""Query the composite use case under a granted consent; returns the response `message`
 		(`sources` status per registry, `data` the mapped result).
 
@@ -926,7 +926,9 @@ class OpenG2PClient:
 		if self.legacy_aggregation:
 			from .legacy_aggregation import fetch_farmer_profile
 
-			return fetch_farmer_profile(self, _fayda_digits(national_id), consent_id, AL_ERROR_MESSAGES)
+			return fetch_farmer_profile(
+				self, _fayda_digits(national_id), consent_id, AL_ERROR_MESSAGES, purpose=purpose
+			)
 
 		# No per-bank signing key mechanism exists in A2C (only the global
 		# A2C OpenG2P Settings keypair), so refuse to sign composite queries as

@@ -1178,7 +1178,9 @@ def submit_consent(**kwargs):
 		cr_doc.save(ignore_permissions=False)
 
 		# Composite call — the farmer's registry data under the granted consent.
-		record = OpenG2PClient().fetch_farmer_profile(cr_doc.farmer_fayda_id, cr_doc.openg2p_consent_id)
+		record = OpenG2PClient().fetch_farmer_profile(
+			cr_doc.farmer_fayda_id, cr_doc.openg2p_consent_id, purpose=cr_doc.purpose
+		)
 		profile_fields = extract_profile_fields(record)
 		full_name = f"{profile_fields['first_name']} {profile_fields.get('last_name', '')}".strip()
 

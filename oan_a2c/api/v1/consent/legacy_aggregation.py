@@ -16,7 +16,9 @@ from frappe import _
 from oan_a2c.patches.migrate_legacy_beneficiary360_to_composite import _convert_legacy_to_composite
 
 
-def fetch_farmer_profile(client, national_digits, consent_id, error_messages) -> dict:
+def fetch_farmer_profile(
+	client, national_digits, consent_id, error_messages, purpose: str | None = None
+) -> dict:
 	"""Query the Aggregation Layer under a granted consent; returns a composite-shaped `message`."""
 	settings = client.settings
 	body = {
@@ -34,7 +36,7 @@ def fetch_farmer_profile(client, national_digits, consent_id, error_messages) ->
 							"timeframe": settings.timeframe or "Timeframe-Medium",
 							"sections": ["REGISTRIES"],
 						},
-						"purpose": {"code": settings.purpose_code or "loan_origination"},
+						"purpose": {"code": purpose or settings.purpose_code or "loan_origination"},
 						"authorize": {"consent_id": consent_id},
 					},
 				}
