@@ -3,7 +3,7 @@ from typing import get_args
 import frappe
 from frappe.installer import install_app, update_site_config
 
-from oan_a2c.a2c_marketplace.lead_workflow import install_lead_workflow
+from oan_a2c.a2c_marketplace.lead_workflow import backfill_terminal_lead_visits, install_lead_workflow
 from oan_a2c.a2c_marketplace.loan_workflow import install_loan_workflow
 from oan_a2c.a2c_marketplace.roles import BANK_ADMIN_ROLE, BANK_APPLICANT_ROLE, FARMER_ROLE
 from oan_a2c.api.utils import GenderValue
@@ -118,3 +118,4 @@ def after_migrate():
 	seed_administrative_areas()
 	seed_notifications()
 	seed_bell_notifications()
+	backfill_terminal_lead_visits()

@@ -218,6 +218,84 @@ def assert_can_work_lead(user=None) -> None:
 		frappe.throw(_("You can view leads but not change them."), frappe.PermissionError)
 
 
+def is_lead_assignee(lead_id: str | None, user: str | None = None) -> bool:
+	"""True when `user` is the lead's assigned_to user (source of truth on A2C Lead)."""
+	if not lead_id:
+		return False
+	user = user or frappe.session.user
+	assigned_to = frappe.db.get_value("A2C Lead", lead_id, "assigned_to")
+	return bool(assigned_to) and assigned_to == user
+
+
+def visit_schedule_actions(schedule, user: str | None = None) -> dict:
+	"""Compute allowed action flags for a visit schedule from real DocPerms and Workflow.
+
+	Helpdesk (can work the lead, not its assignee): reschedule only.
+	Assigned agent (can work the lead, is lead.assigned_to): reschedule plus workflow outcomes.
+	Terminal visits (states with no outgoing transition): no actions allowed.
+	Cancel is system-only (Administrator workflow transition) and never exposed to users.
+	"""
+	from frappe.model.workflow import get_transitions
+
+	from oan_a2c.a2c_marketplace.visit_status import (
+		cancelled_visit_status,
+		is_terminal_visit_status,
+		status_category,
+	)
+
+	user = user or frappe.session.user
+	if isinstance(schedule, dict):
+		status = schedule.get("status")
+		lead_id = schedule.get("lead")
+		doc_name = schedule.get("name")
+	else:
+		status = getattr(schedule, "status", None)
+		lead_id = getattr(schedule, "lead", None)
+		doc_name = getattr(schedule, "name", None)
+
+	is_terminal = is_terminal_visit_status(status)
+	category = status_category(status)
+
+	if is_terminal or not lead_id:
+		return {
+			"is_terminal": is_terminal,
+			"status_category": category,
+			"can_reschedule": False,
+			"allowed_actions": [],
+		}
+
+	can_work = frappe.has_permission("A2C Lead", "work", user=user)
+	can_read_lead = frappe.has_permission("A2C Lead", "read", doc=lead_id, user=user)
+	can_write_schedule = frappe.has_permission("A2C Visit Schedule", "write", user=user)
+	can_reschedule = bool(can_work and can_read_lead and can_write_schedule)
+
+	allowed_actions = []
+	if can_reschedule and doc_name:
+		cancelled = cancelled_visit_status()
+		doc = schedule if not isinstance(schedule, dict) else frappe.get_doc("A2C Visit Schedule", doc_name)
+		seen = set()
+		for transition in get_transitions(doc):
+			next_state = transition.get("next_state")
+			action = transition.get("action")
+			if next_state == cancelled or not action or action in seen:
+				continue
+			seen.add(action)
+			allowed_actions.append(
+				{
+					"action": action,
+					"next_state": next_state,
+					"category": status_category(next_state),
+				}
+			)
+
+	return {
+		"is_terminal": False,
+		"status_category": category,
+		"can_reschedule": can_reschedule,
+		"allowed_actions": allowed_actions,
+	}
+
+
 def sync_lead_assignment_permission(doc, method=None):
 	"""doc_events hook on User: bind an agent to their assigned leads by a User Permission.
 

@@ -23,6 +23,7 @@ from oan_messaging_service.api import queue_sms
 
 from oan_a2c.a2c_marketplace.administrative_area import LOCATION_LEVELS, location_names
 from oan_a2c.a2c_marketplace.registry_agents import registry_mobile
+from oan_a2c.a2c_marketplace.visit_status import cancelled_visit_status, initial_visit_status
 
 from .events import event_for_transition, visit_deadline
 
@@ -175,7 +176,7 @@ def _upcoming_visit(lead: str) -> Any | None:
 	"""The lead's next visit that is still to come, if any."""
 	names = frappe.get_all(
 		"A2C Visit Schedule",
-		filters={"lead": lead, "status": "Scheduled", "visit_date": [">=", today()]},
+		filters={"lead": lead, "status": initial_visit_status(), "visit_date": [">=", today()]},
 		order_by="visit_date asc, visit_time asc",
 		pluck="name",
 		limit=10,
@@ -266,13 +267,14 @@ def _never_block_visit_assignee(visit: Any) -> None:
 
 
 def on_visit_insert(doc: Any, method: str | None = None) -> None:
-	if (doc.get("status") or "Scheduled") == "Scheduled":
+	initial = initial_visit_status()
+	if (doc.get("status") or initial) == initial:
 		_never_block("visit_scheduled", doc)
 		_never_block_visit_assignee(doc)
 
 
 def on_visit_update(doc: Any, method: str | None = None) -> None:
-	if doc.has_value_changed("status") and doc.get("status") == "Cancelled":
+	if doc.has_value_changed("status") and doc.get("status") == cancelled_visit_status():
 		_never_block("visit_cancelled", doc)
 
 

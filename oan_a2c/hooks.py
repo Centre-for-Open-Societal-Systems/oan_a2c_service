@@ -158,6 +158,24 @@ permission_query_conditions["A2C Loan Product"] = (
 )
 has_permission = {d: "oan_a2c.a2c_marketplace.permissions.bank_scope_doc" for d in BANK_SCOPED}
 
+# Fixtures
+# --------
+
+fixtures = [
+	{
+		"dt": "Workflow State",
+		"filters": [["name", "in", ["Scheduled", "Completed", "Missed", "Cancelled"]]],
+	},
+	{
+		"dt": "Workflow Action Master",
+		"filters": [["name", "in", ["Complete", "Mark Missed"]]],
+	},
+	{
+		"dt": "Workflow",
+		"filters": [["name", "=", "A2C Visit Schedule Workflow"]],
+	},
+]
+
 # Document Events
 # ---------------
 # Hook on document methods and events

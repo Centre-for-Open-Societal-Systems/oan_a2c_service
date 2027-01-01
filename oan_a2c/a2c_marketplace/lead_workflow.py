@@ -214,6 +214,104 @@ def set_lead_status(lead_id, status, reason=None):
 	return True
 
 
+def cancel_scheduled_visits_for_lead(lead_id: str) -> list[str]:
+	"""System-only cancel for all open visits when a lead enters a terminal lead status.
+
+	Idempotent: selects only visits still in the workflow's initial state, so repeat calls
+	send no second SMS and no second DA Services cancellation. Uses the trusted in-process
+	`system_visit_cancel()` context (no Cancel transition is exposed in the Workflow).
+	DA Services cancellations are queued after commit, so local and remote state cannot
+	diverge because the lead transaction later rolls back.
+	"""
+	from oan_a2c.a2c_marketplace.visit_status import (
+		cancelled_visit_status,
+		initial_visit_status,
+		system_visit_cancel,
+	)
+	from oan_a2c.api.v1 import da_services_client
+
+	if not lead_id:
+		return []
+
+	open_visits = frappe.get_all(
+		"A2C Visit Schedule",
+		filters={"lead": lead_id, "status": initial_visit_status()},
+		pluck="name",
+	)
+	if not open_visits:
+		return []
+
+	cancelled_status = cancelled_visit_status()
+	cancelled = []
+	actor = frappe.session.user
+	form_dict = frappe.local.form_dict
+	frappe.set_user("Administrator")  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
+	try:
+		for visit_name in open_visits:
+			da_visit_id = None
+			sp = f"cancel_visit_{visit_name}".replace("-", "_")[:60]
+			frappe.db.savepoint(sp)
+			try:
+				visit = frappe.get_doc("A2C Visit Schedule", visit_name)
+				da_visit_id = visit.da_visit_id
+				with system_visit_cancel():
+					visit.status = cancelled_status
+					visit.flags.ignore_mandatory = True
+					visit.save(ignore_permissions=True)
+				cancelled.append(visit_name)
+			except Exception:
+				frappe.db.rollback(save_point=sp)
+				frappe.log_error(
+					title=f"System visit cancel failed | {visit_name}",
+					message=f"Could not cancel visit {visit_name} for terminal lead {lead_id}.\n"
+					+ frappe.get_traceback(),
+				)
+				continue
+
+			if da_visit_id and da_services_client.enabled():
+				frappe.enqueue(
+					"oan_a2c.a2c_marketplace.lead_workflow.cancel_da_visit",
+					queue="short",
+					job_id=f"a2c_cancel_visit_{visit_name}",
+					enqueue_after_commit=True,
+					visit_name=visit_name,
+					da_visit_id=da_visit_id,
+				)
+	finally:
+		frappe.set_user(actor)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
+		frappe.local.form_dict = form_dict
+	return cancelled
+
+
+def cancel_da_visit(visit_name: str, da_visit_id: str) -> None:
+	"""Cancel the remote DA visit, retrying failures through Frappe's background-job runner."""
+	from oan_a2c.api.v1 import da_services_client
+
+	try:
+		da_services_client.cancel(da_visit_id)
+	except Exception as exc:
+		frappe.logger().error(
+			f"DA visit cancel failed for {visit_name} ({da_visit_id}): {type(exc).__name__}"
+		)
+		raise frappe.RetryBackgroundJobError(
+			f"DA visit cancel failed for {visit_name} ({da_visit_id})"
+		) from exc
+
+
+def backfill_terminal_lead_visits() -> int:
+	"""Cancel open visits on leads already terminal when this migration runs."""
+	terminal_statuses = terminal_lead_statuses()
+	if not terminal_statuses:
+		return 0
+
+	lead_ids = frappe.get_all(
+		"A2C Lead",
+		filters={"status": ["in", terminal_statuses]},
+		pluck="name",
+	)
+	return sum(len(cancel_scheduled_visits_for_lead(lead_id)) for lead_id in lead_ids)
+
+
 def _farmer_profiles_for_lead(farmer_profile: str | None, consent_id: str | None) -> list[str]:
 	"""Return all A2C Farmer Profile names linked to this lead's farmer, sorted."""
 	from oan_a2c.a2c_marketplace.farmer_identity import find_profiles_by_fayda_id

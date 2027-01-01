@@ -804,24 +804,48 @@ class TestVisitScheduleAPI(unittest.TestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
-		# Reset lead status to Active
-		frappe.db.set_value("A2C Lead", self.lead_id, "status", "Active")
+		# Reset lead status and assignee
+		frappe.db.set_value(
+			"A2C Lead",
+			self.lead_id,
+			{"status": "Active", "workflow_state": "Active", "assigned_to": None},
+		)
 		# Delete all schedules before each test
 		for name in frappe.get_all("A2C Visit Schedule", pluck="name"):
 			frappe.delete_doc("A2C Visit Schedule", name, ignore_permissions=True, force=True)
 		frappe.db.commit()
 		self._verifiable_cleanup = []
 
+	def _ensure_visit_user(self, email, role):
+		if not frappe.db.exists("User", email):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": email,
+					"first_name": email.split("@")[0],
+					"send_welcome_email": 0,
+				}
+			).insert(ignore_permissions=True)
+		user = frappe.get_doc("User", email)
+		if role not in [r.role for r in user.roles]:
+			user.add_roles(role)
+			user.save(ignore_permissions=True)
+		return email
+
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		for doctype, name in self._verifiable_cleanup:
 			if frappe.db.exists(doctype, name):
 				frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test teardown isolation
 
 	def test_schedule_visit_success(self):
-		"""Verifies that schedule_visit successfully creates a visit schedule, promotes lead status, and logs timeline."""
-		from oan_a2c.api.v1.leads import schedule_visit
+		"""Verifies schedule_visit creates a visit and the assigned agent can complete it."""
+		from oan_a2c.api.v1.leads import schedule_visit, update_visit_schedule_status
+
+		agent = self._ensure_visit_user("visit_assignee_da@test.example", "A2C Development Agent")
+		frappe.db.set_value("A2C Lead", self.lead_id, "assigned_to", agent)
+		frappe.db.commit()
 
 		area = _ensure_test_admin_area()
 		res = schedule_visit(
@@ -845,22 +869,17 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		self.assertEqual(schedule.administrative_area, area)
 		self.assertEqual(schedule.status, "Scheduled")
 
-		# Verify Lead status remains Active after scheduling (since the visit is only Scheduled, not Completed yet)
+		# Verify Lead status remains Active after scheduling
 		lead_status = frappe.db.get_value("A2C Lead", self.lead_id, "status")
 		self.assertEqual(lead_status, "Active")
 
-		# Promote the visit schedule status to Completed
-		from oan_a2c.api.v1.leads import update_visit_schedule_status
-
+		# Assigned agent promotes the visit schedule status to Completed
+		frappe.set_user(agent)
 		update_visit_schedule_status(schedule_id=schedule_id, status="Completed")
+		frappe.set_user("Administrator")
 
-		# Verify Lead status remains Active (since promotion is manual in the UI)
-		lead_status = frappe.db.get_value("A2C Lead", self.lead_id, "status")
-		self.assertEqual(lead_status, "Active")
-
-		# Manually promoting Lead status to Verified is no longer allowed (automatic on consent+data).
-		lead_status = frappe.db.get_value("A2C Lead", self.lead_id, "status")
-		self.assertEqual(lead_status, "Active")
+		self.assertEqual(frappe.db.get_value("A2C Visit Schedule", schedule_id, "status"), "Completed")
+		self.assertEqual(frappe.db.get_value("A2C Lead", self.lead_id, "status"), "Active")
 
 		# Verify system timeline comment is created
 		comments = frappe.get_all(
@@ -899,52 +918,241 @@ class TestVisitScheduleAPI(unittest.TestCase):
 		self.assertEqual(str(res_filtered["data"][0]["visit_date"]), "2026-06-11")
 
 	def test_visit_status_transitions(self):
-		"""Verifies that transitioning from Missed or Completed status is blocked, but Cancelled is allowed."""
-		from oan_a2c.api.v1.leads import schedule_visit, update_visit_schedule_status
+		"""Verifies assignee-only outcomes, manual cancel refusal, and terminal states."""
+		from oan_a2c.a2c_marketplace.lead_workflow import cancel_scheduled_visits_for_lead
+		from oan_a2c.api.v1.leads import (
+			get_visit_schedules,
+			reschedule_visit,
+			schedule_visit,
+			update_visit_schedule_status,
+		)
+
+		area = _ensure_test_admin_area()
+		agent = self._ensure_visit_user("visit_assignee_da@test.example", "A2C Development Agent")
+		helpdesk = self._ensure_visit_user("visit_helpdesk@test.example", "A2C ATI Helpdesk")
+		frappe.db.set_value("A2C Lead", self.lead_id, "assigned_to", agent)
+		frappe.db.commit()
 
 		# 1. Create a visit (defaults to Scheduled)
 		res = schedule_visit(
 			lead_id=self.lead_id,
-			visit_date="2026-06-10",
+			visit_date="2020-01-01",
 			visit_time="10:00:00",
-			administrative_area=_ensure_test_admin_area(),
+			administrative_area=area,
 		)
 		schedule_id = res["data"]["schedule_id"]
 
-		# 2. Transition from Scheduled to Cancelled (should be allowed)
-		update_visit_schedule_status(schedule_id=schedule_id, status="Cancelled")
-		self.assertEqual(frappe.db.get_value("A2C Visit Schedule", schedule_id, "status"), "Cancelled")
+		# 2. Helpdesk cannot mark Completed, Missed, or Cancelled, but CAN reschedule overdue visit
+		frappe.set_user(helpdesk)
+		hd_list = get_visit_schedules(lead_id=self.lead_id)["data"][0]
+		self.assertTrue(hd_list["can_reschedule"])
+		self.assertFalse(hd_list["is_terminal"])
+		self.assertEqual(hd_list["status_category"], "scheduled")
+		self.assertEqual(hd_list["allowed_actions"], [])
 
-		# 3. Transition from Cancelled back to Scheduled (should be allowed)
-		update_visit_schedule_status(schedule_id=schedule_id, status="Scheduled")
-		self.assertEqual(frappe.db.get_value("A2C Visit Schedule", schedule_id, "status"), "Scheduled")
+		for target in ("Completed", "Missed", "Cancelled"):
+			blocked = update_visit_schedule_status(schedule_id=schedule_id, status=target)
+			self.assertEqual(blocked["status"], "error")
+			self.assertEqual(blocked["code"], "PERMISSION_DENIED")
 
-		# 4. Transition from Scheduled to Completed (should be allowed)
+		resched = reschedule_visit(schedule_id=schedule_id, visit_date="2026-06-15", visit_time="11:00:00")
+		self.assertEqual(resched["status"], "success")
+
+		# 3. Assigned agent sees outcome actions and cannot set Cancelled
+		frappe.set_user(agent)
+		ag_list = get_visit_schedules(lead_id=self.lead_id)["data"][0]
+		self.assertTrue(ag_list["can_reschedule"])
+		categories = {a["category"] for a in ag_list["allowed_actions"]}
+		self.assertEqual(categories, {"completed", "missed"})
+
+		res_cancel_user = update_visit_schedule_status(schedule_id=schedule_id, status="Cancelled")
+		self.assertEqual(res_cancel_user["status"], "error")
+		self.assertEqual(res_cancel_user["code"], "PERMISSION_DENIED")
+
+		# 4. Assignee marks Completed; leaving Completed is blocked
 		update_visit_schedule_status(schedule_id=schedule_id, status="Completed")
 		self.assertEqual(frappe.db.get_value("A2C Visit Schedule", schedule_id, "status"), "Completed")
+		res_from_completed = update_visit_schedule_status(schedule_id=schedule_id, status="Scheduled")
+		self.assertEqual(res_from_completed["status"], "error")
+		self.assertEqual(res_from_completed["code"], "VALIDATION_ERROR")
 
-		# 5. Attempting to transition from Completed to Cancelled (should be blocked)
-		res_cancel = update_visit_schedule_status(schedule_id=schedule_id, status="Cancelled")
-		self.assertEqual(res_cancel["status"], "error")
-		self.assertEqual(res_cancel["code"], "VALIDATION_ERROR")
-
-		# 6. Create another visit to test Missed
+		# 5. Assignee marks Missed; leaving Missed is blocked
+		frappe.set_user("Administrator")
 		res2 = schedule_visit(
 			lead_id=self.lead_id,
 			visit_date="2026-06-10",
 			visit_time="10:00:00",
-			administrative_area=_ensure_test_admin_area(),
+			administrative_area=area,
 		)
 		schedule_id_2 = res2["data"]["schedule_id"]
-
-		# 7. Transition from Scheduled to Missed (should be allowed)
+		frappe.set_user(agent)
 		update_visit_schedule_status(schedule_id=schedule_id_2, status="Missed")
 		self.assertEqual(frappe.db.get_value("A2C Visit Schedule", schedule_id_2, "status"), "Missed")
+		res_from_missed = update_visit_schedule_status(schedule_id=schedule_id_2, status="Scheduled")
+		self.assertEqual(res_from_missed["status"], "error")
+		self.assertEqual(res_from_missed["code"], "VALIDATION_ERROR")
 
-		# 8. Attempting to transition from Missed to Scheduled (should be blocked)
-		res_missed = update_visit_schedule_status(schedule_id=schedule_id_2, status="Scheduled")
-		self.assertEqual(res_missed["status"], "error")
-		self.assertEqual(res_missed["code"], "VALIDATION_ERROR")
+		# 6. Administrator cannot cancel a visit manually (via API or direct save)
+		frappe.set_user("Administrator")
+		res3 = schedule_visit(
+			lead_id=self.lead_id,
+			visit_date="2026-06-12",
+			visit_time="10:00:00",
+			administrative_area=area,
+		)
+		schedule_id_3 = res3["data"]["schedule_id"]
+		admin_api_cancel = update_visit_schedule_status(schedule_id=schedule_id_3, status="Cancelled")
+		self.assertEqual(admin_api_cancel["status"], "error")
+		self.assertEqual(admin_api_cancel["code"], "PERMISSION_DENIED")
+		visit_doc = frappe.get_doc("A2C Visit Schedule", schedule_id_3)
+		visit_doc.status = "Cancelled"
+		with self.assertRaises(frappe.PermissionError):
+			visit_doc.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("A2C Visit Schedule", schedule_id_3, "status"), "Scheduled")
+
+		# 7. System-cancelled visit is terminal and cannot be reopened
+		cancel_scheduled_visits_for_lead(self.lead_id)
+		self.assertEqual(frappe.db.get_value("A2C Visit Schedule", schedule_id_3, "status"), "Cancelled")
+		frappe.set_user(agent)
+		res_from_cancelled = update_visit_schedule_status(schedule_id=schedule_id_3, status="Scheduled")
+		self.assertEqual(res_from_cancelled["status"], "error")
+		self.assertEqual(res_from_cancelled["code"], "VALIDATION_ERROR")
+
+	def test_terminal_lead_auto_cancels_visits_idempotently_after_commit(self):
+		"""Terminal lead cancels locally and queues each DA cancellation after commit."""
+		from unittest.mock import patch
+
+		from oan_a2c.a2c_marketplace.lead_workflow import cancel_scheduled_visits_for_lead, set_lead_status
+		from oan_a2c.api.v1.leads import schedule_visit
+
+		area = _ensure_test_admin_area()
+		res = schedule_visit(
+			lead_id=self.lead_id,
+			visit_date="2026-12-20",
+			visit_time="09:00:00",
+			administrative_area=area,
+		)
+		visit_id = res["data"]["schedule_id"]
+		frappe.db.set_value("A2C Visit Schedule", visit_id, "da_visit_id", "DA-VISIT-1")
+		frappe.db.commit()
+
+		# Path 1: set_lead_status() queues the remote cancellation without blocking local state
+		with (
+			patch("oan_a2c.api.v1.da_services_client.enabled", return_value=True),
+			patch("frappe.enqueue") as mock_enqueue,
+			patch("oan_a2c.oan_messaging.notify._never_block") as mock_sms,
+		):
+			set_lead_status(self.lead_id, "Rejected", reason="test reject")
+			self.assertEqual(frappe.db.get_value("A2C Visit Schedule", visit_id, "status"), "Cancelled")
+			mock_enqueue.assert_called_once_with(
+				"oan_a2c.a2c_marketplace.lead_workflow.cancel_da_visit",
+				queue="short",
+				job_id=f"a2c_cancel_visit_{visit_id}",
+				enqueue_after_commit=True,
+				visit_name=visit_id,
+				da_visit_id="DA-VISIT-1",
+			)
+			cancel_calls = [c for c in mock_sms.call_args_list if c.args and c.args[0] == "visit_cancelled"]
+			self.assertEqual(len(cancel_calls), 1)
+
+			# Repeat call must be a no-op (no second SMS, no second DA job)
+			cancel_scheduled_visits_for_lead(self.lead_id)
+			mock_enqueue.assert_called_once()
+			cancel_calls = [c for c in mock_sms.call_args_list if c.args and c.args[0] == "visit_cancelled"]
+			self.assertEqual(len(cancel_calls), 1)
+
+		# Path 2: direct lead save (bypassing set_lead_status)
+		frappe.db.set_value("A2C Lead", self.lead_id, {"status": "Active", "workflow_state": "Active"})
+		res2 = schedule_visit(
+			lead_id=self.lead_id,
+			visit_date="2026-12-21",
+			visit_time="10:00:00",
+			administrative_area=area,
+		)
+		visit_id_2 = res2["data"]["schedule_id"]
+		frappe.db.set_value("A2C Visit Schedule", visit_id_2, "da_visit_id", "DA-VISIT-2")
+		frappe.db.commit()
+
+		with (
+			patch("oan_a2c.api.v1.da_services_client.enabled", return_value=True),
+			patch("frappe.enqueue") as mock_enqueue_2,
+			patch("oan_a2c.oan_messaging.notify._never_block") as mock_sms_2,
+		):
+			lead = frappe.get_doc("A2C Lead", self.lead_id)
+			lead.status = "Rejected"
+			lead.workflow_state = "Rejected"
+			lead.save(ignore_permissions=True)
+			self.assertEqual(frappe.db.get_value("A2C Visit Schedule", visit_id_2, "status"), "Cancelled")
+			mock_enqueue_2.assert_called_once_with(
+				"oan_a2c.a2c_marketplace.lead_workflow.cancel_da_visit",
+				queue="short",
+				job_id=f"a2c_cancel_visit_{visit_id_2}",
+				enqueue_after_commit=True,
+				visit_name=visit_id_2,
+				da_visit_id="DA-VISIT-2",
+			)
+			cancel_calls_2 = [
+				c for c in mock_sms_2.call_args_list if c.args and c.args[0] == "visit_cancelled"
+			]
+			self.assertEqual(len(cancel_calls_2), 1)
+
+	def test_da_visit_cancel_retries_and_logs_failures(self):
+		from unittest.mock import patch
+
+		from oan_a2c.a2c_marketplace.lead_workflow import cancel_da_visit
+
+		with (
+			patch(
+				"oan_a2c.api.v1.da_services_client.cancel",
+				side_effect=RuntimeError("DA down"),
+			) as mock_da,
+			patch("frappe.logger") as mock_logger,
+		):
+			with self.assertRaises(frappe.RetryBackgroundJobError):
+				cancel_da_visit("VISIT-1", "DA-VISIT-1")
+
+			mock_da.assert_called_once_with("DA-VISIT-1")
+			mock_logger.return_value.error.assert_called_once()
+
+		with patch("oan_a2c.api.v1.da_services_client.cancel") as mock_da:
+			cancel_da_visit("VISIT-1", "DA-VISIT-1")
+			mock_da.assert_called_once_with("DA-VISIT-1")
+
+	def test_terminal_lead_cancellation_ignores_missing_legacy_area(self):
+		from oan_a2c.a2c_marketplace.lead_workflow import cancel_scheduled_visits_for_lead
+		from oan_a2c.api.v1.leads import schedule_visit
+
+		schedule_id = schedule_visit(
+			lead_id=self.lead_id,
+			visit_date="2026-12-22",
+			visit_time="09:00:00",
+			administrative_area=_ensure_test_admin_area(),
+		)["data"]["schedule_id"]
+		frappe.db.set_value("A2C Visit Schedule", schedule_id, "administrative_area", None)
+
+		cancel_scheduled_visits_for_lead(self.lead_id)
+
+		self.assertEqual(frappe.db.get_value("A2C Visit Schedule", schedule_id, "status"), "Cancelled")
+
+	def test_migration_backfills_visits_for_terminal_leads(self):
+		from oan_a2c.a2c_marketplace.lead_workflow import backfill_terminal_lead_visits
+		from oan_a2c.api.v1.leads import schedule_visit
+
+		schedule_id = schedule_visit(
+			lead_id=self.lead_id,
+			visit_date="2026-12-23",
+			visit_time="09:00:00",
+			administrative_area=_ensure_test_admin_area(),
+		)["data"]["schedule_id"]
+		frappe.db.set_value(
+			"A2C Lead",
+			self.lead_id,
+			{"status": "Rejected", "workflow_state": "Rejected"},
+		)
+
+		backfill_terminal_lead_visits()
+
+		self.assertEqual(frappe.db.get_value("A2C Visit Schedule", schedule_id, "status"), "Cancelled")
 
 
 class TestLeadStatusUpdateAPI(unittest.TestCase):
@@ -962,7 +1170,7 @@ class TestLeadStatusUpdateAPI(unittest.TestCase):
 		cls.lead.status = "Active"
 		cls.lead.insert(ignore_permissions=True)
 		cls.lead_id = cls.lead.name
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test fixture setup isolation
 
 	@classmethod
 	def tearDownClass(cls):
@@ -990,7 +1198,7 @@ class TestLeadStatusUpdateAPI(unittest.TestCase):
 		for doctype, name in self._verifiable_cleanup:
 			if frappe.db.exists(doctype, name):
 				frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test teardown isolation
 
 	def test_verify_requires_completed_visit(self):
 		"""Manual Verified transition is rejected because verification is automatic."""
@@ -1155,7 +1363,7 @@ class TestLeadAssignmentAPI(unittest.TestCase):
 					}
 				).insert(ignore_permissions=True)
 
-			frappe.db.commit()
+			frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test fixture setup isolation
 
 			res = get_assignable_users()
 			self.assertTrue(len(res["data"]) >= 1)
@@ -1249,7 +1457,7 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 			}
 		).insert(ignore_permissions=True)
 		cls.test_product = cls._product.name
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test fixture setup isolation
 
 	@classmethod
 	def tearDownClass(cls):
@@ -1260,7 +1468,7 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 			frappe.delete_doc("A2C Loan Product", cls._product.name, ignore_permissions=True, force=True)
 		if frappe.db.exists("A2C Participating Bank", cls._bank.name):
 			frappe.delete_doc("A2C Participating Bank", cls._bank.name, ignore_permissions=True, force=True)
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test fixture teardown isolation
 
 	def setUp(self):
 		frappe.set_user("Administrator")
@@ -1271,7 +1479,7 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 		for doctype, name in self._verifiable_cleanup:
 			if frappe.db.exists(doctype, name):
 				frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test teardown isolation
 
 	def test_comment_content_sanitization(self):
 		from oan_a2c.api.v1.leads import add_lead_comment
@@ -1367,7 +1575,7 @@ class TestLeadSanitizationXSS(unittest.TestCase):
 
 		# Clean up
 		frappe.delete_doc("A2C Lead", lead_id, ignore_permissions=True, force=True)
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- test cleanup isolation
 
 
 class TestLeadAssignmentPermissions(unittest.TestCase):
